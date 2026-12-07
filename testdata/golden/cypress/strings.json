@@ -1,19 +1,21 @@
 [
   {
-    "key": "::strings handles café naïve input",
+    "key": "cypress/e2e/strings.cy.js::strings handles café naïve input",
     "classname": "",
     "name": "strings handles café naïve input",
     "file": "cypress/e2e/strings.cy.js",
+    "identity_file": "cypress/e2e/strings.cy.js",
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
     "duration_ms": 21
   },
   {
-    "key": "::strings trims whitespace",
+    "key": "cypress/e2e/strings.cy.js::strings trims whitespace",
     "classname": "",
     "name": "strings trims whitespace",
     "file": "cypress/e2e/strings.cy.js",
+    "identity_file": "cypress/e2e/strings.cy.js",
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,

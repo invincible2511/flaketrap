@@ -51,14 +51,37 @@ func TestNamesCollapsesEqualClassname(t *testing.T) {
 	}
 }
 
-func TestHashIsSuiteScopedAndUnambiguous(t *testing.T) {
-	if Hash("api", Key("a", "b")) == Hash("web", Key("a", "b")) {
-		t.Error("suites must not share hashes")
+func TestKey(t *testing.T) {
+	tests := []struct{ classname, name, file, want string }{
+		{"pkg", "TestX", "", "pkg::TestX"},
+		{"", "math adds", "a.test.js", "a.test.js::math adds"},
+		{"pkg", "TestX", "x_test.go", "pkg::TestX (x_test.go)"},
 	}
-	if Hash("a", "b::c") == Hash("ab", "::c") {
-		t.Error("concatenation must be unambiguous")
+	for _, tt := range tests {
+		if got := Key(tt.classname, tt.name, tt.file); got != tt.want {
+			t.Errorf("Key(%q, %q, %q) = %q, want %q", tt.classname, tt.name, tt.file, got, tt.want)
+		}
 	}
-	if k := "k"; Hash("api", k) != Hash("api", "k") || len(Hash("api", k)) != 64 {
-		t.Error("hash must be deterministic")
+}
+
+func TestHashIsUnambiguous(t *testing.T) {
+	if Key("a::b", "c", "") != Key("a", "b::c", "") {
+		t.Fatal("premise: the display keys collide")
+	}
+	if Hash("a::b", "c", "") == Hash("a", "b::c", "") {
+		t.Error("hash must keep classname and name apart")
+	}
+	if Hash("", "t", "a.test.js") == Hash("", "t", "b.test.js") {
+		t.Error("hash must include the file")
+	}
+	if h := Hash("pkg", "T", ""); len(h) != 64 {
+		t.Errorf("hash %q is not hex sha256", h)
+	}
+}
+
+func TestNormRemovesControlCharacters(t *testing.T) {
+	var n *Normalizer
+	if got := n.Norm("a\x1fb\x00c\x7f"); got != "a b c" {
+		t.Errorf("got %q", got)
 	}
 }

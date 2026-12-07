@@ -41,6 +41,10 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// A deferred transaction that reads before it writes gets SQLITE_BUSY
+	// at once when another writer holds the lock, without waiting for
+	// busy_timeout. Taking the write lock up front makes it wait.
+	q.Add("_txlock", "immediate")
 	db, err := sql.Open("sqlite", dbPath+"?"+q.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", dbPath, err)
@@ -155,14 +159,6 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 	now := time.Now().UnixMilli()
 
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT id FROM runs WHERE idem_key = ?`, run.IdemKey).Scan(&res.RunID)
-		if err == nil {
-			res.Duplicate = true
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("check idempotency key: %w", err)
-		}
 		suiteID, err := ensureSuite(ctx, tx, run.Repo, run.Suite)
 		if err != nil {
 			return err
@@ -174,10 +170,18 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		err = tx.QueryRowContext(ctx, `INSERT INTO runs
 			(suite_id, sha, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed,
 			 infra_excluded, cancelled, started_at, commit_time, created_at, idem_key)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (idem_key) DO NOTHING RETURNING id`,
 			suiteID, run.SHA, run.Branch, run.PR, run.CIRunID, run.CIJob, run.CIAttempt, run.Variant,
 			res.Total, res.Failed, res.InfraExcluded, run.Cancelled, started, commit, now, run.IdemKey,
 		).Scan(&res.RunID)
+		if errors.Is(err, sql.ErrNoRows) {
+			res.Duplicate = true
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM runs WHERE idem_key = ?`, run.IdemKey).Scan(&res.RunID); err != nil {
+				return fmt.Errorf("find duplicate run: %w", err)
+			}
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("insert run: %w", err)
 		}
@@ -205,9 +209,9 @@ func ensureSuite(ctx context.Context, tx *sql.Tx, repo, suite string) (int64, er
 }
 
 func insertResults(ctx context.Context, tx *sql.Tx, suiteID, runID int64, run Run, results []junit.Result) error {
-	upsertTest, err := tx.PrepareContext(ctx, `INSERT INTO tests (suite_id, key_hash, classname, name, file, first_seen, last_seen)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (key_hash) DO UPDATE SET
+	upsertTest, err := tx.PrepareContext(ctx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (suite_id, key_hash) DO UPDATE SET
 			last_seen = max(last_seen, excluded.last_seen),
 			first_seen = min(first_seen, excluded.first_seen),
 			file = CASE WHEN file = '' THEN excluded.file ELSE file END
@@ -239,8 +243,8 @@ func insertResults(ctx context.Context, tx *sql.Tx, suiteID, runID int64, run Ru
 	started := run.StartedAt.UnixMilli()
 	for _, r := range results {
 		var testID int64
-		hash := identity.Hash(run.Suite, r.Key)
-		if err := upsertTest.QueryRowContext(ctx, suiteID, hash, r.Classname, r.Name, r.File, started, started).Scan(&testID); err != nil {
+		hash := identity.Hash(r.Classname, r.Name, r.IdentityFile)
+		if err := upsertTest.QueryRowContext(ctx, suiteID, hash, r.Key, r.Classname, r.Name, r.File, started, started).Scan(&testID); err != nil {
 			return fmt.Errorf("upsert test %q: %w", r.Key, err)
 		}
 		variant := JoinVariant(run.Variant, r.Variant)
@@ -486,7 +490,7 @@ type Filter struct {
 
 // Statuses lists stored statuses, highest rank first.
 func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
-	query := `SELECT re.name, su.name, t.classname, t.name, t.file, ts.variant, ts.state, ts.score, ts.rank,
+	query := `SELECT re.name, su.name, t.key, t.classname, t.name, t.file, ts.variant, ts.state, ts.score, ts.rank,
 			ts.runs, ts.red_runs, ts.commits, ts.mixed_commits, ts.flips, ts.last_evidence, ts.since,
 			COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id
 				ORDER BY fs.created_at DESC, fs.id DESC LIMIT 1), '')
@@ -506,7 +510,7 @@ func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
 			args = append(args, string(st))
 		}
 	}
-	query += ` ORDER BY ts.rank DESC, ts.score DESC, su.name, t.classname, t.name, ts.variant`
+	query += ` ORDER BY ts.rank DESC, ts.score DESC, su.name, t.key, ts.variant`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: query statuses: %w", err)
@@ -520,13 +524,12 @@ func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
 			last  sql.NullInt64
 			since int64
 		)
-		if err := rows.Scan(&ts.Repo, &ts.Suite, &ts.Classname, &ts.Name, &ts.File, &ts.Variant, &state,
+		if err := rows.Scan(&ts.Repo, &ts.Suite, &ts.Key, &ts.Classname, &ts.Name, &ts.File, &ts.Variant, &state,
 			&ts.Status.Score, &ts.Rank, &ts.Runs, &ts.RedRuns, &ts.Commits, &ts.MixedCommits, &ts.Flips,
 			&last, &since, &ts.LastFailure); err != nil {
 			return nil, fmt.Errorf("store: scan status: %w", err)
 		}
 		ts.State = score.State(state)
-		ts.Key = identity.Key(ts.Classname, ts.Name)
 		ts.Since = time.UnixMilli(since).UTC()
 		if last.Valid {
 			ts.LastEvidence = time.UnixMilli(last.Int64).UTC()

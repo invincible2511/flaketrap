@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -198,6 +199,119 @@ func TestRescoreAndStatuses(t *testing.T) {
 	if len(none) != 0 {
 		t.Errorf("suite filter leaked %d rows", len(none))
 	}
+
+	// With no runs for longer than the window, a deleted or renamed test
+	// must not stay FLAKY forever.
+	if _, err := s.Rescore(ctx, now.Add(30*24*time.Hour), score.DefaultConfig(), ProtectedBranches([]string{"main"})); err != nil {
+		t.Fatal(err)
+	}
+	stale, _ := s.Statuses(ctx, Filter{States: []score.State{score.Flaky, score.Broken}})
+	if len(stale) != 0 {
+		t.Errorf("tests without runs kept their state: %+v", stale)
+	}
+	inactive, _ := s.Statuses(ctx, Filter{States: []score.State{score.Inactive}})
+	if len(inactive) != 3 {
+		t.Errorf("inactive = %d, want 3", len(inactive))
+	}
+}
+
+func TestSuiteNameIsScopedByRepo(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for i, repo := range []string{"acme/web", "acme/billing"} {
+		r := run(i, "s")
+		r.Repo = repo
+		out := junit.Passed
+		if i == 1 {
+			out = junit.Failed
+		}
+		if _, err := s.Ingest(ctx, r, []junit.Result{res("a", out, 1, boolInt(i == 1), "")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count(t, s, "tests"); n != 2 {
+		t.Fatalf("tests = %d, want one per repo", n)
+	}
+	var suites int
+	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT suite_id) FROM tests`).Scan(&suites); err != nil {
+		t.Fatal(err)
+	}
+	if suites != 2 {
+		t.Errorf("tests span %d suites, want 2", suites)
+	}
+}
+
+func TestFileIsPartOfIdentityWhenClassnameIsEmpty(t *testing.T) {
+	s := open(t)
+	rs := []junit.Result{
+		{Key: "a.test.js::t", Name: "t", File: "a.test.js", IdentityFile: "a.test.js", Outcome: junit.Passed, Attempts: 1},
+		{Key: "b.test.js::t", Name: "t", File: "b.test.js", IdentityFile: "b.test.js", Outcome: junit.Failed, Attempts: 1, FailedAttempts: 1},
+	}
+	if _, err := s.Ingest(context.Background(), run(1, "s"), rs); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, "tests"); n != 2 {
+		t.Fatalf("tests = %d, want 2", n)
+	}
+}
+
+func TestConcurrentIngest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ft.db")
+	var stores []*Store
+	for range 2 {
+		s, err := Open(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		stores = append(stores, s)
+	}
+	const n = 16
+	errs := make(chan error, n)
+	dups := make(chan bool, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := run(i, fmt.Sprint(i))
+			if i%2 == 0 {
+				r.IdemKey = "same"
+			}
+			got, err := stores[i%2].Ingest(context.Background(), r, []junit.Result{
+				res("a", junit.Passed, 1, 0, ""), res("b", junit.Failed, 1, 1, "x"),
+			})
+			errs <- err
+			dups <- got.Duplicate
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	close(dups)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent ingest: %v", err)
+		}
+	}
+	duplicates := 0
+	for d := range dups {
+		if d {
+			duplicates++
+		}
+	}
+	if duplicates != n/2-1 {
+		t.Errorf("duplicates = %d, want %d", duplicates, n/2-1)
+	}
+	if got := count(t, stores[0], "runs"); got != n/2+1 {
+		t.Errorf("runs = %d, want %d", got, n/2+1)
+	}
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func TestRetain(t *testing.T) {

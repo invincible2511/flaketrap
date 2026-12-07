@@ -32,10 +32,12 @@ const (
 // Attempts counts executions and FailedAttempts the failing ones, so a
 // pass after a retry is Passed with FailedAttempts > 0.
 type Result struct {
-	Key            string  `json:"key"`
-	Classname      string  `json:"classname"`
-	Name           string  `json:"name"`
-	File           string  `json:"file,omitempty"`
+	Key       string `json:"key"`
+	Classname string `json:"classname"`
+	Name      string `json:"name"`
+	File      string `json:"file,omitempty"`
+	// IdentityFile is File when the file is part of the test's identity.
+	IdentityFile   string  `json:"identity_file,omitempty"`
 	Variant        string  `json:"variant,omitempty"`
 	Outcome        Outcome `json:"outcome"`
 	Attempts       int     `json:"attempts"`
@@ -54,6 +56,19 @@ type Limits struct {
 
 // DefaultLimits match the documented upload limits.
 var DefaultLimits = Limits{MaxBytes: 500 << 20, MaxCases: 200_000, MaxDepth: 64}
+
+func (l Limits) withDefaults() Limits {
+	if l.MaxBytes <= 0 {
+		l.MaxBytes = DefaultLimits.MaxBytes
+	}
+	if l.MaxCases <= 0 {
+		l.MaxCases = DefaultLimits.MaxCases
+	}
+	if l.MaxDepth <= 0 {
+		l.MaxDepth = DefaultLimits.MaxDepth
+	}
+	return l
+}
 
 // Options configure Parse. Zero values use DefaultLimits, whitespace-only
 // normalisation and no redaction beyond truncation.
@@ -87,16 +102,13 @@ type rawCase struct {
 // Parse reads one JUnit XML document, optionally gzip-compressed. It never
 // keeps system-out or system-err.
 func Parse(r io.Reader, opt Options) ([]Result, error) {
-	lim := opt.Limits
-	if lim == (Limits{}) {
-		lim = DefaultLimits
-	}
+	lim := opt.Limits.withDefaults()
 	in, err := decompress(r)
 	if err != nil {
 		return nil, err
 	}
 	cr := &capReader{r: io.LimitReader(in, lim.MaxBytes+1), max: lim.MaxBytes}
-	cases, hostIsVariant, err := scan(cr, lim)
+	cases, hostIsVariant, err := scan(newSanitizer(cr), lim)
 	if err != nil {
 		return nil, err
 	}
@@ -350,13 +362,18 @@ func fold(cases []*rawCase, hostIsVariant bool, opt Options) []Result {
 		}
 		cn, n := opt.Normalizer.Names(classname, c.name)
 		r := Result{
-			Key:        identity.Key(cn, n),
 			Classname:  cn,
 			Name:       n,
-			File:       strings.TrimSpace(c.file),
+			File:       normFile(c.file),
 			Outcome:    c.outcome,
 			DurationMS: int64(c.seconds * 1000),
 		}
+		// Without a classname, tests with one title in different files
+		// (Jest, Cypress) are only told apart by the file.
+		if cn == "" {
+			r.IdentityFile = r.File
+		}
+		r.Key = identity.Key(cn, n, r.IdentityFile)
 		if hostIsVariant {
 			r.Variant = c.hostname
 		}
@@ -377,21 +394,34 @@ func fold(cases []*rawCase, hostIsVariant bool, opt Options) []Result {
 }
 
 // Combine folds results with the same key and variant into one, in order
-// of first appearance. Use it for the reports of one run.
+// of first appearance. Use it for the reports of one run. Occurrences from
+// different files are different tests, never retries, so the later one
+// gets its file added to its identity instead.
 func Combine(rs []Result) []Result {
 	var out []Result
 	index := map[groupKey]int{}
 	for _, r := range rs {
 		k := groupKey{r.Key, r.Variant}
-		i, seen := index[k]
-		if !seen {
-			index[k] = len(out)
-			out = append(out, r)
+		if i, seen := index[k]; seen && otherFile(out[i].File, r.File) {
+			r.IdentityFile = r.File
+			r.Key = identity.Key(r.Classname, r.Name, r.File)
+			k = groupKey{r.Key, r.Variant}
+		}
+		if i, seen := index[k]; seen && !otherFile(out[i].File, r.File) {
+			merge(&out[i], r)
 			continue
 		}
-		merge(&out[i], r)
+		index[k] = len(out)
+		out = append(out, r)
 	}
 	return out
+}
+
+func otherFile(a, b string) bool { return a != "" && b != "" && a != b }
+
+func normFile(f string) string {
+	f = strings.ReplaceAll(strings.TrimSpace(f), `\`, "/")
+	return strings.TrimPrefix(f, "./")
 }
 
 // merge folds a later occurrence of the same test into prev. The last

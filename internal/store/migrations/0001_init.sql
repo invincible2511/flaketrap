@@ -37,14 +37,15 @@ CREATE INDEX runs_suite_sha ON runs (suite_id, sha);
 CREATE TABLE tests (
     id         INTEGER PRIMARY KEY,
     suite_id   INTEGER NOT NULL REFERENCES suites(id),
-    key_hash   TEXT NOT NULL UNIQUE,
+    key_hash   TEXT NOT NULL,
+    key        TEXT NOT NULL,
     classname  TEXT NOT NULL,
     name       TEXT NOT NULL,
     file       TEXT NOT NULL DEFAULT '',
     first_seen INTEGER NOT NULL,
-    last_seen  INTEGER NOT NULL
+    last_seen  INTEGER NOT NULL,
+    UNIQUE (suite_id, key_hash)
 );
-CREATE INDEX tests_suite ON tests (suite_id);
 
 -- variant is the effective variant: the run's variant joined with any
 -- per-result variant (a Playwright project) by "/".

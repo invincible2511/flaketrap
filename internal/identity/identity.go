@@ -19,7 +19,7 @@ var DefaultStrip = []string{
 
 var (
 	ansiRE  = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-	spaceRE = regexp.MustCompile(`\s+`)
+	spaceRE = regexp.MustCompile(`[\s\x00-\x1f\x7f]+`)
 )
 
 // Normalizer normalises class names and test names. The zero value strips
@@ -42,7 +42,7 @@ func New(strip []string) (*Normalizer, error) {
 }
 
 // Norm trims s, removes ANSI escapes and strip matches, and collapses
-// runs of whitespace into one space.
+// runs of whitespace and control characters into one space.
 func (n *Normalizer) Norm(s string) string {
 	s = ansiRE.ReplaceAllString(s, "")
 	if n != nil {
@@ -65,14 +65,23 @@ func (n *Normalizer) Names(classname, name string) (string, string) {
 	return c, m
 }
 
-// Key is the human-readable identity within a suite: classname "::" name.
-func Key(classname, name string) string {
-	return classname + "::" + name
+// Key is the human-readable identity: classname "::" name. A non-empty file
+// is part of the identity when the classname alone cannot tell two tests
+// apart; it stands in for an empty classname and is appended otherwise.
+func Key(classname, name, file string) string {
+	switch {
+	case file == "":
+		return classname + "::" + name
+	case classname == "":
+		return file + "::" + name
+	}
+	return classname + "::" + name + " (" + file + ")"
 }
 
-// Hash is the stable, suite-scoped identity stored as tests.key_hash. The
-// unit separator keeps "a"+"b::c" distinct from "ab"+"::c".
-func Hash(suite, key string) string {
-	sum := sha256.Sum256([]byte(suite + "\x1f" + key))
+// Hash is the identity stored as tests.key_hash, unique within a suite.
+// Norm removes control characters from names, so the unit separator keeps
+// ("a::b", "c") and ("a", "b::c") apart.
+func Hash(classname, name, file string) string {
+	sum := sha256.Sum256([]byte(classname + "\x1f" + name + "\x1f" + file))
 	return hex.EncodeToString(sum[:])
 }

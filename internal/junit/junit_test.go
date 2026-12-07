@@ -193,6 +193,79 @@ func TestPlaywrightHostnameIsVariant(t *testing.T) {
 	}
 }
 
+func TestSameTitleInDifferentFilesIsNotARetry(t *testing.T) {
+	// jest-junit writes the full title as both classname and name, so only
+	// the file tells these two tests apart.
+	in := `<testsuites>
+<testsuite name="a"><testcase classname="math adds" name="math adds" file="tests\a.test.js"/></testsuite>
+<testsuite name="b"><testcase classname="math adds" name="math adds" file="./tests/b.test.js"><failure message="x"/></testcase></testsuite>
+<testsuite name="c">
+  <testcase classname="pkg.C" name="t" file="a.py"/>
+  <testcase classname="pkg.C" name="t" file="b.py"><failure message="y"/></testcase>
+  <testcase classname="pkg.C" name="t" file="b.py"><failure message="y"/></testcase>
+</testsuite>
+</testsuites>`
+	rs := parseString(t, in, Options{})
+	want := []struct {
+		key              string
+		out              Outcome
+		attempts, failed int
+	}{
+		{"tests/a.test.js::math adds", Passed, 1, 0},
+		{"tests/b.test.js::math adds", Failed, 1, 1},
+		{"pkg.C::t", Passed, 1, 0},
+		{"pkg.C::t (b.py)", Failed, 2, 2},
+	}
+	if len(rs) != len(want) {
+		t.Fatalf("got %d results, want %d: %+v", len(rs), len(want), rs)
+	}
+	for i, w := range want {
+		r := rs[i]
+		if r.Key != w.key || r.Outcome != w.out || r.Attempts != w.attempts || r.FailedAttempts != w.failed {
+			t.Errorf("result %d = %s %s %d/%d, want %s %s %d/%d", i, r.Key, r.Outcome, r.FailedAttempts, r.Attempts, w.key, w.out, w.failed, w.attempts)
+		}
+	}
+	if rs[0].IdentityFile != "tests/a.test.js" || rs[2].IdentityFile != "" || rs[3].IdentityFile != "b.py" {
+		t.Errorf("identity files = %q %q %q", rs[0].IdentityFile, rs[2].IdentityFile, rs[3].IdentityFile)
+	}
+}
+
+func TestParseReplacesIllegalControlCharacters(t *testing.T) {
+	in := "<testsuite><testcase classname=\"c\" name=\"a\x1bb\">" +
+		"<failure message=\"red &#27;[31m &#x1B;[0m &#9;tab\">\x1b[31mboom\x00</failure></testcase></testsuite>"
+	rs := parseString(t, in, Options{})
+	if len(rs) != 1 || rs[0].Name != "a b" || rs[0].Outcome != Failed {
+		t.Fatalf("got %+v", rs)
+	}
+	if strings.ContainsAny(rs[0].Message, "\x1b\x00") || !strings.Contains(rs[0].Message, "boom") || !strings.Contains(rs[0].Message, "\ttab") {
+		t.Errorf("message = %q", rs[0].Message)
+	}
+}
+
+func TestIllegalRef(t *testing.T) {
+	tests := []struct {
+		ref  string
+		want int
+	}{
+		{"#27;", 4}, {"#x1b;", 5}, {"#X1B;", 5}, {"#0;", 3},
+		{"#9;", 0}, {"#10;", 0}, {"#x0d;", 0}, {"#32;", 0}, {"#x263A;", 0},
+		{"#;", 0}, {"#x;", 0}, {"#2a;", 0}, {"#27", 0}, {"amp;", 0},
+	}
+	for _, tt := range tests {
+		if got := illegalRef([]byte(tt.ref)); got != tt.want {
+			t.Errorf("illegalRef(%q) = %d, want %d", tt.ref, got, tt.want)
+		}
+	}
+}
+
+func TestPartialLimitsKeepOtherDefaults(t *testing.T) {
+	in := `<testsuite><testcase classname="c" name="a"/><testcase classname="c" name="b"/></testsuite>`
+	rs := parseString(t, in, Options{Limits: Limits{MaxBytes: 1 << 20}})
+	if len(rs) != 2 {
+		t.Fatalf("got %d results", len(rs))
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	f.Add(`<testsuites><testsuite name="s"><testcase classname="c" name="t"><failure message="m">x</failure></testcase></testsuite></testsuites>`)
 	f.Add(`<testsuite><testcase name="a"><flakyFailure/><rerunFailure/><skipped/></testcase></testsuite>`)
