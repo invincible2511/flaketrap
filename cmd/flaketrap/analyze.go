@@ -50,8 +50,9 @@ CI attempts.`)
 	var (
 		suite  = fs.String("suite", "default", "suite `name` used in the output")
 		format = fs.String("format", "text", "output `format`: text or json")
-		states = fs.String("state", "flaky,broken", "comma-separated `states` to list: flaky, broken, healthy, new, or all")
+		states = fs.String("state", "flaky,broken", "comma-separated `states` to list: flaky, broken, healthy, new, inactive, or all")
 		at     = fs.String("now", "", "evaluate as of this RFC 3339 `time` (default the newest run)")
+		prot   = fs.String("protected", "main,master", "comma-separated protected branch `patterns`; a run without a branch counts as main")
 		strip  listFlag
 		redact listFlag
 	)
@@ -74,6 +75,7 @@ CI attempts.`)
 	if err != nil {
 		return err
 	}
+	protected := store.ProtectedBranches(splitList(*prot))
 	runs, err := collectRuns(fs.Args())
 	if err != nil {
 		return fmt.Errorf("analyze: %w", err)
@@ -99,13 +101,18 @@ CI attempts.`)
 		lastBad time.Time
 	}
 	all := map[key]*series{}
+	failedRuns := 0
 	for _, run := range runs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		results, err := parseFiles(run.files, opt)
+		results, _, err := a.parseFiles(run.files, opt)
 		if err != nil {
-			return fmt.Errorf("analyze: %w", err)
+			a.log.Warn("skipping run with no readable reports", "run", run.name)
+			if failedRuns++; failedRuns == len(runs) {
+				return fmt.Errorf("analyze: %w", err)
+			}
+			continue
 		}
 		total, failed := 0, 0
 		for _, r := range results {
@@ -127,7 +134,7 @@ CI attempts.`)
 			}
 			s.obs = append(s.obs, score.Observation{
 				RunID: run.name, SHA: run.meta.SHA, Branch: run.meta.Branch,
-				Protected: run.meta.PR == 0, Time: run.meta.Time,
+				Protected: protected(run.meta.Branch, run.meta.PR), Time: run.meta.Time,
 				Attempts: r.Attempts, FailedAttempts: r.FailedAttempts, InfraExcluded: infra,
 			})
 			if r.Message != "" && !run.meta.Time.Before(s.lastBad) {

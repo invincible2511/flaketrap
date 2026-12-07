@@ -168,17 +168,28 @@ func parseOptions(strip, redact []string) (junit.Options, error) {
 	return junit.Options{Normalizer: n, Redactor: r}, nil
 }
 
-// parseFiles parses every file and combines the results as one run.
-func parseFiles(files []string, opt junit.Options) ([]junit.Result, error) {
+// parseFiles parses every file and combines the results as one run. A file
+// that cannot be parsed is logged and skipped, so one corrupt report does
+// not discard the others; it is an error only when no file parses.
+func (a *app) parseFiles(files []string, opt junit.Options) (results []junit.Result, skipped int, err error) {
 	var all []junit.Result
+	var firstErr error
 	for _, f := range files {
 		rs, err := parseFile(f, opt)
 		if err != nil {
-			return nil, err
+			a.log.Warn("skipping unreadable report", "err", err)
+			skipped++
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		all = append(all, rs...)
 	}
-	return junit.Combine(all), nil
+	if firstErr != nil && skipped == len(files) {
+		return nil, skipped, firstErr
+	}
+	return junit.Combine(all), skipped, nil
 }
 
 func parseFile(path string, opt junit.Options) ([]junit.Result, error) {

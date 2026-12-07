@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/ci"
@@ -68,7 +70,7 @@ Uploading the same run twice is a no-op.`)
 	if err != nil {
 		return fmt.Errorf("ingest: %w", err)
 	}
-	results, err := parseFiles(files, opt)
+	results, skipped, err := a.parseFiles(files, opt)
 	if err != nil {
 		return fmt.Errorf("ingest: %w", err)
 	}
@@ -94,41 +96,47 @@ Uploading the same run twice is a no-op.`)
 		fmt.Fprintf(a.stdout, "run %d already ingested; nothing changed\n", res.RunID)
 		return nil
 	}
-	fmt.Fprintf(a.stdout, "ingested run %d: %d files, %d tests, %d failed\n", res.RunID, len(files), res.Total, res.Failed)
+	fmt.Fprintf(a.stdout, "ingested run %d: %d files, %d tests, %d failed", res.RunID, len(files)-skipped, res.Total, res.Failed)
+	if skipped > 0 {
+		fmt.Fprintf(a.stdout, "; %d unreadable files skipped", skipped)
+	}
+	fmt.Fprintln(a.stdout)
 	if res.InfraExcluded {
 		a.log.Warn("80% or more of the tests failed; run marked as an infrastructure failure and excluded from scoring", "run", res.RunID)
 	}
 	return nil
 }
 
-// idemKey identifies one upload. With a CI run ID the CI coordinates are
-// enough; without one the report contents stand in for them.
+// idemKey identifies one upload: the same reports from the same CI run.
+// The report contents are always part of it, because GITHUB_JOB is the
+// YAML job id and is shared by every matrix leg and shard of that job.
 func idemKey(m ci.Meta, suite, variant string, files []string) (string, error) {
-	h := sha256.New()
-	fmt.Fprintf(h, "%s\x1f%s\x1f%s\x1f", m.Repo, suite, variant)
-	if m.RunID != "" {
-		fmt.Fprintf(h, "ci\x1f%s\x1f%s\x1f%d", m.RunID, m.Job, m.Attempt)
-		return hex.EncodeToString(h.Sum(nil)), nil
-	}
-	fmt.Fprintf(h, "files\x1f%s\x1f%s\x1f%d", m.SHA, m.Branch, m.PR)
+	sums := make([]string, 0, len(files))
 	for _, f := range files {
-		if err := hashFile(h, f); err != nil {
+		sum, err := hashFile(f)
+		if err != nil {
 			return "", err
 		}
+		sums = append(sums, sum)
 	}
+	sort.Strings(sums)
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%d\x1f%s\x1f%s\x1f%d\x1f%s",
+		m.Repo, suite, variant, m.RunID, m.Job, m.Attempt, m.SHA, m.Branch, m.PR, strings.Join(sums, ","))
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func hashFile(w io.Writer, path string) error {
+func hashFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("hash report: %w", err)
+		return "", fmt.Errorf("hash report: %w", err)
 	}
 	defer f.Close()
-	if _, err := io.Copy(w, f); err != nil {
-		return fmt.Errorf("hash report %s: %w", path, err)
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("hash report %s: %w", path, err)
 	}
-	return nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func envOr(getenv func(string) string, key, def string) string {

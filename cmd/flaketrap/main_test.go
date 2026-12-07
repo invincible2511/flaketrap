@@ -126,20 +126,43 @@ func TestEndToEndGitHubEnv(t *testing.T) {
 		"GITHUB_ACTIONS": "true", "GITHUB_SHA": "abc", "GITHUB_REF": "refs/heads/main",
 		"GITHUB_REF_NAME": "main", "GITHUB_RUN_ID": "1", "GITHUB_JOB": "test", "GITHUB_RUN_ATTEMPT": "1",
 	}
-	first := runCLI(t, env, "ingest", "-db", db, "-suite", "e2e", filepath.Join(e2eDir, "clean.xml"))
-	// Same run ID, job and attempt: a retried upload step, not a new run.
-	second := runCLI(t, env, "ingest", "-db", db, "-suite", "e2e", filepath.Join(e2eDir, "flaky.xml"))
-	if first.code != exitOK || second.code != exitOK || !strings.Contains(second.stdout, "already ingested") {
-		t.Fatalf("first %+v\nsecond %+v", first, second)
+	ingest := func(file string) result {
+		return runCLI(t, env, "ingest", "-db", db, "-suite", "e2e", filepath.Join(e2eDir, file))
+	}
+	first := ingest("clean.xml")
+	// The same reports from the same run, job and attempt: a retried
+	// upload step, not a new run.
+	retry := ingest("clean.xml")
+	// GITHUB_JOB is the YAML job id, shared by every matrix leg and shard,
+	// so other reports in the same job are a separate upload.
+	shard := ingest("flaky.xml")
+	if first.code != exitOK || !strings.Contains(retry.stdout, "already ingested") || !strings.Contains(shard.stdout, "ingested run 2") {
+		t.Fatalf("first %+v\nretry %+v\nshard %+v", first, retry, shard)
 	}
 	env["GITHUB_RUN_ATTEMPT"] = "2"
-	third := runCLI(t, env, "ingest", "-db", db, "-suite", "e2e", filepath.Join(e2eDir, "flaky.xml"))
-	if third.code != exitOK || !strings.Contains(third.stdout, "ingested run 2") {
-		t.Fatalf("third %+v", third)
+	if rerun := ingest("clean.xml"); !strings.Contains(rerun.stdout, "ingested run 3") {
+		t.Fatalf("rerun %+v", rerun)
 	}
 }
 
-func TestEndToEndAnalyze(t *testing.T) {
+func TestIngestSkipsUnreadableFiles(t *testing.T) {
+	dir := t.TempDir()
+	copyFile(t, filepath.Join(e2eDir, "flaky.xml"), filepath.Join(dir, "a.xml"))
+	if err := os.WriteFile(filepath.Join(dir, "b.xml"), []byte("<testsuite><testcase"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := runCLI(t, nil, "ingest", "-db", filepath.Join(t.TempDir(), "ft.db"), "-suite", "s", dir)
+	if r.code != exitOK || !strings.Contains(r.stdout, "1 files, 3 tests") || !strings.Contains(r.stdout, "1 unreadable files skipped") {
+		t.Fatalf("got %+v", r)
+	}
+	if !strings.Contains(r.stderr, "b.xml") {
+		t.Errorf("the bad file is not reported: %s", r.stderr)
+	}
+}
+
+// writeRuns lays out the e2e sequence as analyze run directories.
+func writeRuns(t *testing.T, branch string) string {
+	t.Helper()
 	dir := t.TempDir()
 	for i, file := range sequence {
 		run := filepath.Join(dir, fmt.Sprintf("run%d", i))
@@ -147,12 +170,30 @@ func TestEndToEndAnalyze(t *testing.T) {
 			t.Fatal(err)
 		}
 		copyFile(t, filepath.Join(e2eDir, file), filepath.Join(run, "report.xml"))
-		meta := fmt.Sprintf(`{"sha": "c%d", "branch": "main", "time": %q}`, i,
+		meta := fmt.Sprintf(`{"sha": "c%d", "branch": %q, "time": %q}`, i, branch,
 			start.Add(time.Duration(i)*time.Hour).Format(time.RFC3339))
 		if err := os.WriteFile(filepath.Join(run, runMetaFile), []byte(meta), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return dir
+}
+
+func TestAnalyzeHonoursProtectedBranches(t *testing.T) {
+	dir := writeRuns(t, "feature/x")
+	// Failures on an unprotected branch are not BROKEN evidence.
+	r := runCLI(t, nil, "analyze", "-format", "json", dir)
+	if got := decode(t, r.stdout); got["example.com/e2e::TestBroken"] != "" || got["example.com/e2e::TestFlaky"] != "FLAKY" {
+		t.Fatalf("default protection: %v", got)
+	}
+	r = runCLI(t, nil, "analyze", "-format", "json", "-protected", "main,feature/*", dir)
+	if got := decode(t, r.stdout); got["example.com/e2e::TestBroken"] != "BROKEN" {
+		t.Fatalf("with -protected: %v", got)
+	}
+}
+
+func TestEndToEndAnalyze(t *testing.T) {
+	dir := writeRuns(t, "main")
 	r := runCLI(t, nil, "analyze", "-format", "json", dir)
 	if r.code != exitOK {
 		t.Fatalf("analyze: %+v", r)

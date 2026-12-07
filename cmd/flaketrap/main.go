@@ -31,7 +31,6 @@ Commands:
 Run "flaketrap <command> -h" for the flags of a command.
 `
 
-// exit codes
 const (
 	exitOK    = 0
 	exitError = 1
