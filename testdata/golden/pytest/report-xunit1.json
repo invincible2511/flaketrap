@@ -1,0 +1,108 @@
+[
+  {
+    "key": "tests.test_sample::test_passes",
+    "classname": "tests.test_sample",
+    "name": "test_passes",
+    "file": "tests\\test_sample.py",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 2
+  },
+  {
+    "key": "tests.test_sample::test_fails",
+    "classname": "tests.test_sample",
+    "name": "test_fails",
+    "file": "tests\\test_sample.py",
+    "outcome": "failed",
+    "attempts": 1,
+    "failed_attempts": 1,
+    "duration_ms": 7,
+    "message": "AssertionError: arithmetic is broken\nassert (2 + 2) == 5\ndef test_fails():\n\u003e       assert 2 + 2 == 5, \"arithmetic is broken\"\nE       AssertionError: arithmetic is broken\nE       assert (2 + 2) == 5\n\ntests\\test_sample.py:14: AssertionError",
+    "failure_fp": "d3b8db7d27f6fbce"
+  },
+  {
+    "key": "tests.test_sample::test_skipped",
+    "classname": "tests.test_sample",
+    "name": "test_skipped",
+    "file": "tests\\test_sample.py",
+    "outcome": "skipped",
+    "attempts": 0,
+    "failed_attempts": 0,
+    "duration_ms": 2
+  },
+  {
+    "key": "tests.test_sample::test_xfail",
+    "classname": "tests.test_sample",
+    "name": "test_xfail",
+    "file": "tests\\test_sample.py",
+    "outcome": "skipped",
+    "attempts": 0,
+    "failed_attempts": 0,
+    "duration_ms": 2
+  },
+  {
+    "key": "tests.test_sample::test_setup_error",
+    "classname": "tests.test_sample",
+    "name": "test_setup_error",
+    "file": "tests\\test_sample.py",
+    "outcome": "failed",
+    "attempts": 1,
+    "failed_attempts": 1,
+    "duration_ms": 6,
+    "message": "failed on setup with \"RuntimeError: fixture setup failed\"\n@pytest.fixture\n    def broken_fixture():\n\u003e       raise RuntimeError(\"fixture setup failed\")\nE       RuntimeError: fixture setup failed\n\ntests\\test_sample.py:29: RuntimeError",
+    "failure_fp": "64f2b676f92c1d6c"
+  },
+  {
+    "key": "tests.test_sample::test_param[plain]",
+    "classname": "tests.test_sample",
+    "name": "test_param[plain]",
+    "file": "tests\\test_sample.py",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 2
+  },
+  {
+    "key": "tests.test_sample::test_param[caf\\xe9]",
+    "classname": "tests.test_sample",
+    "name": "test_param[caf\\xe9]",
+    "file": "tests\\test_sample.py",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 2
+  },
+  {
+    "key": "tests.test_sample.TestThing::test_method",
+    "classname": "tests.test_sample.TestThing",
+    "name": "test_method",
+    "file": "tests\\test_sample.py",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 2
+  },
+  {
+    "key": "tests.test_sample.TestThing::test_always_fails",
+    "classname": "tests.test_sample.TestThing",
+    "name": "test_always_fails",
+    "file": "tests\\test_sample.py",
+    "outcome": "failed",
+    "attempts": 1,
+    "failed_attempts": 1,
+    "duration_ms": 102,
+    "message": "AssertionError: list should not be empty\nassert [] == [1]\n  \n  Right contains one more item: #x1B[0m#x1B[94m1#x1B[39;49;00m#x1B[90m#x1B[39;49;00m\n  Use -v to get more diff\nself = \u003ctests.test_sample.TestThing object at 0x000002767EE64320\u003e\n\n    def test_always_fails(self):\n\u003e       assert [] == [1], \"list should not be empty\"\nE       AssertionError: list should not be empty\nE       assert [] == [1]\nE         \nE         Right contains one more item: #x1B[0m#x1B[94m1#x1B[39;49;00m#x1B[90m#x1B[39;49;00m\nE         Use -v to get more diff\n\ntests\\test_sample.py:46: AssertionError",
+    "failure_fp": "1ec680fef39222c7"
+  },
+  {
+    "key": "tests.test_sample::test_flaky_once",
+    "classname": "tests.test_sample",
+    "name": "test_flaky_once",
+    "file": "tests\\test_sample.py",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 7
+  }
+]

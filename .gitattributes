@@ -1,0 +1,5 @@
+* text=auto eol=lf
+
+# Runner output is kept byte for byte.
+testdata/junit/** -text
+testdata/e2e/** -text

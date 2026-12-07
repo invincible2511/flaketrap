@@ -1,0 +1,98 @@
+[
+  {
+    "key": "spec.calculator_spec::Calculator#add adds two numbers",
+    "classname": "spec.calculator_spec",
+    "name": "Calculator#add adds two numbers",
+    "file": "./spec/calculator_spec.rb",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "spec.calculator_spec::Calculator#add fails with an assertion message",
+    "classname": "spec.calculator_spec",
+    "name": "Calculator#add fails with an assertion message",
+    "file": "./spec/calculator_spec.rb",
+    "outcome": "failed",
+    "attempts": 1,
+    "failed_attempts": 1,
+    "duration_ms": 11,
+    "message": "expected: 5\n     got: 4\n\n(compared using ==)\n\nFailure/Error: expect(calc.add(2, 2)).to eq(5)\n\n  expected: 5\n       got: 4\n\n  (compared using ==)\n./spec/calculator_spec.rb:11:in 'block (3 levels) in \u003ctop (required)\u003e'",
+    "failure_fp": "ce511cc2f5bb0b6d"
+  },
+  {
+    "key": "spec.calculator_spec::Calculator#add is pending a database",
+    "classname": "spec.calculator_spec",
+    "name": "Calculator#add is pending a database",
+    "file": "./spec/calculator_spec.rb",
+    "outcome": "skipped",
+    "attempts": 0,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "spec.calculator_spec::Calculator#add raises an unexpected error",
+    "classname": "spec.calculator_spec",
+    "name": "Calculator#add raises an unexpected error",
+    "file": "./spec/calculator_spec.rb",
+    "outcome": "failed",
+    "attempts": 1,
+    "failed_attempts": 1,
+    "duration_ms": 0,
+    "message": "connection pool exhausted\nFailure/Error: raise \"connection pool exhausted\"\n\nRuntimeError:\n  connection pool exhausted\n./spec/calculator_spec.rb:19:in 'block (3 levels) in \u003ctop (required)\u003e'",
+    "failure_fp": "551afbeaa026d4c7"
+  },
+  {
+    "key": "spec.calculator_spec::Calculator#add with 1 and 2 returns 3",
+    "classname": "spec.calculator_spec",
+    "name": "Calculator#add with 1 and 2 returns 3",
+    "file": "./spec/calculator_spec.rb",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "spec.calculator_spec::Calculator#add with 2 and 3 returns 5",
+    "classname": "spec.calculator_spec",
+    "name": "Calculator#add with 2 and 3 returns 5",
+    "file": "./spec/calculator_spec.rb",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "spec.calculator_spec::Calculator when empty nested context handles café naïve input",
+    "classname": "spec.calculator_spec",
+    "name": "Calculator when empty nested context handles café naïve input",
+    "file": "./spec/calculator_spec.rb",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "spec.retry_spec::Retry fails once then passes",
+    "classname": "spec.retry_spec",
+    "name": "Retry fails once then passes",
+    "file": "./spec/retry_spec.rb",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 2
+  },
+  {
+    "key": "spec.retry_spec::Retry fails on every attempt",
+    "classname": "spec.retry_spec",
+    "name": "Retry fails on every attempt",
+    "file": "./spec/retry_spec.rb",
+    "outcome": "failed",
+    "attempts": 1,
+    "failed_attempts": 1,
+    "duration_ms": 3,
+    "message": "expected: true\n     got: false\n\n(compared using ==)\n\nFailure/Error: expect(false).to eq(true)\n\n  expected: true\n       got: false\n\n  (compared using ==)\n./spec/retry_spec.rb:14:in 'block (2 levels) in \u003ctop (required)\u003e'",
+    "failure_fp": "5ffd9761ef06bbf9"
+  }
+]

@@ -1,0 +1,214 @@
+[
+  {
+    "key": "math.spec.js::math › adds two numbers",
+    "classname": "math.spec.js",
+    "name": "math › adds two numbers",
+    "variant": "chromium",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 24
+  },
+  {
+    "key": "math.spec.js::math › fails with an assertion message",
+    "classname": "math.spec.js",
+    "name": "math › fails with an assertion message",
+    "variant": "chromium",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 37,
+    "message": "two times two\n\n\nError: two times two\n\nexpect(received).toBe(expected) // Object.is equality\n\nExpected: 5\nReceived: 4\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:10:36",
+    "failure_fp": "a264e71bdc6b8b51"
+  },
+  {
+    "key": "math.spec.js::math › is skipped for now",
+    "classname": "math.spec.js",
+    "name": "math › is skipped for now",
+    "variant": "chromium",
+    "outcome": "skipped",
+    "attempts": 0,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "math.spec.js::math › passes on the second attempt",
+    "classname": "math.spec.js",
+    "name": "math › passes on the second attempt",
+    "variant": "chromium",
+    "outcome": "passed",
+    "attempts": 2,
+    "failed_attempts": 1,
+    "duration_ms": 34,
+    "message": "expect(received).toBeGreaterThan(expected)\n\n\nError: expect(received).toBeGreaterThan(expected)\n\nExpected: \u003e 0\nReceived:   0\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:19:28",
+    "failure_fp": "da0b21668e179e85"
+  },
+  {
+    "key": "math.spec.js::math › fails on every attempt",
+    "classname": "math.spec.js",
+    "name": "math › fails on every attempt",
+    "variant": "chromium",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 19,
+    "message": "always broken\n\n\nError: always broken\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:23:11",
+    "failure_fp": "974a8421a2d7f5ce"
+  },
+  {
+    "key": "math.spec.js::math › add(1, 1) = 2",
+    "classname": "math.spec.js",
+    "name": "math › add(1, 1) = 2",
+    "variant": "chromium",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 27
+  },
+  {
+    "key": "math.spec.js::math › add(2, 3) = 5",
+    "classname": "math.spec.js",
+    "name": "math › add(2, 3) = 5",
+    "variant": "chromium",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 24
+  },
+  {
+    "key": "math.spec.js::math › add(10, -4) = 6",
+    "classname": "math.spec.js",
+    "name": "math › add(10, -4) = 6",
+    "variant": "chromium",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 29
+  },
+  {
+    "key": "math.spec.js::math › nested › deeper › works two levels down",
+    "classname": "math.spec.js",
+    "name": "math › nested › deeper › works two levels down",
+    "variant": "chromium",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 19
+  },
+  {
+    "key": "math.spec.js::math › handles café naïve input",
+    "classname": "math.spec.js",
+    "name": "math › handles café naïve input",
+    "variant": "chromium",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 17
+  },
+  {
+    "key": "math.spec.js::math › adds two numbers",
+    "classname": "math.spec.js",
+    "name": "math › adds two numbers",
+    "variant": "firefox",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 22
+  },
+  {
+    "key": "math.spec.js::math › fails with an assertion message",
+    "classname": "math.spec.js",
+    "name": "math › fails with an assertion message",
+    "variant": "firefox",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 26,
+    "message": "two times two\n\n\nError: two times two\n\nexpect(received).toBe(expected) // Object.is equality\n\nExpected: 5\nReceived: 4\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:10:36",
+    "failure_fp": "a264e71bdc6b8b51"
+  },
+  {
+    "key": "math.spec.js::math › is skipped for now",
+    "classname": "math.spec.js",
+    "name": "math › is skipped for now",
+    "variant": "firefox",
+    "outcome": "skipped",
+    "attempts": 0,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "math.spec.js::math › passes on the second attempt",
+    "classname": "math.spec.js",
+    "name": "math › passes on the second attempt",
+    "variant": "firefox",
+    "outcome": "passed",
+    "attempts": 2,
+    "failed_attempts": 1,
+    "duration_ms": 43,
+    "message": "expect(received).toBeGreaterThan(expected)\n\n\nError: expect(received).toBeGreaterThan(expected)\n\nExpected: \u003e 0\nReceived:   0\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:19:28",
+    "failure_fp": "da0b21668e179e85"
+  },
+  {
+    "key": "math.spec.js::math › fails on every attempt",
+    "classname": "math.spec.js",
+    "name": "math › fails on every attempt",
+    "variant": "firefox",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 26,
+    "message": "always broken\n\n\nError: always broken\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:23:11",
+    "failure_fp": "974a8421a2d7f5ce"
+  },
+  {
+    "key": "math.spec.js::math › add(1, 1) = 2",
+    "classname": "math.spec.js",
+    "name": "math › add(1, 1) = 2",
+    "variant": "firefox",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 27
+  },
+  {
+    "key": "math.spec.js::math › add(2, 3) = 5",
+    "classname": "math.spec.js",
+    "name": "math › add(2, 3) = 5",
+    "variant": "firefox",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 7
+  },
+  {
+    "key": "math.spec.js::math › add(10, -4) = 6",
+    "classname": "math.spec.js",
+    "name": "math › add(10, -4) = 6",
+    "variant": "firefox",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 16
+  },
+  {
+    "key": "math.spec.js::math › nested › deeper › works two levels down",
+    "classname": "math.spec.js",
+    "name": "math › nested › deeper › works two levels down",
+    "variant": "firefox",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 62
+  },
+  {
+    "key": "math.spec.js::math › handles café naïve input",
+    "classname": "math.spec.js",
+    "name": "math › handles café naïve input",
+    "variant": "firefox",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 120
+  }
+]

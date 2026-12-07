@@ -1,0 +1,78 @@
+[
+  {
+    "key": "Sample.Tests.CalculatorTests::Adds",
+    "classname": "Sample.Tests.CalculatorTests",
+    "name": "Adds",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 2
+  },
+  {
+    "key": "Sample.Tests.CalculatorTests::FailsWithMessage",
+    "classname": "Sample.Tests.CalculatorTests",
+    "name": "FailsWithMessage",
+    "outcome": "failed",
+    "attempts": 1,
+    "failed_attempts": 1,
+    "duration_ms": 13,
+    "message": "Assert.Equal() Failure: Values differ\nExpected: 5\nActual:   4\n   at Sample.Tests.CalculatorTests.FailsWithMessage() in /src/Sample.Tests/CalculatorTests.cs:line 15",
+    "failure_fp": "e3124e5875aa5875"
+  },
+  {
+    "key": "Sample.Tests.CalculatorTests::NeedsDatabase",
+    "classname": "Sample.Tests.CalculatorTests",
+    "name": "NeedsDatabase",
+    "outcome": "skipped",
+    "attempts": 0,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "Sample.Tests.CalculatorTests::ThrowsUnexpectedly",
+    "classname": "Sample.Tests.CalculatorTests",
+    "name": "ThrowsUnexpectedly",
+    "outcome": "failed",
+    "attempts": 1,
+    "failed_attempts": 1,
+    "duration_ms": 1,
+    "message": "System.InvalidOperationException : connection pool exhausted\n   at Sample.Tests.CalculatorTests.ThrowsUnexpectedly() in /src/Sample.Tests/CalculatorTests.cs:line 21",
+    "failure_fp": "65f0752c8e24234b"
+  },
+  {
+    "key": "Sample.Tests.CalculatorTests::Sums(a: 1, b: 2, expected: 3)",
+    "classname": "Sample.Tests.CalculatorTests",
+    "name": "Sums(a: 1, b: 2, expected: 3)",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "Sample.Tests.CalculatorTests::Sums(a: 2, b: 3, expected: 5)",
+    "classname": "Sample.Tests.CalculatorTests",
+    "name": "Sums(a: 2, b: 3, expected: 5)",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "Sample.Tests.CalculatorTests::handles café naïve input",
+    "classname": "Sample.Tests.CalculatorTests",
+    "name": "handles café naïve input",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "Sample.Tests.CalculatorTests+WhenEmpty::IsEmpty",
+    "classname": "Sample.Tests.CalculatorTests+WhenEmpty",
+    "name": "IsEmpty",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  }
+]

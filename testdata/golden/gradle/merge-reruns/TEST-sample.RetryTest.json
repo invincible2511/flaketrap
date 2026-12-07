@@ -1,0 +1,44 @@
+[
+  {
+    "key": "sample.RetryTest::failsOnceThenPasses()",
+    "classname": "sample.RetryTest",
+    "name": "failsOnceThenPasses()",
+    "outcome": "passed",
+    "attempts": 2,
+    "failed_attempts": 1,
+    "duration_ms": 2,
+    "message": "org.opentest4j.AssertionFailedError: first attempt fails ==\u003e expected: \u003ctrue\u003e but was: \u003cfalse\u003e\n\n      org.opentest4j.AssertionFailedError: first attempt fails ==\u003e expected: \u003ctrue\u003e but was: \u003cfalse\u003e\n\tat app//sample.RetryTest.failsOnceThenPasses(RetryTest.java:18)",
+    "failure_fp": "a1f8bccbcb05a77f"
+  },
+  {
+    "key": "sample.RetryTest::alwaysFails()",
+    "classname": "sample.RetryTest",
+    "name": "alwaysFails()",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 4,
+    "message": "org.opentest4j.AssertionFailedError: still broken ==\u003e expected: \u003c1\u003e but was: \u003c2\u003e\norg.opentest4j.AssertionFailedError: still broken ==\u003e expected: \u003c1\u003e but was: \u003c2\u003e\n\tat app//sample.RetryTest.alwaysFails(RetryTest.java:24)",
+    "failure_fp": "f38647f1fceb64e3"
+  },
+  {
+    "key": "sample.RetryTest::passes()",
+    "classname": "sample.RetryTest",
+    "name": "passes()",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 1
+  },
+  {
+    "key": "sample.RetryTest::throwsUnexpectedly()",
+    "classname": "sample.RetryTest",
+    "name": "throwsUnexpectedly()",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 2,
+    "message": "java.lang.IllegalStateException: connection pool exhausted\njava.lang.IllegalStateException: connection pool exhausted\n\tat app//sample.RetryTest.throwsUnexpectedly(RetryTest.java:29)",
+    "failure_fp": "bb455507064add90"
+  }
+]

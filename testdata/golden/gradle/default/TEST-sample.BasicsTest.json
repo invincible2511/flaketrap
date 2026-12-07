@@ -1,0 +1,47 @@
+[
+  {
+    "key": "sample.BasicsTest::unicodeDisplayName()",
+    "classname": "sample.BasicsTest",
+    "name": "unicodeDisplayName()",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 1
+  },
+  {
+    "key": "sample.BasicsTest::disabled()",
+    "classname": "sample.BasicsTest",
+    "name": "disabled()",
+    "outcome": "skipped",
+    "attempts": 0,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "sample.BasicsTest::sums(int, int, int)[1]",
+    "classname": "sample.BasicsTest",
+    "name": "sums(int, int, int)[1]",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 3
+  },
+  {
+    "key": "sample.BasicsTest::sums(int, int, int)[2]",
+    "classname": "sample.BasicsTest",
+    "name": "sums(int, int, int)[2]",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 1
+  },
+  {
+    "key": "sample.BasicsTest$WhenEmpty::isEmpty()",
+    "classname": "sample.BasicsTest$WhenEmpty",
+    "name": "isEmpty()",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 1
+  }
+]

@@ -1,0 +1,421 @@
+// Package junit parses JUnit XML from many test runners into one normalised
+// result per test, with retries folded into attempt counts.
+package junit
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/invincible2511/flaketrap/internal/identity"
+)
+
+// Outcome is the final result of a test in one run.
+type Outcome string
+
+const (
+	Passed  Outcome = "passed"
+	Failed  Outcome = "failed"
+	Skipped Outcome = "skipped"
+)
+
+// Result is one test in one report. Retries are attempts on one result:
+// Attempts counts executions and FailedAttempts the failing ones, so a
+// pass after a retry is Passed with FailedAttempts > 0.
+type Result struct {
+	Key            string  `json:"key"`
+	Classname      string  `json:"classname"`
+	Name           string  `json:"name"`
+	File           string  `json:"file,omitempty"`
+	Variant        string  `json:"variant,omitempty"`
+	Outcome        Outcome `json:"outcome"`
+	Attempts       int     `json:"attempts"`
+	FailedAttempts int     `json:"failed_attempts"`
+	DurationMS     int64   `json:"duration_ms"`
+	Message        string  `json:"message,omitempty"`
+	FailureFP      string  `json:"failure_fp,omitempty"`
+}
+
+// Limits bound the work done on one report.
+type Limits struct {
+	MaxBytes int64 // decompressed size
+	MaxCases int
+	MaxDepth int
+}
+
+// DefaultLimits match the documented upload limits.
+var DefaultLimits = Limits{MaxBytes: 500 << 20, MaxCases: 200_000, MaxDepth: 64}
+
+// Options configure Parse. Zero values use DefaultLimits, whitespace-only
+// normalisation and no redaction beyond truncation.
+type Options struct {
+	Limits     Limits
+	Normalizer *identity.Normalizer
+	Redactor   *Redactor
+}
+
+var (
+	ErrTooLarge   = errors.New("junit: report exceeds size limit")
+	ErrTooMany    = errors.New("junit: report exceeds test case limit")
+	ErrTooDeep    = errors.New("junit: report exceeds nesting limit")
+	ErrNotJUnit   = errors.New("junit: root element is not testsuites or testsuite")
+	ErrEmptyInput = errors.New("junit: empty report")
+)
+
+// maxRawMessage bounds failure text held in memory before redaction.
+const maxRawMessage = 64 << 10
+
+type rawCase struct {
+	suite, hostname       string
+	classname, name, file string
+	seconds               float64
+	outcome               Outcome
+	failures              int
+	flaky, reruns         int
+	msg                   strings.Builder
+}
+
+// Parse reads one JUnit XML document, optionally gzip-compressed. It never
+// keeps system-out or system-err.
+func Parse(r io.Reader, opt Options) ([]Result, error) {
+	lim := opt.Limits
+	if lim == (Limits{}) {
+		lim = DefaultLimits
+	}
+	in, err := decompress(r)
+	if err != nil {
+		return nil, err
+	}
+	cr := &capReader{r: io.LimitReader(in, lim.MaxBytes+1), max: lim.MaxBytes}
+	cases, hostIsVariant, err := scan(cr, lim)
+	if err != nil {
+		return nil, err
+	}
+	return fold(cases, hostIsVariant, opt), nil
+}
+
+func decompress(r io.Reader) (io.Reader, error) {
+	br := bufio.NewReader(r)
+	head, _ := br.Peek(3)
+	if len(head) >= 2 && head[0] == 0x1f && head[1] == 0x8b {
+		zr, err := gzip.NewReader(br)
+		if err != nil {
+			return nil, fmt.Errorf("junit: gzip: %w", err)
+		}
+		return zr, nil
+	}
+	if bytes.HasPrefix(head, []byte("\xef\xbb\xbf")) {
+		_, _ = br.Discard(3)
+	}
+	return br, nil
+}
+
+type capReader struct {
+	r    io.Reader
+	read int64
+	max  int64
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.read += int64(n)
+	if c.read > c.max {
+		return n, ErrTooLarge
+	}
+	return n, err
+}
+
+// scan also reports whether testsuite hostnames name a variant. Playwright
+// puts the project there and is the only runner whose root testsuites
+// element carries an id attribute.
+func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err error) {
+	d := xml.NewDecoder(r)
+	d.CharsetReader = charsetReader
+
+	type suite struct{ name, hostname string }
+	var (
+		suites []suite
+		stack  []string
+		cur    *rawCase
+		// capture is the stack depth of the failure element whose text is
+		// being collected, or 0.
+		capture int
+		sawRoot bool
+		docFile string
+	)
+	for {
+		tok, terr := d.Token()
+		if terr == io.EOF {
+			break
+		}
+		if terr != nil {
+			if errors.Is(terr, ErrTooLarge) {
+				return nil, false, ErrTooLarge
+			}
+			return nil, false, fmt.Errorf("junit: malformed XML: %w", terr)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if len(stack) >= lim.MaxDepth {
+				return nil, false, ErrTooDeep
+			}
+			name := t.Name.Local
+			if !sawRoot {
+				if name != "testsuites" && name != "testsuite" {
+					return nil, false, ErrNotJUnit
+				}
+				sawRoot = true
+				_, hasID := attrOK(t, "id")
+				hostIsVariant = hasID && name == "testsuites"
+			}
+			stack = append(stack, name)
+			switch {
+			case name == "testsuite":
+				suites = append(suites, suite{attr(t, "name"), attr(t, "hostname")})
+				// mocha-junit-reporter puts the spec file only on the
+				// "Root Suite" element that precedes the real suites.
+				if docFile == "" {
+					docFile = attr(t, "file")
+				}
+			case name == "testcase":
+				if len(cases) >= lim.MaxCases {
+					return nil, false, ErrTooMany
+				}
+				cur = &rawCase{
+					classname: attr(t, "classname"),
+					name:      attr(t, "name"),
+					file:      attr(t, "file"),
+					outcome:   Passed,
+				}
+				cur.seconds, _ = strconv.ParseFloat(strings.TrimSpace(attr(t, "time")), 64)
+				if n := len(suites); n > 0 {
+					cur.suite, cur.hostname = suites[n-1].name, suites[n-1].hostname
+				}
+				if cur.file == "" {
+					cur.file = docFile
+				}
+			case cur != nil:
+				startInCase(cur, t, len(stack), &capture)
+			}
+		case xml.EndElement:
+			n := len(stack)
+			if n == 0 {
+				continue
+			}
+			name := stack[n-1]
+			stack = stack[:n-1]
+			if capture == n {
+				capture = 0
+			}
+			switch name {
+			case "testsuite":
+				if len(suites) > 0 {
+					suites = suites[:len(suites)-1]
+				}
+			case "testcase":
+				if cur != nil {
+					cases = append(cases, cur)
+					cur = nil
+				}
+			}
+		case xml.CharData:
+			if cur == nil || capture == 0 {
+				continue
+			}
+			if !insideOutput(stack[capture:]) {
+				appendBounded(&cur.msg, string(t))
+			}
+		}
+	}
+	if !sawRoot {
+		return nil, false, ErrEmptyInput
+	}
+	return cases, hostIsVariant, nil
+}
+
+func startInCase(c *rawCase, t xml.StartElement, depth int, capture *int) {
+	failure := true
+	switch t.Name.Local {
+	case "failure", "error":
+		// Vitest writes one failure element per failed attempt.
+		c.outcome = Failed
+		c.failures++
+	case "skipped":
+		if c.outcome != Failed {
+			c.outcome = Skipped
+		}
+		failure = false
+	case "flakyFailure", "flakyError":
+		c.flaky++
+	case "rerunFailure", "rerunError":
+		c.reruns++
+	default:
+		failure = false
+	}
+	// Keep the first failure's text only; later attempts usually repeat it.
+	if failure && c.msg.Len() == 0 && *capture == 0 {
+		*capture = depth
+		if m := attr(t, "message"); m != "" {
+			appendBounded(&c.msg, m+"\n")
+		}
+	}
+}
+
+// insideOutput reports whether the open elements include captured stdout
+// or stderr, which is never stored.
+func insideOutput(open []string) bool {
+	for _, name := range open {
+		if name == "system-out" || name == "system-err" {
+			return true
+		}
+	}
+	return false
+}
+
+func appendBounded(b *strings.Builder, s string) {
+	if room := maxRawMessage - b.Len(); room > 0 {
+		if len(s) > room {
+			s = s[:room]
+		}
+		b.WriteString(s)
+	}
+}
+
+func attr(t xml.StartElement, name string) string {
+	v, _ := attrOK(t, name)
+	return v
+}
+
+func attrOK(t xml.StartElement, name string) (string, bool) {
+	for _, a := range t.Attr {
+		if a.Name.Local == name {
+			return a.Value, true
+		}
+	}
+	return "", false
+}
+
+func charsetReader(label string, in io.Reader) (io.Reader, error) {
+	switch strings.ToLower(label) {
+	case "us-ascii", "ascii", "utf8":
+		return in, nil
+	case "iso-8859-1", "latin1", "latin-1":
+		return latin1Reader{bufio.NewReader(in)}, nil
+	}
+	return nil, fmt.Errorf("unsupported charset %q", label)
+}
+
+type latin1Reader struct{ r *bufio.Reader }
+
+func (l latin1Reader) Read(p []byte) (int, error) {
+	n := 0
+	for n+2 <= len(p) {
+		b, err := l.r.ReadByte()
+		if err != nil {
+			if n > 0 {
+				return n, nil
+			}
+			return 0, err
+		}
+		if b < 0x80 {
+			p[n] = b
+			n++
+			continue
+		}
+		p[n], p[n+1] = 0xc0|b>>6, 0x80|b&0x3f
+		n += 2
+	}
+	return n, nil
+}
+
+type groupKey struct{ key, variant string }
+
+// fold normalises names and groups repeated test cases (Gradle test-retry,
+// gotestsum --rerun-fails) into one result, keeping report order.
+func fold(cases []*rawCase, hostIsVariant bool, opt Options) []Result {
+	all := make([]Result, 0, len(cases))
+	for _, c := range cases {
+		classname := c.classname
+		if strings.TrimSpace(classname) == "" {
+			classname = c.suite
+		}
+		cn, n := opt.Normalizer.Names(classname, c.name)
+		r := Result{
+			Key:        identity.Key(cn, n),
+			Classname:  cn,
+			Name:       n,
+			File:       strings.TrimSpace(c.file),
+			Outcome:    c.outcome,
+			DurationMS: int64(c.seconds * 1000),
+		}
+		if hostIsVariant {
+			r.Variant = c.hostname
+		}
+		switch c.outcome {
+		case Passed:
+			r.Attempts, r.FailedAttempts = 1+c.flaky, c.flaky
+		case Failed:
+			r.Attempts = c.failures + c.reruns
+			r.FailedAttempts = r.Attempts
+		}
+		if raw := strings.TrimSpace(c.msg.String()); raw != "" {
+			r.Message = opt.Redactor.Clean(raw)
+			r.FailureFP = fingerprint(r.Message)
+		}
+		all = append(all, r)
+	}
+	return Combine(all)
+}
+
+// Combine folds results with the same key and variant into one, in order
+// of first appearance. Use it for the reports of one run.
+func Combine(rs []Result) []Result {
+	var out []Result
+	index := map[groupKey]int{}
+	for _, r := range rs {
+		k := groupKey{r.Key, r.Variant}
+		i, seen := index[k]
+		if !seen {
+			index[k] = len(out)
+			out = append(out, r)
+			continue
+		}
+		merge(&out[i], r)
+	}
+	return out
+}
+
+// merge folds a later occurrence of the same test into prev. The last
+// executed occurrence decides the outcome; skips never override a run.
+func merge(prev *Result, next Result) {
+	if next.Outcome != Skipped {
+		prev.Outcome = next.Outcome
+	}
+	prev.Attempts += next.Attempts
+	prev.FailedAttempts += next.FailedAttempts
+	prev.DurationMS += next.DurationMS
+	if prev.File == "" {
+		prev.File = next.File
+	}
+	if prev.Message == "" {
+		prev.Message, prev.FailureFP = next.Message, next.FailureFP
+	}
+}
+
+var volatileRE = regexp.MustCompile(`0x[0-9a-fA-F]+|[0-9]+`)
+
+// fingerprint groups failures by message shape, ignoring numbers and
+// addresses that change between runs.
+func fingerprint(msg string) string {
+	sum := sha256.Sum256([]byte(volatileRE.ReplaceAllString(msg, "#")))
+	return hex.EncodeToString(sum[:8])
+}

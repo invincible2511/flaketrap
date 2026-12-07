@@ -1,0 +1,67 @@
+[
+  {
+    "key": "sample.BasicsTest::unicodeDisplayName",
+    "classname": "sample.BasicsTest",
+    "name": "unicodeDisplayName",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 118
+  },
+  {
+    "key": "sample.BasicsTest::comparesStrings",
+    "classname": "sample.BasicsTest",
+    "name": "comparesStrings",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 28,
+    "message": "accented greeting should match ==\u003e expected: \u003ccafé\u003e but was: \u003ccafe\u003e\norg.opentest4j.AssertionFailedError: accented greeting should match ==\u003e expected: \u003ccafé\u003e but was: \u003ccafe\u003e\n\tat org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)\n\tat org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)\n\tat org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)\n\tat org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:182)\n\tat org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1156)\n\tat sample.BasicsTest.comparesStrings(BasicsTest.java:22)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)",
+    "failure_fp": "7f51821db318a10a"
+  },
+  {
+    "key": "sample.BasicsTest::sums(int, int, int)[1]",
+    "classname": "sample.BasicsTest",
+    "name": "sums(int, int, int)[1]",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 80
+  },
+  {
+    "key": "sample.BasicsTest::sums(int, int, int)[2]",
+    "classname": "sample.BasicsTest",
+    "name": "sums(int, int, int)[2]",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 4
+  },
+  {
+    "key": "sample.BasicsTest::skippedForNow",
+    "classname": "sample.BasicsTest",
+    "name": "skippedForNow",
+    "outcome": "skipped",
+    "attempts": 0,
+    "failed_attempts": 0,
+    "duration_ms": 0
+  },
+  {
+    "key": "sample.BasicsTest::addsNumbers",
+    "classname": "sample.BasicsTest",
+    "name": "addsNumbers",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 4
+  },
+  {
+    "key": "sample.BasicsTest$WhenEmpty::hasNoLength",
+    "classname": "sample.BasicsTest$WhenEmpty",
+    "name": "hasNoLength",
+    "outcome": "passed",
+    "attempts": 1,
+    "failed_attempts": 0,
+    "duration_ms": 11
+  }
+]

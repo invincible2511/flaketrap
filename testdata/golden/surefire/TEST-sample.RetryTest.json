@@ -1,0 +1,46 @@
+[
+  {
+    "key": "sample.RetryTest::alwaysFails",
+    "classname": "sample.RetryTest",
+    "name": "alwaysFails",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 7,
+    "message": "this never works\norg.opentest4j.AssertionFailedError: this never works\n\tat org.junit.jupiter.api.AssertionUtils.fail(AssertionUtils.java:38)\n\tat org.junit.jupiter.api.Assertions.fail(Assertions.java:138)\n\tat sample.RetryTest.alwaysFails(RetryTest.java:31)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)",
+    "failure_fp": "b95f1eba910b7ffd"
+  },
+  {
+    "key": "sample.RetryTest::throwsOnceThenPasses",
+    "classname": "sample.RetryTest",
+    "name": "throwsOnceThenPasses",
+    "outcome": "passed",
+    "attempts": 2,
+    "failed_attempts": 1,
+    "duration_ms": 7,
+    "message": "connection reset on first attempt\n\n      java.lang.IllegalStateException: connection reset on first attempt\n\tat sample.RetryTest.throwsOnceThenPasses(RetryTest.java:25)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)",
+    "failure_fp": "33528c3e2ed24abd"
+  },
+  {
+    "key": "sample.RetryTest::throwsUnexpectedException",
+    "classname": "sample.RetryTest",
+    "name": "throwsUnexpectedException",
+    "outcome": "failed",
+    "attempts": 3,
+    "failed_attempts": 3,
+    "duration_ms": 39,
+    "message": "Cannot invoke \"Object.toString()\" because \"value\" is null\njava.lang.NullPointerException: Cannot invoke \"Object.toString()\" because \"value\" is null\n\tat sample.RetryTest.throwsUnexpectedException(RetryTest.java:37)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)",
+    "failure_fp": "b905a54279bbbbe2"
+  },
+  {
+    "key": "sample.RetryTest::passesOnRetry",
+    "classname": "sample.RetryTest",
+    "name": "passesOnRetry",
+    "outcome": "passed",
+    "attempts": 2,
+    "failed_attempts": 1,
+    "duration_ms": 9,
+    "message": "not warmed up yet ==\u003e expected: \u003c2\u003e but was: \u003c1\u003e\n\n      org.opentest4j.AssertionFailedError: not warmed up yet ==\u003e expected: \u003c2\u003e but was: \u003c1\u003e\n\tat org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)\n\tat org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)\n\tat org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)\n\tat org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)\n\tat org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)\n\tat sample.RetryTest.passesOnRetry(RetryTest.java:18)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)",
+    "failure_fp": "9f18e8e266a99980"
+  }
+]
