@@ -73,10 +73,11 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 - `quarantine(test_id, mode, source, reason, owner, expires_at)`
 - Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events` and `tokens`.
 
-**Retries are attempts on one result.** Surefire `flakyFailure`/`flakyError` means passed after failing; `rerunFailure`/`rerunError` means failed every attempt [11]. Gradle `mergeReruns` [12] and Playwright `includeRetries` [13] emit the same. Repeated `<testcase>` elements with one identity (Gradle test-retry, `gotestsum --rerun-fails` [14]) are grouped in order. A new `ci_attempt` on the same SHA adds evidence for that commit.
+**Retries are attempts on one result.** Surefire `flakyFailure`/`flakyError` means passed after failing; `rerunFailure`/`rerunError` means failed every attempt [11]. Gradle `mergeReruns` [12] and Playwright `includeRetries` [13] emit the same. Jest, pytest-rerunfailures, rspec-retry, Cypress and Playwright's default reporter leave retries out of the XML, so the docs recommend `includeRetries` for Playwright and CI job reruns on the same SHA for the others. Repeated `<testcase>` elements with one identity (Gradle test-retry, `gotestsum --rerun-fails` [14]) are grouped in order. A new `ci_attempt` on the same SHA adds evidence for that commit.
 
 **Identity:**
-- Key: `suite + norm(classname) + "::" + norm(name)`.
+- Key: `suite + norm(classname) + "::" + norm(name)`. The test row is unique per suite (and so per repo); the parts are hashed with a separator that cannot occur in a normalised name.
+- When the classname collapses (Jest, Cypress), the file joins the key, so one title in two files stays two tests. Occurrences of one key from different files are never merged as retries.
 - Matrix axes (OS, Playwright project) are stored as `variant`, not as part of the key.
 - Normalisation trims and strips ANSI, collapses the name when classname equals name, and applies configurable `identity.strip` regexes to remove durations, addresses and UUIDs.
 
@@ -99,7 +100,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 Scores are computed per test and variant over a 14-day window. Each observation is weighted by `w = 2^(-age/7d)`.
 
 - **Mixed commit:** a SHA with at least one failed and one passed attempt, within or across runs (Google's definition [2], Trunk's pass-on-retry [4]); counts on all branches.
-- **Flip:** on protected branches only, a pass/fail change between consecutive runs ordered by commit time. This follows Apple's flipRate [18].
+- **Flip:** on protected branches only, a pass/fail change between consecutive runs ordered by commit time, or by run time when any run on that branch has no commit time. This follows Apple's flipRate [18]. Protected branches default to `main` and `master` and are set with `-protected`.
 - **Score:** take `p = k/n`, where `k` is the weighted count of mixed commits plus flips and `n` is the weighted count of commits observed. The score is the Wilson lower bound, `(p + z²/2n - z*sqrt(p(1-p)/n + z²/4n²)) / (1 + z²/n)` with `z = 1.96`. Rank by score x runs it turned red.
 
 **States:**
@@ -110,6 +111,7 @@ Scores are computed per test and variant over a 14-day window. Each observation 
 | BROKEN | The last 3 protected runs failed on every attempt, or the failure-rate lower bound is at least 0.9 over 10 or more runs. Overrides FLAKY. Never auto-quarantined; a quarantined test that becomes BROKEN is unmuted and flagged in the PR comment |
 | HEALTHY again | 7 days and 20 or more runs with no evidence (hysteresis) |
 | NEW | Fewer than 5 runs. Reported, not classified |
+| INACTIVE | No runs in the 14-day window: the test was deleted, renamed or always skipped. Overrides every other state, so a FLAKY or BROKEN test that stops running ages out instead of staying flagged forever |
 
 **Keeping broken tests out of FLAKY:** PR branches count only same-SHA evidence (fix-across-commits is not a flake); uploads with 80%+ failures among 10+ tests are `infra_excluded` [4]; cancelled runs are ignored; single-variant flakes get a variant-scoped status.
 

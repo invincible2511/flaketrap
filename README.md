@@ -2,7 +2,7 @@
 
 Self-hosted flaky-test detection and quarantine for any CI system and any test runner.
 
-flaketrap reads the JUnit XML your tests already produce. It keeps per-test history in a database you run yourself, and classifies each test as FLAKY, BROKEN, HEALTHY or NEW. A flake is a commit where the same test both failed and passed, or a test that keeps flipping on a protected branch. A test that fails every time is BROKEN, not flaky. The design is in [docs/DESIGN.md](docs/DESIGN.md).
+flaketrap reads the JUnit XML your tests already produce. It keeps per-test history in a database you run yourself, and classifies each test as FLAKY, BROKEN, HEALTHY, NEW or INACTIVE (no recent runs). A flake is a commit where the same test both failed and passed, or a test that keeps flipping on a protected branch. A test that fails every time is BROKEN, not flaky. The design is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Status
 
@@ -42,7 +42,16 @@ Score a folder of downloaded reports without a database. Each subfolder is one r
 flaketrap analyze artifacts/
 ```
 
-Run `flaketrap <command> -h` for every flag.
+Run `flaketrap <command> -h` for every flag. Runs on `main` and `master` count as protected; change that with `-protected 'main,release/*'`. Pull request runs never are.
+
+### Make retries visible
+
+A test that fails and then passes on retry is the strongest sign of a flake. flaketrap can only see it if the retry is in the XML:
+
+- Playwright: set `includeRetries: true` on the junit reporter, or `PLAYWRIGHT_JUNIT_INCLUDE_RETRIES=1`. The default report hides passed-after-retry tests.
+- Gradle: test-retry works as is; `reports.junitXml.mergeReruns = true` works too.
+- Maven Surefire (`rerunFailingTestsCount`), gotestsum (`--rerun-fails`) and Vitest (`retry`) need no change.
+- Jest (`jest.retryTimes`), pytest-rerunfailures, rspec-retry and Cypress retries leave no trace in the XML. Rerun the failed CI job instead, which tests the same commit again, and ingest each attempt; flaketrap counts a pass and a failure on one SHA as a mixed commit.
 
 ## Development
 
