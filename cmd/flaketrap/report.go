@@ -21,7 +21,7 @@ branch).`)
 		db        = fs.String("db", envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db"), "SQLite database `path` (env FLAKETRAP_DB)")
 		suite     = fs.String("suite", "", "only this suite `name`")
 		format    = fs.String("format", "text", "output `format`: text or json")
-		states    = fs.String("state", "flaky,broken", "comma-separated `states` to list: flaky, broken, healthy, new, or all")
+		states    = fs.String("state", "flaky,broken", "comma-separated `states` to list: flaky, broken, healthy, new, inactive, or all")
 		protected = fs.String("protected", "main,master", "comma-separated protected branch `patterns`, for example main,release/*")
 		at        = fs.String("now", "", "evaluate as of this RFC 3339 `time` (default now)")
 	)
@@ -64,7 +64,7 @@ func parseStates(s string) ([]score.State, error) {
 	var out []score.State
 	for _, p := range splitList(s) {
 		switch st := score.State(strings.ToUpper(p)); st {
-		case score.Flaky, score.Broken, score.Healthy, score.New:
+		case score.Flaky, score.Broken, score.Healthy, score.New, score.Inactive:
 			out = append(out, st)
 		case "ALL":
 			return nil, nil

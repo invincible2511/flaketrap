@@ -16,6 +16,9 @@ const (
 	Healthy State = "HEALTHY"
 	Flaky   State = "FLAKY"
 	Broken  State = "BROKEN"
+	// Inactive means no runs in the window: the test was deleted, renamed
+	// or skipped, so old evidence no longer describes it.
+	Inactive State = "INACTIVE"
 )
 
 // Observation is one test result in one run.
@@ -29,7 +32,8 @@ type Observation struct {
 	Protected bool
 	// Time is when the run happened; it drives decay and the window.
 	Time time.Time
-	// CommitTime orders runs for flips when known; Time is the fallback.
+	// CommitTime orders a branch's runs for flips when every run on that
+	// branch has one; otherwise Time does, so the two clocks never mix.
 	CommitTime     time.Time
 	Attempts       int
 	FailedAttempts int
@@ -40,13 +44,6 @@ type Observation struct {
 // red reports whether the test failed on every attempt, which is what
 // turns a build red.
 func (o Observation) red() bool { return o.Attempts > 0 && o.FailedAttempts >= o.Attempts }
-
-func (o Observation) order() time.Time {
-	if !o.CommitTime.IsZero() {
-		return o.CommitTime
-	}
-	return o.Time
-}
 
 // Config holds the thresholds from the design. Use DefaultConfig.
 type Config struct {
@@ -216,7 +213,7 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 	sort.Strings(branches)
 	transitions := 0
 	for _, b := range branches {
-		seq := byBranch[b]
+		seq := byCommitTime(byBranch[b])
 		for i := 1; i < len(seq); i++ {
 			transitions++
 			if seq[i].red() != seq[i-1].red() {
@@ -259,6 +256,8 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 
 	enough := st.Runs >= cfg.MinRuns
 	switch {
+	case st.Runs == 0:
+		st.State = Inactive
 	case enough && broken:
 		st.State = Broken
 	case enough && flaky:
@@ -294,6 +293,18 @@ func recovered(runs []Observation, lastEvidence, now time.Time, cfg Config) bool
 	return after >= cfg.RecoverRuns
 }
 
+// byCommitTime reorders one branch's runs, already in run-time order, by
+// commit time when every run has one.
+func byCommitTime(seq []Observation) []Observation {
+	for _, o := range seq {
+		if o.CommitTime.IsZero() {
+			return seq
+		}
+	}
+	sort.SliceStable(seq, func(i, j int) bool { return seq[i].CommitTime.Before(seq[j].CommitTime) })
+	return seq
+}
+
 // usable drops runs that carry no evidence, deduplicates re-uploads by run
 // ID and sorts the rest into a canonical order.
 func usable(obs []Observation, now time.Time, window time.Duration) []Observation {
@@ -312,11 +323,11 @@ func usable(obs []Observation, now time.Time, window time.Duration) []Observatio
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
-		if !a.order().Equal(b.order()) {
-			return a.order().Before(b.order())
-		}
 		if !a.Time.Equal(b.Time) {
 			return a.Time.Before(b.Time)
+		}
+		if !a.CommitTime.Equal(b.CommitTime) {
+			return a.CommitTime.Before(b.CommitTime)
 		}
 		return a.RunID < b.RunID
 	})

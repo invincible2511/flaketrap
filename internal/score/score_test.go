@@ -14,7 +14,7 @@ var now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
 const day = 24 * time.Hour
 
-// obs builds a run i hours before now. Protected runs are on main, others
+// obs builds a run hoursAgo hours before now. Protected runs are on main, others
 // on a PR branch.
 func obs(id int, sha string, hoursAgo float64, protected bool, attempts, failed int) Observation {
 	branch := "pr-1"
@@ -54,7 +54,9 @@ func TestEvaluateStates(t *testing.T) {
 		prev *Status
 		want State
 	}{
-		{"no runs", nil, nil, New},
+		{"no runs", nil, nil, Inactive},
+		{"flaky test that stopped running ages out", nil, flakyPrev, Inactive},
+		{"broken test that stopped running ages out", series(3, pass)[:0], &Status{State: Broken}, Inactive},
 		{"four passes is new", series(4, pass), nil, New},
 		{"always passes", series(10, pass), nil, Healthy},
 		{"two retry-pass commits", series(6, func(i int) (int, int) {
@@ -117,14 +119,14 @@ func TestEvaluateStates(t *testing.T) {
 				o[i].Cancelled = true
 			}
 			return o
-		}(), nil, New},
+		}(), nil, Inactive},
 		{"runs outside window ignored", func() []Observation {
 			o := series(6, func(int) (int, int) { return 2, 1 })
 			for i := range o {
 				o[i].Time = o[i].Time.Add(-15 * day)
 			}
 			return o
-		}(), nil, New},
+		}(), nil, Inactive},
 		{"many flips on main", series(24, func(i int) (int, int) {
 			if i%2 == 0 && i < 20 {
 				return 1, 1
@@ -165,6 +167,41 @@ func TestEvaluateStates(t *testing.T) {
 				t.Fatalf("state = %s, want %s (status %+v)", got.State, tt.want, got)
 			}
 		})
+	}
+}
+
+func TestFlakyAgesOutAfterTheWindow(t *testing.T) {
+	old := series(30, func(i int) (int, int) { return 2, i % 2 })
+	for i := range old {
+		old[i].Time = old[i].Time.Add(-15 * day)
+	}
+	prev := &Status{State: Flaky, Since: now.Add(-30 * day)}
+	if got := Evaluate(old, prev, now, DefaultConfig()); got.State != Inactive || !got.Since.Equal(now) {
+		t.Fatalf("got %+v, want INACTIVE since now", got)
+	}
+}
+
+func TestFlipsDoNotMixCommitAndRunClocks(t *testing.T) {
+	at := func(h int) time.Time { return now.Add(time.Duration(h-100) * time.Hour) }
+	// In run order the results are red, pass, red, pass: 3 flips. Sorting
+	// b and d by run time but a and c by far-off commit times gives 2.
+	o := []Observation{
+		obs(1, "a", 0, true, 1, 1), obs(2, "b", 0, true, 1, 0),
+		obs(3, "c", 0, true, 1, 1), obs(4, "d", 0, true, 1, 0),
+	}
+	for i := range o {
+		o[i].Time = at(i + 1)
+	}
+	o[0].CommitTime = at(200)
+	o[2].CommitTime = at(-50)
+	if got := Evaluate(o, nil, now, DefaultConfig()); got.Flips != 3 {
+		t.Errorf("flips = %d, want 3 (runs ordered by run time)", got.Flips)
+	}
+	// With a commit time on every run, commit order wins: a and c red,
+	// then b and d pass, is one flip.
+	o[0].CommitTime, o[1].CommitTime, o[3].CommitTime = at(-60), at(-40), at(-30)
+	if got := Evaluate(o, nil, now, DefaultConfig()); got.Flips != 1 {
+		t.Errorf("flips = %d, want 1 (runs ordered by commit time)", got.Flips)
 	}
 }
 
