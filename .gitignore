@@ -1,0 +1,15 @@
+# build output
+/flaketrap
+/dist/
+*.exe
+
+# local databases
+*.db
+*.db-shm
+*.db-wal
+
+# fixture tool output
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/

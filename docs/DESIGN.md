@@ -1,0 +1,256 @@
+# flaketrap: self-hosted flaky-test detection and quarantine
+
+Status: proposed 2026-12-07. Owner: invincible2511.
+
+## 1. Problem, users, non-goals
+
+CI volume is exploding: Anthropic saw CI jobs grow 25x in six months, and its per-test history service broke because one in-memory writer held all state [1]. At Google, 1.5% of test runs were flaky and 84% of pass-to-fail transitions involved a flaky test [2]. golang/go#62244 (open, 88 upvotes) still asks for flaky-test support [3]. Automatic detection plus quarantine exists only as paid SaaS.
+
+**Users:** teams of 5 to 200 engineers who already emit JUnit XML and want test data kept in-house. GitHub Actions is first-class; other CI systems work through flags.
+
+**Non-goals:** running or retrying tests (runners already do that), test management, coverage reports, root-cause analysis, ML.
+
+## 2. Landscape
+
+| Tool | What it does | Gap |
+|---|---|---|
+| Trunk Flaky Tests [4] | Detects pass-on-retry on the same commit, failure-rate and failure-count monitors, filters infrastructure failures (80%); quarantine reruns the test and overrides the exit code | Paid SaaS |
+| Datadog Test Optimization [5] | Retries new tests up to 10x; quarantine (runs, ignored) or disable (skipped) | Paid, needs agent |
+| Buildkite Test Engine [6] | Monitors; muted or skipped test states | Paid, Buildkite-only |
+| Develocity [7] | Fail then pass within one build | Paid, JVM-centric |
+| BuildPulse [8], Launchable/CloudBees [9] | History-based detection; ML test selection | Paid |
+| rwx-research/captain (102 stars, MIT, Go) [10] | Retries, partitions; OSS mode edits `quarantines.yml` by hand | Detection needs their Cloud |
+| ReportPortal (2,041), Allure (5,596) | Reporting, per-launch flaky marks | Heavy stack, no CI gating |
+| dorny/test-reporter (1,188), publish-unit-test-result-action (757), ctrf github-test-reporter (384) | PR reporting | No durable store, no quarantine |
+| pytest-testmon (1,053), testtrim, rspec-tracer (177), flexport/quarantine (64) | Selection or quarantine | One language each |
+
+Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, per the brief) could not be located; unverified.
+
+**Gap:** a polyglot, self-hosted single binary with durable history, automatic detection, and quarantine that works with any runner.
+
+## 3. Scope
+
+**v0.1 (3 weeks):**
+- JUnit parsing for 9 dialects and a SQLite store.
+- Commands: `ingest`, `serve`, `run` (quarantine wrapper), `quarantine`, `report`.
+- Scoring, a 3-page HTML UI, a GitHub Action with a PR comment and step summary, and GoReleaser.
+
+**v0.2:** Postgres and multiple replicas, CI env detection for GitLab, Buildkite and CircleCI, Slack and issue webhooks, expiry reminders, check runs.
+
+**v0.3:** `select`, history-based, plus Go change-based selection via `go list -deps -test`.
+
+**v0.4:** change-based selection for other languages (path conventions, learned file-to-test co-failure, optional per-test coverage), and rerunning new tests N times to catch flakes early.
+
+**Selection sketch:** PRs only (main and merge queue run everything). Pick new or modified tests, recent failures on the branch, and tests linked to changed files; fill a time budget ranked by decayed failure probability per second; run everything if build files changed. Output reuses the quarantine export formats.
+
+## 4. Architecture
+
+**A (chosen): one binary, server plus CLI.** Ingest only appends raw rows; an in-process rescorer re-scores the tests touched by new uploads every 60 s.
+
+**B (rejected as primary): no server, history in CI artifacts or a git branch.** No infrastructure, but artifacts expire (90 days on GitHub), writers race, no UI, GitHub-only. Kept as `flaketrap analyze <dir>`, nearly free since scoring is a pure library.
+
+**C (rejected):** Postgres plus a worker plus an SPA. It breaks the single-binary, one-engineer constraint.
+
+**Capacity:**
+- Reference load: 5k tests x 200 runs/day = 1M rows/day, about 60 MB/day (1.8 GB at 30-day retention).
+- One upload is one 5k-row transaction, about 0.15 s in SQLite WAL, so one writer tops out near 400 uploads/min.
+- At 25x (25M rows/day): Postgres, day partitions, 7-day raw retention, about 10 GB.
+- No per-test state in memory, avoiding the failure in [1].
+
+**Flow:** `flaketrap run -- <cmd>` uploads the JUnit files and fetches the quarantine list to decide the exit code. The server process holds the API, the UI (`html/template` plus `embed.FS`, no JS build) and the rescorer.
+
+**Dependencies:** the stdlib (`net/http`, `slog`, `encoding/xml`, `flag`), `modernc.org/sqlite` (pure Go, so CGO stays off), `pgx/v5` and `yaml.v3`.
+- SQL is written with `?` placeholders and rebound for Postgres.
+- On Postgres, replicas are stateless and the rescorer takes `pg_try_advisory_lock` so only one replica rescores at a time.
+
+## 5. Data model
+
+**Tables:**
+- `runs(id, suite_id, sha, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed, infra_excluded, idem_key UNIQUE)`
+- `tests(id, suite_id, key_hash UNIQUE, classname, name, file, first_seen, last_seen)`
+- `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp)`
+- `test_status(test_id, variant, state, score, mixed_commits, flips, since)`
+- `quarantine(test_id, mode, source, reason, owner, expires_at)`
+- Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events` and `tokens`.
+
+**Retries are attempts on one result.** Surefire `flakyFailure`/`flakyError` means passed after failing; `rerunFailure`/`rerunError` means failed every attempt [11]. Gradle `mergeReruns` [12] and Playwright `includeRetries` [13] emit the same. Repeated `<testcase>` elements with one identity (Gradle test-retry, `gotestsum --rerun-fails` [14]) are grouped in order. A new `ci_attempt` on the same SHA adds evidence for that commit.
+
+**Identity:**
+- Key: `suite + norm(classname) + "::" + norm(name)`.
+- Matrix axes (OS, Playwright project) are stored as `variant`, not as part of the key.
+- Normalisation trims and strips ANSI, collapses the name when classname equals name, and applies configurable `identity.strip` regexes to remove durations, addresses and UUIDs.
+
+| Runner | classname / name | Quirk |
+|---|---|---|
+| Go (gotestsum, go-junit-report) | package path / `TestX/sub` | Build failures show up as package-level cases; reruns repeat cases |
+| pytest | `pkg.mod.Class` / `test_x[p]` | xunit2 is the default since 6.1 and has no `file` [16]; reruns are not in the XML |
+| Jest (jest-junit) | `{classname} {title}` for both [15] | Enable `addFileAttribute` |
+| Vitest | file / `a > b > t` | Templates are configurable [17] |
+| Surefire, Gradle | FQCN / method | Rerun elements |
+| RSpec | dotted path / description | Has a `file` attribute |
+| .NET (JunitXml logger, trx2junit) | class / `Method(args)` | `MethodFormat` changes names |
+| Playwright | file / `describe › title` | Project is in `hostname` |
+| Cypress (mocha-junit-reporter) | title / full title | One file per spec, "Root Suite" wrapper |
+
+**Retention:** raw results are kept 30 days and deleted nightly in batches. Status, quarantine and audit rows are kept forever. `system-out` is never stored.
+
+## 6. Flakiness algorithm
+
+Scores are computed per test and variant over a 14-day window. Each observation is weighted by `w = 2^(-age/7d)`.
+
+- **Mixed commit:** a SHA with at least one failed and one passed attempt, within or across runs (Google's definition [2], Trunk's pass-on-retry [4]); counts on all branches.
+- **Flip:** on protected branches only, a pass/fail change between consecutive runs ordered by commit time. This follows Apple's flipRate [18].
+- **Score:** take `p = k/n`, where `k` is the weighted count of mixed commits plus flips and `n` is the weighted count of commits observed. The score is the Wilson lower bound, `(p + z²/2n - z*sqrt(p(1-p)/n + z²/4n²)) / (1 + z²/n)` with `z = 1.96`. Rank by score x runs it turned red.
+
+**States:**
+
+| State | Rule |
+|---|---|
+| FLAKY | At least 2 mixed commits, or at least 3 flips with a flip-rate Wilson lower bound of at least 0.05 and n at least 20 |
+| BROKEN | The last 3 protected runs failed on every attempt, or the failure-rate lower bound is at least 0.9 over 10 or more runs. Overrides FLAKY. Never auto-quarantined; a quarantined test that becomes BROKEN is unmuted and flagged in the PR comment |
+| HEALTHY again | 7 days and 20 or more runs with no evidence (hysteresis) |
+| NEW | Fewer than 5 runs. Reported, not classified |
+
+**Keeping broken tests out of FLAKY:** PR branches count only same-SHA evidence (fix-across-commits is not a flake); uploads with 80%+ failures among 10+ tests are `infra_excluded` [4]; cancelled runs are ignored; single-variant flakes get a variant-scoped status.
+
+**Auto-quarantine:** opt-in, FLAKY only, 28 days, capped at 2% of the suite or 50 tests; above the cap it alerts instead, since that signals a systemic failure.
+
+**Quarantine modes:**
+- **`mute` (default).** The test still runs; `flaketrap run` exits 0 only if the command failed, JUnit parsed, every failing case is quarantined, and no suite or build error occurred; otherwise the original exit code stands. Runner-agnostic and keeps evidence for recovery, as Trunk and Datadog do [4][5]. Server unreachable: use the committed file, else fail closed.
+- **`skip`.** For expensive tests; uses the exports below.
+
+**File format** (`.flaketrap/quarantine.yaml`, written by `quarantine export`):
+
+```yaml
+version: 1
+suite: api
+tests:
+  - key: "github.com/acme/api/store::TestLock/slow_path"
+    file: store/lock_test.go
+    mode: mute
+    reason: "4 mixed commits/14d, score 0.31"
+    owner: "@acme/storage"
+    expires: 2026-12-29
+```
+
+**Skip exports** (`--format`):
+
+| Format | Output |
+|---|---|
+| `go-skip` | `go test -skip '^TestLock$/^slow_path$' ./store/...`, one call per package (needs Go 1.20+ [19]) |
+| `pytest` | `--deselect tests/test_x.py::C::test_y[1]` lines [20], or a 10-line `conftest.py` hook |
+| `jest`, `vitest` | `-t '^(?!(?:A\|B)$)'` |
+| `playwright` | `--grep-invert` |
+| `surefire` | `-Dsurefire.excludesFile=.flaketrap/surefire-excludes.txt` with `pkg.Class#method` (Surefire 3.0.0-M6+) [21] |
+| `gradle` | `filter { excludeTestsMatching(...) }` snippet [22] |
+| `dotnet` | `--filter "FullyQualifiedName!=A&FullyQualifiedName!=B"` |
+| `rspec` | `filter_run_excluding` lambda |
+
+## 7. Interfaces and security
+
+**CLI:**
+- `serve --db sqlite:///data/ft.db`
+- `ingest --suite api --variant linux 'reports/**/*.xml'` (SHA, branch, PR and run are detected automatically)
+- `run --suite api --junit 'r/*.xml' --ingest -- go test ./...`
+- `report --run ID --format markdown|json`
+- `quarantine list|add|rm|export`
+- `analyze <dir>`
+- `token create --scope ingest`
+- `migrate`
+
+**API (`/api/v1`):**
+- `POST uploads`: gzip multipart, returns 202. Idempotent on `ci_run_id/job/attempt`.
+- `GET runs/{id}/summary`
+- `GET|POST|DELETE quarantine`
+- `GET tests?state=flaky`
+- `/healthz`, `/metrics`
+
+**UI:** a flaky leaderboard, a per-test history strip, and a run view.
+
+**Configuration:** `flaketrap.yaml`, with `FLAKETRAP_*` env overrides.
+
+**Security:**
+- SHA-256-hashed tokens; ingest tokens are repo-scoped and cannot change quarantine; UI reads need a token or SSO proxy.
+- Limits: 50 MB compressed, 500 MB decompressed, 200k cases, XML depth 64; `encoding/xml` expands no external entities (no XXE).
+- Failure messages cut to 4 KB and redacted (GitHub, AWS, JWT, Bearer, custom regexes); per-token rate limits.
+- The Action posts the PR comment with its own `GITHUB_TOKEN`, so the server holds no GitHub credentials.
+
+## 8. Testing and layout
+
+**Fixtures:**
+- `testdata/junit/<runner>/<scenario>.xml` covers pass, fail, skip, retry-pass, retry-fail, parametrised, nested and unicode cases.
+- The fixtures are produced by small sample projects in `fixtures/<runner>/` through a CI job, then committed.
+- Golden JSON files are refreshed with `-update`.
+
+**Scoring tests:** table-driven tests plus `testing/quick` properties:
+- A test that always passes is never FLAKY.
+- A test that fails on every attempt from some point on is BROKEN.
+- Reordering or re-uploading runs leaves every state unchanged.
+
+**Other tests:** parser fuzzing; the store suite on SQLite always and on Postgres when `FLAKETRAP_PG_URL` is set; an `httptest` end-to-end test of the wrapper's exit-code matrix.
+
+**Layout:** `cmd/flaketrap`, `internal/{junit,identity,score,store,server,ci,quarantine,report}`, `action/`, `testdata/`, `fixtures/`.
+
+## 9. Release
+
+- GoReleaser builds with `CGO_ENABLED=0` for linux, darwin and windows on amd64 and arm64, with checksums, an SBOM and cosign signatures.
+- A distroless nonroot image at `ghcr.io/invincible2511/flaketrap`.
+- A composite Action that downloads a pinned, checksum-verified binary.
+- SemVer.
+- **Licence:** Apache-2.0, which is permissive, includes a patent grant, and matches gotestsum and Allure. MIT also works.
+
+## 10. Name
+
+All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` is free for each.
+
+| Name | github.com/<name> | Collisions | Verdict |
+|---|---|---|---|
+| **flaketrap** | free | 0 repos, nothing on the web, npm or pkg.go.dev | **Recommended** |
+| fitful | taken | 48 minor repos | Fits "intermittent", but the meaning is less obvious |
+| teeter | taken | 319 repos; a Go module rjpw/teeter | Too generic |
+| unflake | taken | robinaider/unflake has the same pitch; clashes with Nix flakes | Confusing |
+| deflake | taken | gmu-swe/DeFlaker (ICSE tool) | Collides |
+| flakehound | free | 13 repos, 3 of them 2026 flaky tools | Crowded |
+
+## 11. Decisions (ADR)
+
+1. Single binary (A) over artifact history (B): history cap and write races.
+2. SQLite first, Postgres in v0.2: covers 1M rows/day; Postgres for 25x and replicas.
+3. Mute over skip: runner-agnostic, keeps recovery evidence.
+4. PR comment from the Action: no GitHub credentials on the server.
+5. No stored stdout, plus redaction.
+
+## 12. Workflow
+
+1. Get the plan approved.
+2. Implement with tests.
+3. Review twice: first for bugs and simplification, then for security, reliability and maintainability.
+4. Clean up comments.
+5. Re-verify.
+
+Commit subjects use `type(scope): summary` with a short body explaining why. No co-author trailer, no mention of AI. No en or em dashes anywhere.
+
+## Sources
+
+[1] claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic
+[2] testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html
+[3] github.com/golang/go/issues/62244
+[4] docs.trunk.io/flaky-tests/detection (pass-on-retry, infrastructure-failure-protection, quarantining)
+[5] docs.datadoghq.com/tests/flaky_management, .../flaky_tests/early_flake_detection
+[6] buildkite.com/docs/test-engine/test-suites/test-state-and-quarantine
+[7] docs.gradle.com/develocity/flaky-test-detection
+[8] docs.buildpulse.io
+[9] help.launchableinc.com
+[10] github.com/rwx-research/captain, rwx.com/docs/captain/oss/guide
+[11] maven.apache.org/surefire/maven-surefire-plugin/examples/rerun-failing-tests.html
+[12] docs.gradle.org/current/userguide/java_testing.html
+[13] github.com/microsoft/playwright, packages/playwright/src/reporters/junit.ts
+[14] github.com/gotestyourself/gotestsum
+[15] github.com/jest-community/jest-junit
+[16] docs.pytest.org/en/stable/reference/reference.html (junit_family)
+[17] github.com/vitest-dev/vitest, packages/vitest/src/node/reporters/junit.ts
+[18] Kowalczyk et al., "Modeling and ranking flaky tests at Apple", ICSE-SEIP 2020, doi.org/10.1145/3377813.3381370
+[19] go.dev/doc/go1.20
+[20] docs.pytest.org/en/stable/example/pythoncollection.html
+[21] maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html (excludesFile)
+[22] docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/TestFilter.html
