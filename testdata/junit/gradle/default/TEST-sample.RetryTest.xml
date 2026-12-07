@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="sample.RetryTest" tests="7" skipped="0" failures="5" errors="0" timestamp="2026-12-07T09:30:00" hostname="ci-host" time="0.071">
+  <properties/>
+  <testcase name="failsOnceThenPasses()" classname="sample.RetryTest" time="0.012">
+    <failure message="org.opentest4j.AssertionFailedError: first attempt fails ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: first attempt fails ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;
+	at app//org.junit.jupiter.api.AssertTrue.failNotTrue(AssertTrue.java:63)
+	at app//sample.RetryTest.failsOnceThenPasses(RetryTest.java:18)
+</failure>
+  </testcase>
+  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.004">
+    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
+	at app//sample.RetryTest.alwaysFails(RetryTest.java:24)
+</failure>
+  </testcase>
+  <testcase name="passes()" classname="sample.RetryTest" time="0.001"/>
+  <testcase name="failsOnceThenPasses()" classname="sample.RetryTest" time="0.002"/>
+  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.003">
+    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
+	at app//sample.RetryTest.alwaysFails(RetryTest.java:24)
+</failure>
+  </testcase>
+  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.003">
+    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
+	at app//sample.RetryTest.alwaysFails(RetryTest.java:24)
+</failure>
+  </testcase>
+  <testcase name="throwsUnexpectedly()" classname="sample.RetryTest" time="0.002">
+    <failure message="java.lang.IllegalStateException: connection pool exhausted" type="java.lang.IllegalStateException">java.lang.IllegalStateException: connection pool exhausted
+	at app//sample.RetryTest.throwsUnexpectedly(RetryTest.java:29)
+</failure>
+  </testcase>
+  <system-out><![CDATA[attempt 1 of failsOnceThenPasses
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

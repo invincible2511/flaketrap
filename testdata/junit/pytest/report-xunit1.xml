@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="2" skipped="2" tests="10" time="0.471" timestamp="2026-12-07T14:53:28.871694+05:30" hostname="ci-host"><testcase classname="tests.test_sample" name="test_passes" file="tests\test_sample.py" line="8" time="0.002" /><testcase classname="tests.test_sample" name="test_fails" file="tests\test_sample.py" line="12" time="0.007"><failure message="AssertionError: arithmetic is broken&#10;assert (2 + 2) == 5">def test_fails():
+&gt;       assert 2 + 2 == 5, "arithmetic is broken"
+E       AssertionError: arithmetic is broken
+E       assert (2 + 2) == 5
+
+tests\test_sample.py:14: AssertionError</failure></testcase><testcase classname="tests.test_sample" name="test_skipped" file="tests\test_sample.py" line="16" time="0.002"><skipped type="pytest.skip" message="needs a database">C:\workspace\flaketrap\fixtures\pytest\tests\test_sample.py:17: needs a database</skipped></testcase><testcase classname="tests.test_sample" name="test_xfail" file="tests\test_sample.py" line="21" time="0.002"><skipped type="pytest.xfail" message="known bug" /></testcase><testcase classname="tests.test_sample" name="test_setup_error" file="tests\test_sample.py" line="31" time="0.006"><error message="failed on setup with &quot;RuntimeError: fixture setup failed&quot;">@pytest.fixture
+    def broken_fixture():
+&gt;       raise RuntimeError("fixture setup failed")
+E       RuntimeError: fixture setup failed
+
+tests\test_sample.py:29: RuntimeError</error></testcase><testcase classname="tests.test_sample" name="test_param[plain]" file="tests\test_sample.py" line="35" time="0.002" /><testcase classname="tests.test_sample" name="test_param[caf\xe9]" file="tests\test_sample.py" line="35" time="0.002" /><testcase classname="tests.test_sample.TestThing" name="test_method" file="tests\test_sample.py" line="41" time="0.002" /><testcase classname="tests.test_sample.TestThing" name="test_always_fails" file="tests\test_sample.py" line="44" time="0.102"><failure message="AssertionError: list should not be empty&#10;assert [] == [1]&#10;  &#10;  Right contains one more item: #x1B[0m#x1B[94m1#x1B[39;49;00m#x1B[90m#x1B[39;49;00m&#10;  Use -v to get more diff">self = &lt;tests.test_sample.TestThing object at 0x000002767EE64320&gt;
+
+    def test_always_fails(self):
+&gt;       assert [] == [1], "list should not be empty"
+E       AssertionError: list should not be empty
+E       assert [] == [1]
+E         
+E         Right contains one more item: #x1B[0m#x1B[94m1#x1B[39;49;00m#x1B[90m#x1B[39;49;00m
+E         Use -v to get more diff
+
+tests\test_sample.py:46: AssertionError</failure></testcase><testcase classname="tests.test_sample" name="test_flaky_once" file="tests\test_sample.py" line="48" time="0.007" /></testsuite></testsuites>

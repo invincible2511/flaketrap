@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="16" failures="5" skipped="2">
+	<testsuite name="example.com/fixture/calc" tests="7" failures="1" errors="0" id="0" hostname="ci-host" skipped="1" time="1.740" timestamp="2026-12-07T14:51:44+05:30">
+		<testcase name="TestAdd" classname="example.com/fixture/calc" time="0.000"></testcase>
+		<testcase name="TestSub" classname="example.com/fixture/calc" time="0.000">
+			<failure message="Failed"><![CDATA[    calc_test.go:13: Sub(5, 3) = 8, want 2]]></failure>
+		</testcase>
+		<testcase name="TestMul" classname="example.com/fixture/calc" time="0.000">
+			<skipped message="Skipped"><![CDATA[    calc_test.go:18: multiplication is not implemented yet]]></skipped>
+		</testcase>
+		<testcase name="TestDiv" classname="example.com/fixture/calc" time="0.000"></testcase>
+		<testcase name="TestDiv/even_split" classname="example.com/fixture/calc" time="0.000"></testcase>
+		<testcase name="TestDiv/by_zero" classname="example.com/fixture/calc" time="0.000"></testcase>
+		<testcase name="TestDiv/café" classname="example.com/fixture/calc" time="0.000"></testcase>
+	</testsuite>
+	<testsuite name="example.com/fixture/store" tests="9" failures="4" errors="0" id="1" hostname="ci-host" skipped="1" time="1.733" timestamp="2026-12-07T14:51:44+05:30">
+		<testcase name="TestPutGet" classname="example.com/fixture/store" time="0.000"></testcase>
+		<testcase name="TestStore" classname="example.com/fixture/store" time="0.000">
+			<failure message="Failed"></failure>
+		</testcase>
+		<testcase name="TestStore/get" classname="example.com/fixture/store" time="0.000"></testcase>
+		<testcase name="TestStore/get/missing_key" classname="example.com/fixture/store" time="0.000"></testcase>
+		<testcase name="TestStore/get/present_key" classname="example.com/fixture/store" time="0.000"></testcase>
+		<testcase name="TestStore/overwrite" classname="example.com/fixture/store" time="0.000">
+			<failure message="Failed"><![CDATA[    store_test.go:37: Get(k) = "new", want "old"]]></failure>
+		</testcase>
+		<testcase name="TestPersist" classname="example.com/fixture/store" time="0.000">
+			<skipped message="Skipped"><![CDATA[    store_test.go:43: needs a real disk backend]]></skipped>
+		</testcase>
+		<testcase name="TestFlaky" classname="example.com/fixture/store" time="0.010">
+			<failure message="Failed"><![CDATA[    store_test.go:61: first attempt fails: connection reset by peer]]></failure>
+		</testcase>
+		<testcase name="TestAlwaysFails" classname="example.com/fixture/store" time="0.000">
+			<failure message="Failed"><![CDATA[    store_test.go:65: store is read-only]]></failure>
+		</testcase>
+	</testsuite>
+</testsuites>

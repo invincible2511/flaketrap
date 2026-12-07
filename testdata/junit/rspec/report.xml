@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="rspec" tests="9" skipped="1" failures="3" errors="0" time="0.031254" timestamp="2026-12-07T09:30:00+00:00" hostname="ci-host">
+<properties>
+<property name="seed" value="4242"/>
+</properties>
+<testcase classname="spec.calculator_spec" name="Calculator#add adds two numbers" file="./spec/calculator_spec.rb" time="0.000512"></testcase>
+<testcase classname="spec.calculator_spec" name="Calculator#add fails with an assertion message" file="./spec/calculator_spec.rb" time="0.011873"><failure message="&#10;expected: 5&#10;     got: 4&#10;&#10;(compared using ==)&#10;" type="RSpec::Expectations::ExpectationNotMetError">Failure/Error: expect(calc.add(2, 2)).to eq(5)
+
+  expected: 5
+       got: 4
+
+  (compared using ==)
+./spec/calculator_spec.rb:11:in &#39;block (3 levels) in &lt;top (required)&gt;&#39;</failure></testcase>
+<testcase classname="spec.calculator_spec" name="Calculator#add is pending a database" file="./spec/calculator_spec.rb" time="0.000101"><skipped/></testcase>
+<testcase classname="spec.calculator_spec" name="Calculator#add raises an unexpected error" file="./spec/calculator_spec.rb" time="0.000402"><failure message="connection pool exhausted" type="RuntimeError">Failure/Error: raise &quot;connection pool exhausted&quot;
+
+RuntimeError:
+  connection pool exhausted
+./spec/calculator_spec.rb:19:in &#39;block (3 levels) in &lt;top (required)&gt;&#39;</failure></testcase>
+<testcase classname="spec.calculator_spec" name="Calculator#add with 1 and 2 returns 3" file="./spec/calculator_spec.rb" time="0.000201"></testcase>
+<testcase classname="spec.calculator_spec" name="Calculator#add with 2 and 3 returns 5" file="./spec/calculator_spec.rb" time="0.000188"></testcase>
+<testcase classname="spec.calculator_spec" name="Calculator when empty nested context handles café naïve input" file="./spec/calculator_spec.rb" time="0.000173"></testcase>
+<testcase classname="spec.retry_spec" name="Retry fails once then passes" file="./spec/retry_spec.rb" time="0.002114"></testcase>
+<testcase classname="spec.retry_spec" name="Retry fails on every attempt" file="./spec/retry_spec.rb" time="0.003001"><failure message="&#10;expected: true&#10;     got: false&#10;&#10;(compared using ==)&#10;" type="RSpec::Expectations::ExpectationNotMetError">Failure/Error: expect(false).to eq(true)
+
+  expected: true
+       got: false
+
+  (compared using ==)
+./spec/retry_spec.rb:14:in &#39;block (2 levels) in &lt;top (required)&gt;&#39;</failure></testcase>
+<system-out><![CDATA[
+RSpec::Retry: 2nd try ./spec/retry_spec.rb:6
+RSpec::Retry: 2nd try ./spec/retry_spec.rb:12
+RSpec::Retry: 3rd try ./spec/retry_spec.rb:12
+]]></system-out>
+<system-err><![CDATA[]]></system-err>
+</testsuite>

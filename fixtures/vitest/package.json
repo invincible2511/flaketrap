@@ -1,0 +1,12 @@
+{
+  "name": "flaketrap-fixture-vitest",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "report": "vitest run --reporter=junit --outputFile=reports/report.xml"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

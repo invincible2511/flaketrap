@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="sample.RetryTest" time="0.015" tests="4" errors="1" skipped="0" failures="1" flakes="2">
+  <testcase name="alwaysFails" classname="sample.RetryTest" time="0.007">
+    <failure message="this never works" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: this never works
+	at org.junit.jupiter.api.AssertionUtils.fail(AssertionUtils.java:38)
+	at org.junit.jupiter.api.Assertions.fail(Assertions.java:138)
+	at sample.RetryTest.alwaysFails(RetryTest.java:31)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></failure>
+    <rerunFailure message="this never works" type="org.opentest4j.AssertionFailedError">
+      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: this never works
+	at org.junit.jupiter.api.AssertionUtils.fail(AssertionUtils.java:38)
+	at org.junit.jupiter.api.Assertions.fail(Assertions.java:138)
+	at sample.RetryTest.alwaysFails(RetryTest.java:31)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></stackTrace>
+    </rerunFailure>
+    <rerunFailure message="this never works" type="org.opentest4j.AssertionFailedError">
+      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: this never works
+	at org.junit.jupiter.api.AssertionUtils.fail(AssertionUtils.java:38)
+	at org.junit.jupiter.api.Assertions.fail(Assertions.java:138)
+	at sample.RetryTest.alwaysFails(RetryTest.java:31)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></stackTrace>
+    </rerunFailure>
+  </testcase>
+  <testcase name="throwsOnceThenPasses" classname="sample.RetryTest" time="0.007">
+    <flakyError message="connection reset on first attempt" type="java.lang.IllegalStateException">
+      <stackTrace><![CDATA[java.lang.IllegalStateException: connection reset on first attempt
+	at sample.RetryTest.throwsOnceThenPasses(RetryTest.java:25)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></stackTrace>
+    </flakyError>
+  </testcase>
+  <testcase name="throwsUnexpectedException" classname="sample.RetryTest" time="0.039">
+    <error message="Cannot invoke &quot;Object.toString()&quot; because &quot;value&quot; is null" type="java.lang.NullPointerException"><![CDATA[java.lang.NullPointerException: Cannot invoke "Object.toString()" because "value" is null
+	at sample.RetryTest.throwsUnexpectedException(RetryTest.java:37)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></error>
+    <rerunError message="Cannot invoke &quot;Object.toString()&quot; because &quot;value&quot; is null" type="java.lang.NullPointerException">
+      <stackTrace><![CDATA[java.lang.NullPointerException: Cannot invoke "Object.toString()" because "value" is null
+	at sample.RetryTest.throwsUnexpectedException(RetryTest.java:37)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></stackTrace>
+    </rerunError>
+    <rerunError message="Cannot invoke &quot;Object.toString()&quot; because &quot;value&quot; is null" type="java.lang.NullPointerException">
+      <stackTrace><![CDATA[java.lang.NullPointerException: Cannot invoke "Object.toString()" because "value" is null
+	at sample.RetryTest.throwsUnexpectedException(RetryTest.java:37)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></stackTrace>
+    </rerunError>
+  </testcase>
+  <testcase name="passesOnRetry" classname="sample.RetryTest" time="0.009">
+    <flakyFailure message="not warmed up yet ==&gt; expected: &lt;2&gt; but was: &lt;1&gt;" type="org.opentest4j.AssertionFailedError">
+      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: not warmed up yet ==> expected: <2> but was: <1>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)
+	at sample.RetryTest.passesOnRetry(RetryTest.java:18)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+]]></stackTrace>
+      <system-out><![CDATA[passesOnRetry attempt 1
+]]></system-out>
+    </flakyFailure>
+  </testcase>
+</testsuite>

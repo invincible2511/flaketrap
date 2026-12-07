@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="5" failures="3" errors="0" time="13.949181">
+	<testsuite tests="5" failures="3" time="4.197000" name="example.com/e2e" timestamp="2026-12-07T14:54:04+05:30">
+		<properties>
+			<property name="go.version" value="go1.25.0 windows/amd64"></property>
+		</properties>
+		<testcase classname="example.com/e2e" name="TestBroken" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestBroken&#xA;    e2e_test.go:30: expected status 200, got 500&#xA;--- FAIL: TestBroken (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/e2e" name="TestBroken" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestBroken&#xA;    e2e_test.go:30: expected status 200, got 500&#xA;--- FAIL: TestBroken (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/e2e" name="TestBroken" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestBroken&#xA;    e2e_test.go:30: expected status 200, got 500&#xA;--- FAIL: TestBroken (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/e2e" name="TestStable" time="0.000000"></testcase>
+		<testcase classname="example.com/e2e" name="TestFlaky" time="0.000000"></testcase>
+	</testsuite>
+</testsuites>

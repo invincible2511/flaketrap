@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="10" failures="2" errors="0" time="0.0602239">
+    <testsuite name="tests/math.test.js" timestamp="2026-12-07T09:16:20.365Z" hostname="ci-host" tests="10" failures="2" errors="0" skipped="1" time="0.0602239">
+        <testcase classname="tests/math.test.js" name="math &gt; adds two numbers" time="0.0121902">
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; fails with an assertion message" time="0.02694">
+            <failure message="expected 4 to be 5 // Object.is equality" type="AssertionError">
+AssertionError: expected 4 to be 5 // Object.is equality
+
+- Expected
++ Received
+
+- 5
++ 4
+
+ ❯ tests/math.test.js:11:19
+            </failure>
+            <failure message="expected 4 to be 5 // Object.is equality" type="AssertionError">
+AssertionError: expected 4 to be 5 // Object.is equality
+
+- Expected
++ Received
+
+- 5
++ 4
+
+ ❯ tests/math.test.js:11:19
+            </failure>
+            <failure message="expected 4 to be 5 // Object.is equality" type="AssertionError">
+AssertionError: expected 4 to be 5 // Object.is equality
+
+- Expected
++ Received
+
+- 5
++ 4
+
+ ❯ tests/math.test.js:11:19
+            </failure>
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; is skipped for now" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; passes on the second attempt" time="0.0026388">
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; fails on every attempt" time="0.0051602">
+            <failure message="always broken" type="Error">
+Error: always broken
+ ❯ tests/math.test.js:24:11
+            </failure>
+            <failure message="always broken" type="Error">
+Error: always broken
+ ❯ tests/math.test.js:24:11
+            </failure>
+            <failure message="always broken" type="Error">
+Error: always broken
+ ❯ tests/math.test.js:24:11
+            </failure>
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; add(1, 1) = 2" time="0.0011111">
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; add(2, 3) = 5" time="0.000834">
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; add(10, -4) = 6" time="0.0004976">
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; nested &gt; deeper &gt; works two levels down" time="0.0022789">
+        </testcase>
+        <testcase classname="tests/math.test.js" name="math &gt; handles café naïve input" time="0.0011413">
+        </testcase>
+    </testsuite>
+</testsuites>

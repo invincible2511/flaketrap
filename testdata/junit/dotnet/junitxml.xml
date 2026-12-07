@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="Sample.Tests.dll" tests="8" skipped="1" failures="2" errors="0" time="0.0712" timestamp="2026-12-07T09:30:00" hostname="ci-host" id="0" package="Sample.Tests.dll">
+    <properties />
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Adds" time="0.0021" />
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.FailsWithMessage" time="0.0134">
+      <failure type="failure" message="Assert.Equal() Failure: Values differ&#xA;Expected: 5&#xA;Actual:   4">   at Sample.Tests.CalculatorTests.FailsWithMessage() in /src/Sample.Tests/CalculatorTests.cs:line 15
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)</failure>
+    </testcase>
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.NeedsDatabase" time="0">
+      <skipped message="needs a database" />
+    </testcase>
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.ThrowsUnexpectedly" time="0.0009">
+      <failure type="failure" message="System.InvalidOperationException : connection pool exhausted">   at Sample.Tests.CalculatorTests.ThrowsUnexpectedly() in /src/Sample.Tests/CalculatorTests.cs:line 21</failure>
+    </testcase>
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Sums(a: 1, b: 2, expected: 3)" time="0.0003" />
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Sums(a: 2, b: 3, expected: 5)" time="0.0001" />
+    <testcase classname="Sample.Tests.CalculatorTests" name="handles café naïve input" time="0.0002" />
+    <testcase classname="Sample.Tests.CalculatorTests+WhenEmpty" name="WhenEmpty.IsEmpty" time="0.0001" />
+    <system-out>[xUnit.net 00:00:00.12]   Discovering: Sample.Tests
+[xUnit.net 00:00:00.31]   Finished:    Sample.Tests</system-out>
+    <system-err></system-err>
+  </testsuite>
+</testsuites>

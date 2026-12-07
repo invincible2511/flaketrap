@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="Sample.Tests.CalculatorTests" hostname="ci-host" package="not available" id="0" tests="7" failures="2" errors="0" skipped="1" time="0.019" timestamp="2026-12-07T09:30:00">
+    <properties />
+    <testcase name="Adds" classname="Sample.Tests.CalculatorTests" time="0.002" />
+    <testcase name="FailsWithMessage" classname="Sample.Tests.CalculatorTests" time="0.013">
+      <failure message="Assert.Equal() Failure: Values differ&#xA;Expected: 5&#xA;Actual:   4" type="">   at Sample.Tests.CalculatorTests.FailsWithMessage() in /src/Sample.Tests/CalculatorTests.cs:line 15</failure>
+    </testcase>
+    <testcase name="NeedsDatabase" classname="Sample.Tests.CalculatorTests" time="0">
+      <skipped />
+    </testcase>
+    <testcase name="ThrowsUnexpectedly" classname="Sample.Tests.CalculatorTests" time="0.001">
+      <failure message="System.InvalidOperationException : connection pool exhausted" type="">   at Sample.Tests.CalculatorTests.ThrowsUnexpectedly() in /src/Sample.Tests/CalculatorTests.cs:line 21</failure>
+    </testcase>
+    <testcase name="Sums(a: 1, b: 2, expected: 3)" classname="Sample.Tests.CalculatorTests" time="0" />
+    <testcase name="Sums(a: 2, b: 3, expected: 5)" classname="Sample.Tests.CalculatorTests" time="0" />
+    <testcase name="handles café naïve input" classname="Sample.Tests.CalculatorTests" time="0" />
+    <system-out />
+    <system-err />
+  </testsuite>
+  <testsuite name="Sample.Tests.CalculatorTests+WhenEmpty" hostname="ci-host" package="not available" id="1" tests="1" failures="0" errors="0" skipped="0" time="0" timestamp="2026-12-07T09:30:00">
+    <properties />
+    <testcase name="IsEmpty" classname="Sample.Tests.CalculatorTests+WhenEmpty" time="0" />
+    <system-out />
+    <system-err />
+  </testsuite>
+</testsuites>

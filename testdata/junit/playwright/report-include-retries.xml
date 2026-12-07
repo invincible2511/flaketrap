@@ -1,0 +1,432 @@
+<testsuites id="" name="" tests="20" failures="2" skipped="2" errors="2" time="33.051991">
+<testsuite name="math.spec.js" timestamp="2026-12-07T09:17:44.572Z" hostname="chromium" tests="10" failures="1" skipped="1" time="0.364" errors="1">
+<testcase name="math › adds two numbers" classname="math.spec.js" time="0.024">
+</testcase>
+<testcase name="math › fails with an assertion message" classname="math.spec.js" time="0.037">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-with-an-assertion-message-chromium\error-context.md]]
+]]>
+</system-out>
+<rerunFailure message="two times two" type="expect.toBe" time="0.034">
+<stackTrace>
+<![CDATA[Error: two times two
+
+expect(received).toBe(expected) // Object.is equality
+
+Expected: 5
+Received: 4
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-with-an-assertion-message-chromium-retry1\error-context.md]]
+]]>
+</system-out>
+</rerunFailure>
+<rerunFailure message="two times two" type="expect.toBe" time="0.036">
+<stackTrace>
+<![CDATA[Error: two times two
+
+expect(received).toBe(expected) // Object.is equality
+
+Expected: 5
+Received: 4
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-with-an-assertion-message-chromium-retry2\error-context.md]]
+]]>
+</system-out>
+</rerunFailure>
+<failure message="two times two" type="expect.toBe">
+<![CDATA[  [chromium] › math.spec.js:9:3 › math › fails with an assertion message ───────────────────────────
+
+    Error: two times two
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       8 |
+       9 |   test('fails with an assertion message', () => {
+    > 10 |     expect(2 * 2, 'two times two').toBe(5);
+         |                                    ^
+      11 |   });
+      12 |
+      13 |   test.skip('is skipped for now', () => {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36
+
+    Error Context: ..\test-results\math-math-fails-with-an-assertion-message-chromium\error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: two times two
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       8 |
+       9 |   test('fails with an assertion message', () => {
+    > 10 |     expect(2 * 2, 'two times two').toBe(5);
+         |                                    ^
+      11 |   });
+      12 |
+      13 |   test.skip('is skipped for now', () => {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36
+
+    Error Context: ..\test-results\math-math-fails-with-an-assertion-message-chromium-retry1\error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: two times two
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       8 |
+       9 |   test('fails with an assertion message', () => {
+    > 10 |     expect(2 * 2, 'two times two').toBe(5);
+         |                                    ^
+      11 |   });
+      12 |
+      13 |   test.skip('is skipped for now', () => {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36
+
+    Error Context: ..\test-results\math-math-fails-with-an-assertion-message-chromium-retry2\error-context.md
+]]>
+</failure>
+</testcase>
+<testcase name="math › is skipped for now" classname="math.spec.js">
+<properties>
+<property name="skip" value="">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="math › passes on the second attempt" classname="math.spec.js" time="0.034">
+<flakyFailure message="expect(received).toBeGreaterThan(expected)" type="expect.toBeGreaterThan" time="0.034">
+<stackTrace>
+<![CDATA[Error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received:   0
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:19:28]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-passes-on-the-second-attempt-chromium\error-context.md]]
+]]>
+</system-out>
+</flakyFailure>
+</testcase>
+<testcase name="math › fails on every attempt" classname="math.spec.js" time="0.019">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-on-every-attempt-chromium\error-context.md]]
+]]>
+</system-out>
+<rerunError message="always broken" type="Error" time="0.013">
+<stackTrace>
+<![CDATA[Error: always broken
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-on-every-attempt-chromium-retry1\error-context.md]]
+]]>
+</system-out>
+</rerunError>
+<rerunError message="always broken" type="Error" time="0.017">
+<stackTrace>
+<![CDATA[Error: always broken
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-on-every-attempt-chromium-retry2\error-context.md]]
+]]>
+</system-out>
+</rerunError>
+<error message="always broken" type="Error">
+<![CDATA[  [chromium] › math.spec.js:22:3 › math › fails on every attempt ───────────────────────────────────
+
+    Error: always broken
+
+      21 |
+      22 |   test('fails on every attempt', () => {
+    > 23 |     throw new Error('always broken');
+         |           ^
+      24 |   });
+      25 |
+      26 |   for (const [a, b, expected] of [[1, 1, 2], [2, 3, 5], [10, -4, 6]]) {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11
+
+    Error Context: ..\test-results\math-math-fails-on-every-attempt-chromium\error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: always broken
+
+      21 |
+      22 |   test('fails on every attempt', () => {
+    > 23 |     throw new Error('always broken');
+         |           ^
+      24 |   });
+      25 |
+      26 |   for (const [a, b, expected] of [[1, 1, 2], [2, 3, 5], [10, -4, 6]]) {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11
+
+    Error Context: ..\test-results\math-math-fails-on-every-attempt-chromium-retry1\error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: always broken
+
+      21 |
+      22 |   test('fails on every attempt', () => {
+    > 23 |     throw new Error('always broken');
+         |           ^
+      24 |   });
+      25 |
+      26 |   for (const [a, b, expected] of [[1, 1, 2], [2, 3, 5], [10, -4, 6]]) {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11
+
+    Error Context: ..\test-results\math-math-fails-on-every-attempt-chromium-retry2\error-context.md
+]]>
+</error>
+</testcase>
+<testcase name="math › add(1, 1) = 2" classname="math.spec.js" time="0.027">
+</testcase>
+<testcase name="math › add(2, 3) = 5" classname="math.spec.js" time="0.024">
+</testcase>
+<testcase name="math › add(10, -4) = 6" classname="math.spec.js" time="0.029">
+</testcase>
+<testcase name="math › nested › deeper › works two levels down" classname="math.spec.js" time="0.019">
+</testcase>
+<testcase name="math › handles café naïve input" classname="math.spec.js" time="0.017">
+</testcase>
+</testsuite>
+<testsuite name="math.spec.js" timestamp="2026-12-07T09:17:44.572Z" hostname="firefox" tests="10" failures="1" skipped="1" time="0.507" errors="1">
+<testcase name="math › adds two numbers" classname="math.spec.js" time="0.022">
+</testcase>
+<testcase name="math › fails with an assertion message" classname="math.spec.js" time="0.026">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-with-an-assertion-message-firefox\error-context.md]]
+]]>
+</system-out>
+<rerunFailure message="two times two" type="expect.toBe" time="0.041">
+<stackTrace>
+<![CDATA[Error: two times two
+
+expect(received).toBe(expected) // Object.is equality
+
+Expected: 5
+Received: 4
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-with-an-assertion-message-firefox-retry1\error-context.md]]
+]]>
+</system-out>
+</rerunFailure>
+<rerunFailure message="two times two" type="expect.toBe" time="0.049">
+<stackTrace>
+<![CDATA[Error: two times two
+
+expect(received).toBe(expected) // Object.is equality
+
+Expected: 5
+Received: 4
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-with-an-assertion-message-firefox-retry2\error-context.md]]
+]]>
+</system-out>
+</rerunFailure>
+<failure message="two times two" type="expect.toBe">
+<![CDATA[  [firefox] › math.spec.js:9:3 › math › fails with an assertion message ────────────────────────────
+
+    Error: two times two
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       8 |
+       9 |   test('fails with an assertion message', () => {
+    > 10 |     expect(2 * 2, 'two times two').toBe(5);
+         |                                    ^
+      11 |   });
+      12 |
+      13 |   test.skip('is skipped for now', () => {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36
+
+    Error Context: ..\test-results\math-math-fails-with-an-assertion-message-firefox\error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: two times two
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       8 |
+       9 |   test('fails with an assertion message', () => {
+    > 10 |     expect(2 * 2, 'two times two').toBe(5);
+         |                                    ^
+      11 |   });
+      12 |
+      13 |   test.skip('is skipped for now', () => {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36
+
+    Error Context: ..\test-results\math-math-fails-with-an-assertion-message-firefox-retry1\error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: two times two
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       8 |
+       9 |   test('fails with an assertion message', () => {
+    > 10 |     expect(2 * 2, 'two times two').toBe(5);
+         |                                    ^
+      11 |   });
+      12 |
+      13 |   test.skip('is skipped for now', () => {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:10:36
+
+    Error Context: ..\test-results\math-math-fails-with-an-assertion-message-firefox-retry2\error-context.md
+]]>
+</failure>
+</testcase>
+<testcase name="math › is skipped for now" classname="math.spec.js">
+<properties>
+<property name="skip" value="">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="math › passes on the second attempt" classname="math.spec.js" time="0.043">
+<flakyFailure message="expect(received).toBeGreaterThan(expected)" type="expect.toBeGreaterThan" time="0.036">
+<stackTrace>
+<![CDATA[Error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received:   0
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:19:28]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-passes-on-the-second-attempt-firefox\error-context.md]]
+]]>
+</system-out>
+</flakyFailure>
+</testcase>
+<testcase name="math › fails on every attempt" classname="math.spec.js" time="0.026">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-on-every-attempt-firefox\error-context.md]]
+]]>
+</system-out>
+<rerunError message="always broken" type="Error" time="0.014">
+<stackTrace>
+<![CDATA[Error: always broken
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-on-every-attempt-firefox-retry1\error-context.md]]
+]]>
+</system-out>
+</rerunError>
+<rerunError message="always broken" type="Error" time="0.018">
+<stackTrace>
+<![CDATA[Error: always broken
+    at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11]]>
+</stackTrace>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\math-math-fails-on-every-attempt-firefox-retry2\error-context.md]]
+]]>
+</system-out>
+</rerunError>
+<error message="always broken" type="Error">
+<![CDATA[  [firefox] › math.spec.js:22:3 › math › fails on every attempt ────────────────────────────────────
+
+    Error: always broken
+
+      21 |
+      22 |   test('fails on every attempt', () => {
+    > 23 |     throw new Error('always broken');
+         |           ^
+      24 |   });
+      25 |
+      26 |   for (const [a, b, expected] of [[1, 1, 2], [2, 3, 5], [10, -4, 6]]) {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11
+
+    Error Context: ..\test-results\math-math-fails-on-every-attempt-firefox\error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: always broken
+
+      21 |
+      22 |   test('fails on every attempt', () => {
+    > 23 |     throw new Error('always broken');
+         |           ^
+      24 |   });
+      25 |
+      26 |   for (const [a, b, expected] of [[1, 1, 2], [2, 3, 5], [10, -4, 6]]) {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11
+
+    Error Context: ..\test-results\math-math-fails-on-every-attempt-firefox-retry1\error-context.md
+
+    Retry #2 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: always broken
+
+      21 |
+      22 |   test('fails on every attempt', () => {
+    > 23 |     throw new Error('always broken');
+         |           ^
+      24 |   });
+      25 |
+      26 |   for (const [a, b, expected] of [[1, 1, 2], [2, 3, 5], [10, -4, 6]]) {
+        at C:\workspace\flaketrap\fixtures\playwright\tests\math.spec.js:23:11
+
+    Error Context: ..\test-results\math-math-fails-on-every-attempt-firefox-retry2\error-context.md
+]]>
+</error>
+</testcase>
+<testcase name="math › add(1, 1) = 2" classname="math.spec.js" time="0.027">
+</testcase>
+<testcase name="math › add(2, 3) = 5" classname="math.spec.js" time="0.007">
+</testcase>
+<testcase name="math › add(10, -4) = 6" classname="math.spec.js" time="0.016">
+</testcase>
+<testcase name="math › nested › deeper › works two levels down" classname="math.spec.js" time="0.062">
+</testcase>
+<testcase name="math › handles café naïve input" classname="math.spec.js" time="0.12">
+</testcase>
+</testsuite>
+</testsuites>

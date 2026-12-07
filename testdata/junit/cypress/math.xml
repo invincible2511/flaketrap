@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="Mocha Tests" time="9.3480" tests="9" failures="2" skipped="1">
+  <testsuite name="Root Suite" timestamp="2026-12-07T09:30:00" tests="0" file="cypress/e2e/math.cy.js" time="0.0000" failures="0">
+  </testsuite>
+  <testsuite name="math" timestamp="2026-12-07T09:30:00" tests="7" time="9.2100" failures="2">
+    <testcase name="math adds two numbers" time="0.0120" classname="adds two numbers">
+    </testcase>
+    <testcase name="math fails with an assertion message" time="4.0510" classname="fails with an assertion message">
+      <failure message="expected 4 to equal 5" type="AssertionError"><![CDATA[AssertionError: expected 4 to equal 5
+    at Context.eval (webpack://fixture/./cypress/e2e/math.cy.js:6:23)]]></failure>
+    </testcase>
+    <testcase name="math is skipped" time="0.0000" classname="is skipped">
+      <skipped/>
+    </testcase>
+    <testcase name="math fails once then passes" time="0.0310" classname="fails once then passes">
+    </testcase>
+    <testcase name="math fails on every attempt" time="4.0220" classname="fails on every attempt">
+      <failure message="Timed out retrying after 4000ms: expected false to be true" type="AssertionError"><![CDATA[AssertionError: Timed out retrying after 4000ms: expected false to be true
+    at Context.eval (webpack://fixture/./cypress/e2e/math.cy.js:20:21)]]></failure>
+    </testcase>
+    <testcase name="math add(1, 2) = 3" time="0.0080" classname="add(1, 2) = 3">
+    </testcase>
+    <testcase name="math add(2, 3) = 5" time="0.0070" classname="add(2, 3) = 5">
+    </testcase>
+  </testsuite>
+  <testsuite name="nested" timestamp="2026-12-07T09:30:09" tests="1" time="0.0100" failures="0">
+    <testcase name="math nested works two levels down" time="0.0100" classname="works two levels down">
+    </testcase>
+  </testsuite>
+</testsuites>

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="25" failures="13" errors="0" time="28.002366">
+	<testsuite tests="9" failures="3" skipped="1" time="1.750000" name="example.com/fixture/calc" timestamp="2026-12-07T14:51:12+05:30">
+		<properties>
+			<property name="go.version" value="go1.25.0 windows/amd64"></property>
+		</properties>
+		<testcase classname="example.com/fixture/calc" name="TestSub" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestSub&#xA;    calc_test.go:13: Sub(5, 3) = 8, want 2&#xA;--- FAIL: TestSub (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/calc" name="TestSub" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestSub&#xA;    calc_test.go:13: Sub(5, 3) = 8, want 2&#xA;--- FAIL: TestSub (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/calc" name="TestSub" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestSub&#xA;    calc_test.go:13: Sub(5, 3) = 8, want 2&#xA;--- FAIL: TestSub (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/calc" name="TestMul" time="0.000000">
+			<skipped message="=== RUN   TestMul&#xA;    calc_test.go:18: multiplication is not implemented yet&#xA;--- SKIP: TestMul (0.00s)&#xA;"></skipped>
+		</testcase>
+		<testcase classname="example.com/fixture/calc" name="TestAdd" time="0.000000"></testcase>
+		<testcase classname="example.com/fixture/calc" name="TestDiv/even_split" time="0.000000"></testcase>
+		<testcase classname="example.com/fixture/calc" name="TestDiv/by_zero" time="0.000000"></testcase>
+		<testcase classname="example.com/fixture/calc" name="TestDiv/café" time="0.000000"></testcase>
+		<testcase classname="example.com/fixture/calc" name="TestDiv" time="0.000000"></testcase>
+	</testsuite>
+	<testsuite tests="16" failures="10" skipped="1" time="1.774000" name="example.com/fixture/store" timestamp="2026-12-07T14:51:12+05:30">
+		<properties>
+			<property name="go.version" value="go1.25.0 windows/amd64"></property>
+		</properties>
+		<testcase classname="example.com/fixture/store" name="TestStore/overwrite" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestStore/overwrite&#xA;    store_test.go:37: Get(k) = &#34;new&#34;, want &#34;old&#34;&#xA;--- FAIL: TestStore/overwrite (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestStore" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestStore&#xA;--- FAIL: TestStore (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestFlaky" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestFlaky&#xA;    store_test.go:61: first attempt fails: connection reset by peer&#xA;--- FAIL: TestFlaky (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestAlwaysFails" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestAlwaysFails&#xA;    store_test.go:65: store is read-only&#xA;--- FAIL: TestAlwaysFails (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestStore/overwrite" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestStore/overwrite&#xA;    store_test.go:37: Get(k) = &#34;new&#34;, want &#34;old&#34;&#xA;--- FAIL: TestStore/overwrite (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestStore" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestStore&#xA;--- FAIL: TestStore (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestAlwaysFails" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestAlwaysFails&#xA;    store_test.go:65: store is read-only&#xA;--- FAIL: TestAlwaysFails (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestStore/overwrite" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestStore/overwrite&#xA;    store_test.go:37: Get(k) = &#34;new&#34;, want &#34;old&#34;&#xA;--- FAIL: TestStore/overwrite (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestStore" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestStore&#xA;--- FAIL: TestStore (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestAlwaysFails" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestAlwaysFails&#xA;    store_test.go:65: store is read-only&#xA;--- FAIL: TestAlwaysFails (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestPersist" time="0.000000">
+			<skipped message="=== RUN   TestPersist&#xA;    store_test.go:43: needs a real disk backend&#xA;--- SKIP: TestPersist (0.00s)&#xA;"></skipped>
+		</testcase>
+		<testcase classname="example.com/fixture/store" name="TestPutGet" time="0.000000"></testcase>
+		<testcase classname="example.com/fixture/store" name="TestStore/get/missing_key" time="0.000000"></testcase>
+		<testcase classname="example.com/fixture/store" name="TestStore/get/present_key" time="0.000000"></testcase>
+		<testcase classname="example.com/fixture/store" name="TestStore/get" time="0.000000"></testcase>
+		<testcase classname="example.com/fixture/store" name="TestFlaky" time="0.000000"></testcase>
+	</testsuite>
+</testsuites>

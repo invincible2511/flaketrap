@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="1" errors="1">
+	<testsuite name="example.com/fixture/broken" tests="1" failures="0" errors="1" id="0" hostname="ci-host" time="0.000" timestamp="2026-12-07T14:51:47+05:30">
+		<testcase name="[build failed]" classname="example.com/fixture/broken" time="0.000">
+			<error message="Build error"><![CDATA[.\broken.go:5:9: cannot use "forty-two" (untyped string constant) as int value in return statement]]></error>
+		</testcase>
+	</testsuite>
+</testsuites>

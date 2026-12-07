@@ -1,0 +1,17 @@
+{
+  "name": "flaketrap-fixture-jest",
+  "private": true,
+  "scripts": {
+    "test": "jest",
+    "report": "jest --ci --reporters=default --reporters=jest-junit"
+  },
+  "jest-junit": {
+    "outputDirectory": "reports",
+    "outputName": "report.xml",
+    "addFileAttribute": "true"
+  },
+  "devDependencies": {
+    "jest": "30.5.2",
+    "jest-junit": "17.0.0"
+  }
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="6" failures="4" errors="0" time="21.096986">
+	<testsuite tests="6" failures="4" time="3.070000" name="example.com/e2e" timestamp="2026-12-07T14:54:22+05:30">
+		<properties>
+			<property name="go.version" value="go1.25.0 windows/amd64"></property>
+		</properties>
+		<testcase classname="example.com/e2e" name="TestFlaky" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestFlaky&#xA;    e2e_test.go:26: first attempt fails: timed out waiting for server&#xA;--- FAIL: TestFlaky (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/e2e" name="TestBroken" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestBroken&#xA;    e2e_test.go:30: expected status 200, got 500&#xA;--- FAIL: TestBroken (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/e2e" name="TestBroken" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestBroken&#xA;    e2e_test.go:30: expected status 200, got 500&#xA;--- FAIL: TestBroken (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/e2e" name="TestBroken" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestBroken&#xA;    e2e_test.go:30: expected status 200, got 500&#xA;--- FAIL: TestBroken (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/e2e" name="TestStable" time="0.000000"></testcase>
+		<testcase classname="example.com/e2e" name="TestFlaky" time="0.000000"></testcase>
+	</testsuite>
+</testsuites>

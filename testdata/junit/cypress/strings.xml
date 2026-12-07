@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="Mocha Tests" time="0.0410" tests="2" failures="0" skipped="0">
+  <testsuite name="Root Suite" timestamp="2026-12-07T09:30:10" tests="0" file="cypress/e2e/strings.cy.js" time="0.0000" failures="0">
+  </testsuite>
+  <testsuite name="strings" timestamp="2026-12-07T09:30:10" tests="2" time="0.0410" failures="0">
+    <testcase name="strings handles café naïve input" time="0.0210" classname="handles café naïve input">
+    </testcase>
+    <testcase name="strings trims whitespace" time="0.0200" classname="trims whitespace">
+    </testcase>
+  </testsuite>
+</testsuites>

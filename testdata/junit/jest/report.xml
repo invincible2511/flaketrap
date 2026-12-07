@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="10" failures="2" errors="0" time="2.815">
+  <testsuite name="math" errors="0" failures="2" skipped="1" timestamp="2026-12-07T09:14:15" time="1.674" tests="10">
+    <testcase classname="math adds two numbers" name="math adds two numbers" time="0.028" file="tests\math.test.js">
+    </testcase>
+    <testcase classname="math fails with an assertion message" name="math fails with an assertion message" time="0.001" file="tests\math.test.js">
+      <failure>Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 5
+Received: 4
+    at Object.toBe (C:\workspace\flaketrap\fixtures\jest\tests\math.test.js:11:19)
+    at Promise.finally.completed (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1834:28)
+    at new Promise (&lt;anonymous&gt;)
+    at callAsyncCircusFn (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1774:10)
+    at _callCircusTest (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1167:40)
+    at processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at _runTestInContext (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1103:3)
+    at rerunTest (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:977:7)
+    at _runTestsForDescribeBlockOnce (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1033:5)
+    at _runTestsForDescribeBlock (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:824:5)
+    at _runTestsForDescribeBlockOnce (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1003:11)
+    at _runTestsForDescribeBlock (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:824:5)
+    at run (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:789:3)
+    at runAndTransformResultsToJestFormat (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:2300:21)
+    at jestAdapter (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\runner.js:111:19)
+    at runTestInternal (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-runner\build\index.js:247:16)
+    at runTest (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-runner\build\index.js:315:7)</failure>
+    </testcase>
+    <testcase classname="math is skipped for now" name="math is skipped for now" time="0" file="tests\math.test.js">
+      <skipped/>
+    </testcase>
+    <testcase classname="math passes on the second attempt" name="math passes on the second attempt" time="0.001" file="tests\math.test.js">
+    </testcase>
+    <testcase classname="math fails on every attempt" name="math fails on every attempt" time="0.001" file="tests\math.test.js">
+      <failure>Error: always broken
+    at Object.&lt;anonymous&gt; (C:\workspace\flaketrap\fixtures\jest\tests\math.test.js:24:11)
+    at Promise.finally.completed (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1834:28)
+    at new Promise (&lt;anonymous&gt;)
+    at callAsyncCircusFn (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1774:10)
+    at _callCircusTest (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1167:40)
+    at processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at _runTestInContext (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1103:3)
+    at rerunTest (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:977:7)
+    at _runTestsForDescribeBlockOnce (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1033:5)
+    at _runTestsForDescribeBlock (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:824:5)
+    at _runTestsForDescribeBlockOnce (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:1003:11)
+    at _runTestsForDescribeBlock (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:824:5)
+    at run (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:789:3)
+    at runAndTransformResultsToJestFormat (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\jestAdapterInit.js:2300:21)
+    at jestAdapter (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-circus\build\runner.js:111:19)
+    at runTestInternal (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-runner\build\index.js:247:16)
+    at runTest (C:\workspace\flaketrap\fixtures\jest\node_modules\jest-runner\build\index.js:315:7)</failure>
+    </testcase>
+    <testcase classname="math add(1, 1) = 2" name="math add(1, 1) = 2" time="0.003" file="tests\math.test.js">
+    </testcase>
+    <testcase classname="math add(2, 3) = 5" name="math add(2, 3) = 5" time="0.003" file="tests\math.test.js">
+    </testcase>
+    <testcase classname="math add(10, -4) = 6" name="math add(10, -4) = 6" time="0.002" file="tests\math.test.js">
+    </testcase>
+    <testcase classname="math nested deeper works two levels down" name="math nested deeper works two levels down" time="0.001" file="tests\math.test.js">
+    </testcase>
+    <testcase classname="math handles café naïve input" name="math handles café naïve input" time="0.007" file="tests\math.test.js">
+    </testcase>
+  </testsuite>
+</testsuites>
