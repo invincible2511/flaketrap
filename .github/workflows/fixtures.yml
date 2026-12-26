@@ -1,0 +1,123 @@
+name: fixtures
+
+# Regenerates the JUnit XML in testdata/junit/{gradle,rspec,dotnet,cypress} from real runs.
+# Each sample suite fails on purpose, so test commands end in `|| true` and the copy step
+# fails instead when no report was written.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gradle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: '9.9.4'
+          cache-disabled: true
+      - name: run
+        working-directory: fixtures/gradle
+        run: |
+          out="$GITHUB_WORKSPACE/out"
+          rm -f /tmp/flaketrap-gradle-flaky.count
+          gradle test --continue || true
+          mkdir -p "$out/default"
+          cp build/test-results/test/TEST-*.xml "$out/default/"
+          rm -f /tmp/flaketrap-gradle-flaky.count
+          gradle test --rerun --continue -PmergeReruns=true || true
+          mkdir -p "$out/merge-reruns"
+          cp build/test-results/test/TEST-*.xml "$out/merge-reruns/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixtures-gradle
+          path: out
+          if-no-files-found: error
+
+  rspec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.4.13'
+      - name: run
+        working-directory: fixtures/rspec
+        run: |
+          out="$GITHUB_WORKSPACE/out"
+          bundle install
+          rm -f /tmp/flaketrap-rspec-flaky.count
+          bundle exec rspec --seed 4242 --format progress --format RspecJunitFormatter --out report.xml || true
+          mkdir -p "$out"
+          cp report.xml "$out/report.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixtures-rspec
+          path: out
+          if-no-files-found: error
+
+  dotnet:
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.428'
+      - name: run
+        working-directory: fixtures/dotnet
+        run: |
+          out="$GITHUB_WORKSPACE/out"
+          dotnet tool restore
+          dotnet build Sample.Tests
+          # The junit logger is loaded once per run, so each MethodFormat needs its own run.
+          dotnet test Sample.Tests --no-build --results-directory "$out/raw" \
+            --logger "junit;LogFilePath=$out/junitxml.xml;MethodFormat=Class" \
+            --logger "trx;LogFileName=trx2junit.trx" || true
+          dotnet test Sample.Tests --no-build \
+            --logger "junit;LogFilePath=$out/junitxml-default.xml" || true
+          dotnet trx2junit --output "$out" "$out/raw/trx2junit.trx"
+          ls "$out/junitxml.xml" "$out/junitxml-default.xml" "$out/trx2junit.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixtures-dotnet
+          path: out/*.xml
+          if-no-files-found: error
+
+  cypress:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+      - name: run
+        working-directory: fixtures/cypress
+        run: |
+          out="$GITHUB_WORKSPACE/out"
+          npm ci
+          rm -rf results
+          rm -f /tmp/flaketrap-cypress-flaky.count
+          npx cypress run || true
+          mkdir -p "$out"
+          # mochaFile uses [hash], so name each report after the spec in its Root Suite.
+          for f in results/*.xml; do
+            spec=$(sed -n 's|.*file="cypress/e2e/\([^"]*\)\.cy\.js".*|\1|p' "$f" | head -n 1)
+            test -n "$spec"
+            cp "$f" "$out/$spec.xml"
+          done
+          ls "$out/math.xml" "$out/strings.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixtures-cypress
+          path: out
+          if-no-files-found: error

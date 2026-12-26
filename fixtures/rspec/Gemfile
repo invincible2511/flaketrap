@@ -1,0 +1,8 @@
+source "https://rubygems.org"
+
+gem "rspec-core", "3.13.7"
+gem "rspec-expectations", "3.13.6"
+gem "rspec-support", "3.13.8"
+gem "diff-lcs", "1.6.2"
+gem "rspec_junit_formatter", "0.6.2"
+gem "rspec-retry", "0.6.2"

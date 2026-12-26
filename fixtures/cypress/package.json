@@ -1,0 +1,11 @@
+{
+  "name": "flaketrap-fixture-cypress",
+  "private": true,
+  "scripts": {
+    "test": "cypress run"
+  },
+  "devDependencies": {
+    "cypress": "13.17.0",
+    "mocha-junit-reporter": "2.2.1"
+  }
+}
