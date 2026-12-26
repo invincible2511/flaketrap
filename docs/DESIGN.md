@@ -35,7 +35,9 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 - Commands: `ingest`, `serve`, `run` (quarantine wrapper), `quarantine`, `report`.
 - Scoring, a 3-page HTML UI, a GitHub Action with a PR comment and step summary, and GoReleaser.
 
-**v0.2:** Postgres and multiple replicas, CI env detection for GitLab, Buildkite and CircleCI, Slack and issue webhooks, expiry reminders, check runs.
+**v0.2**, split in two releases:
+- **v0.0.2:** CI env detection for GitLab, Buildkite and CircleCI; notifications to Slack and to a generic HMAC-signed webhook (new FLAKY or BROKEN test, quarantine expiring soon, quarantined test now BROKEN, auto-quarantine cap hit), each sent once; GitHub check runs with annotations, posted by the Action; revocable UI sessions; summaries that never wait behind a full rescore; quarantine buttons in the UI for admins. Issues are opened by the user's own automation from the webhook, so the server still holds no GitHub credentials.
+- **v0.0.3:** Postgres and multiple replicas, with an advisory lock so one replica rescores.
 
 **v0.3:** `select`, history-based, plus Go change-based selection via `go list -deps -test`.
 
