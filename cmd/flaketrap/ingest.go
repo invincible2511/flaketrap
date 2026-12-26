@@ -4,126 +4,204 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"flag"
 	"fmt"
 	"io"
 	"os"
-	"sort"
-	"strings"
+	"strconv"
 	"time"
 
+	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/ci"
+	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/store"
 )
 
-func (a *app) ingest(ctx context.Context, args []string) error {
-	fs := a.newFlagSet("ingest", `ingest -suite NAME [flags] FILE|DIR|GLOB...
+// uploadFlags are shared by ingest and run: where to store a run and the
+// metadata that describes it.
+type uploadFlags struct {
+	db, server, token         *string
+	suite, variant, repo, sha *string
+	branch, runID, job        *string
+	pr, attempt               *int
+	at, commitAt, runIDFile   *string
+	cancelled                 *bool
+	strip, redact             listFlag
+}
 
-Parses JUnit XML reports from one CI run and appends them to the database.
-Directories are searched for *.xml files; globs may use ** and should be
-quoted. On GitHub Actions the repository, SHA, branch, pull request, run ID,
-job and attempt are read from the environment; flags override them.
-Uploading the same run twice is a no-op.`)
-	var (
-		db        = fs.String("db", envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db"), "SQLite database `path` (env FLAKETRAP_DB)")
-		suite     = fs.String("suite", "", "test suite `name`, for example api (required)")
-		variant   = fs.String("variant", "", "matrix `axis` such as linux or py3.12; scored separately")
-		repo      = fs.String("repo", "", "repository `owner/name`")
-		sha       = fs.String("sha", "", "commit `SHA` under test")
-		branch    = fs.String("branch", "", "branch `name`")
-		pr        = fs.Int("pr", 0, "pull request `number`; 0 for branch builds")
-		runID     = fs.String("run-id", "", "CI run `ID`")
-		job       = fs.String("job", "", "CI job `name`")
-		attempt   = fs.Int("attempt", 0, "CI run attempt `number`")
-		at        = fs.String("time", "", "run start `time` in RFC 3339 (default now)")
-		commitAt  = fs.String("commit-time", "", "commit `time` in RFC 3339, used to order runs")
-		cancelled = fs.Bool("cancelled", false, "the run was cancelled; it is stored but not scored")
-		strip     listFlag
-		redact    listFlag
-	)
-	fs.Var(&strip, "strip", "extra `regexp` removed from test names (repeatable)")
-	fs.Var(&redact, "redact", "extra `regexp` redacted from failure messages (repeatable)")
-	if err := parseFlags(fs, args); err != nil {
-		return err
+func (a *app) addUploadFlags(fs *flag.FlagSet) *uploadFlags {
+	f := &uploadFlags{
+		db:        fs.String("db", envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db"), "SQLite database `path` (env FLAKETRAP_DB); ignored with -server"),
+		server:    fs.String("server", a.getenv("FLAKETRAP_SERVER"), "flaketrap server `URL` to upload to instead of a local database (env FLAKETRAP_SERVER)"),
+		token:     fs.String("token", "", "API `token` for -server (default env FLAKETRAP_TOKEN)"),
+		suite:     fs.String("suite", "", "test suite `name`, for example api (required)"),
+		variant:   fs.String("variant", "", "matrix `axis` such as linux or py3.12; scored separately"),
+		repo:      fs.String("repo", "", "repository `owner/name`"),
+		sha:       fs.String("sha", "", "commit `SHA` under test"),
+		branch:    fs.String("branch", "", "branch `name`"),
+		pr:        fs.Int("pr", 0, "pull request `number`; 0 for branch builds"),
+		runID:     fs.String("run-id", "", "CI run `ID`"),
+		job:       fs.String("job", "", "CI job `name`"),
+		attempt:   fs.Int("attempt", 0, "CI run attempt `number`"),
+		at:        fs.String("time", "", "run start `time` in RFC 3339 (default now)"),
+		commitAt:  fs.String("commit-time", "", "commit `time` in RFC 3339, used to order runs"),
+		cancelled: fs.Bool("cancelled", false, "the run was cancelled; it is stored but not scored"),
+		runIDFile: fs.String("run-id-file", "", "write the stored run ID to this `file`"),
 	}
-	if *suite == "" {
-		return usagef("ingest: -suite is required")
-	}
-	if fs.NArg() == 0 {
-		return usagef("ingest: no report files given")
-	}
-	started, err := parseTime("time", *at, a.now().UTC())
-	if err != nil {
-		return err
-	}
-	committed, err := parseTime("commit-time", *commitAt, time.Time{})
-	if err != nil {
-		return err
-	}
-	opt, err := parseOptions(strip, redact)
-	if err != nil {
-		return err
-	}
+	fs.Var(&f.strip, "strip", "extra `regexp` removed from test names (repeatable)")
+	fs.Var(&f.redact, "redact", "extra `regexp` redacted from failure messages (repeatable)")
+	return f
+}
 
-	meta := ci.Meta{Repo: *repo, SHA: *sha, Branch: *branch, PR: *pr, RunID: *runID, Job: *job, Attempt: *attempt}.
+// tokenOr returns the -token flag or FLAKETRAP_TOKEN. The token is not a
+// flag default so -h never prints it.
+func (a *app) tokenOr(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	return a.getenv("FLAKETRAP_TOKEN")
+}
+
+func (a *app) client(server, token string) *api.Client {
+	return api.NewClient(server, a.tokenOr(token), "flaketrap/"+version)
+}
+
+// uploadMeta is the parsed form of uploadFlags.
+type uploadMeta struct {
+	ci                 ci.Meta
+	started, committed time.Time
+	opt                junit.Options
+}
+
+func (a *app) parseUploadFlags(cmd string, f *uploadFlags) (uploadMeta, error) {
+	var m uploadMeta
+	if *f.suite == "" {
+		return m, usagef("%s: -suite is required", cmd)
+	}
+	var err error
+	if m.started, err = parseTime("time", *f.at, a.now().UTC()); err != nil {
+		return m, err
+	}
+	if m.committed, err = parseTime("commit-time", *f.commitAt, time.Time{}); err != nil {
+		return m, err
+	}
+	if m.opt, err = parseOptions(f.strip, f.redact); err != nil {
+		return m, err
+	}
+	m.ci = ci.Meta{Repo: *f.repo, SHA: *f.sha, Branch: *f.branch, PR: *f.pr, RunID: *f.runID, Job: *f.job, Attempt: *f.attempt}.
 		Merge(ci.FromEnv(a.getenv))
-	files, err := expand(fs.Args())
-	if err != nil {
-		return fmt.Errorf("ingest: %w", err)
-	}
-	results, skipped, err := a.parseFiles(files, opt)
-	if err != nil {
-		return fmt.Errorf("ingest: %w", err)
-	}
-	key, err := idemKey(meta, *suite, *variant, files)
-	if err != nil {
-		return fmt.Errorf("ingest: %w", err)
-	}
+	return m, nil
+}
 
-	st, err := store.Open(ctx, *db)
+// stored is the outcome of storing one run locally or on a server.
+type stored struct {
+	runID          int64
+	duplicate      bool
+	files, skipped int
+	total, failed  int
+	infraExcluded  bool
+}
+
+// storeRun saves a run. With -server the reports are uploaded and parsed
+// there; otherwise results, already parsed by the caller, go to the local
+// database.
+func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, files []string, results []junit.Result, skipped int) (stored, error) {
+	if *f.server != "" {
+		res, err := a.client(*f.server, *f.token).Upload(ctx, api.UploadMeta{
+			Repo: m.ci.Repo, Suite: *f.suite, Variant: *f.variant, SHA: m.ci.SHA, Branch: m.ci.Branch, PR: m.ci.PR,
+			RunID: m.ci.RunID, Job: m.ci.Job, Attempt: m.ci.Attempt, StartedAt: m.started, CommitTime: m.committed,
+			Cancelled: *f.cancelled,
+		}, files)
+		if err != nil {
+			return stored{}, fmt.Errorf("upload: %w", err)
+		}
+		return stored{res.RunID, res.Duplicate, res.Files, res.Skipped, res.Total, res.Failed, res.InfraExcluded}, nil
+	}
+	sums := make([]string, 0, len(files))
+	for _, file := range files {
+		sum, err := hashFile(file)
+		if err != nil {
+			return stored{}, err
+		}
+		sums = append(sums, sum)
+	}
+	key := api.IdemKey(api.UploadMeta{Repo: m.ci.Repo, Suite: *f.suite, Variant: *f.variant, RunID: m.ci.RunID,
+		Job: m.ci.Job, Attempt: m.ci.Attempt, SHA: m.ci.SHA, Branch: m.ci.Branch, PR: m.ci.PR}, sums)
+	st, err := store.Open(ctx, *f.db)
 	if err != nil {
-		return err
+		return stored{}, err
 	}
 	defer st.Close()
 	res, err := st.Ingest(ctx, store.Run{
-		Repo: meta.Repo, Suite: *suite, SHA: meta.SHA, Branch: meta.Branch, PR: meta.PR,
-		CIRunID: meta.RunID, CIJob: meta.Job, CIAttempt: meta.Attempt, Variant: *variant,
-		StartedAt: started, CommitTime: committed, Cancelled: *cancelled, IdemKey: key,
+		Repo: m.ci.Repo, Suite: *f.suite, SHA: m.ci.SHA, Branch: m.ci.Branch, PR: m.ci.PR,
+		CIRunID: m.ci.RunID, CIJob: m.ci.Job, CIAttempt: m.ci.Attempt, Variant: *f.variant,
+		StartedAt: m.started, CommitTime: m.committed, Cancelled: *f.cancelled, IdemKey: key,
 	}, results)
 	if err != nil {
-		return err
+		return stored{}, err
 	}
-	if res.Duplicate {
-		fmt.Fprintf(a.stdout, "run %d already ingested; nothing changed\n", res.RunID)
+	return stored{res.RunID, res.Duplicate, len(files), skipped, res.Total, res.Failed, res.InfraExcluded}, nil
+}
+
+func (a *app) reportStored(f *uploadFlags, s stored) error {
+	if *f.runIDFile != "" {
+		if err := os.WriteFile(*f.runIDFile, []byte(strconv.FormatInt(s.runID, 10)+"\n"), 0o644); err != nil {
+			return fmt.Errorf("write run ID: %w", err)
+		}
+	}
+	if s.duplicate {
+		fmt.Fprintf(a.stdout, "run %d already ingested; nothing changed\n", s.runID)
 		return nil
 	}
-	fmt.Fprintf(a.stdout, "ingested run %d: %d files, %d tests, %d failed", res.RunID, len(files)-skipped, res.Total, res.Failed)
-	if skipped > 0 {
-		fmt.Fprintf(a.stdout, "; %d unreadable files skipped", skipped)
+	fmt.Fprintf(a.stdout, "ingested run %d: %d files, %d tests, %d failed", s.runID, s.files-s.skipped, s.total, s.failed)
+	if s.skipped > 0 {
+		fmt.Fprintf(a.stdout, "; %d unreadable files skipped", s.skipped)
 	}
 	fmt.Fprintln(a.stdout)
-	if res.InfraExcluded {
-		a.log.Warn("80% or more of the tests failed; run marked as an infrastructure failure and excluded from scoring", "run", res.RunID)
+	if s.infraExcluded {
+		a.log.Warn("80% or more of the tests failed; run marked as an infrastructure failure and excluded from scoring", "run", s.runID)
 	}
 	return nil
 }
 
-// idemKey identifies one upload: the same reports from the same CI run.
-// The report contents are always part of it, because GITHUB_JOB is the
-// YAML job id and is shared by every matrix leg and shard of that job.
-func idemKey(m ci.Meta, suite, variant string, files []string) (string, error) {
-	sums := make([]string, 0, len(files))
-	for _, f := range files {
-		sum, err := hashFile(f)
-		if err != nil {
-			return "", err
-		}
-		sums = append(sums, sum)
+func (a *app) ingest(ctx context.Context, args []string) error {
+	fs := a.newFlagSet("ingest", `ingest -suite NAME [flags] FILE|DIR|GLOB...
+
+Parses JUnit XML reports from one CI run and appends them to the database,
+or uploads them to a flaketrap server with -server. Directories are
+searched for *.xml files; globs may use ** and should be quoted. On GitHub
+Actions the repository, SHA, branch, pull request, run ID, job and attempt
+are read from the environment; flags override them. Uploading the same run
+twice is a no-op.`)
+	f := a.addUploadFlags(fs)
+	if err := parseFlags(fs, args); err != nil {
+		return err
 	}
-	sort.Strings(sums)
-	h := sha256.New()
-	fmt.Fprintf(h, "%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%d\x1f%s\x1f%s\x1f%d\x1f%s",
-		m.Repo, suite, variant, m.RunID, m.Job, m.Attempt, m.SHA, m.Branch, m.PR, strings.Join(sums, ","))
-	return hex.EncodeToString(h.Sum(nil)), nil
+	m, err := a.parseUploadFlags("ingest", f)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return usagef("ingest: no report files given")
+	}
+	files, err := expand(fs.Args())
+	if err != nil {
+		return fmt.Errorf("ingest: %w", err)
+	}
+	var (
+		results []junit.Result
+		skipped int
+	)
+	if *f.server == "" {
+		if results, skipped, err = a.parseFiles(files, m.opt); err != nil {
+			return fmt.Errorf("ingest: %w", err)
+		}
+	}
+	s, err := a.storeRun(ctx, f, m, files, results, skipped)
+	if err != nil {
+		return fmt.Errorf("ingest: %w", err)
+	}
+	return a.reportStored(f, s)
 }
 
 func hashFile(path string) (string, error) {

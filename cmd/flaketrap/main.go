@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,10 +24,15 @@ Usage:
   flaketrap <command> [flags] [args]
 
 Commands:
-  ingest    store JUnit reports from one CI run in a local SQLite database
-  report    list FLAKY and BROKEN tests from the database
-  analyze   score a directory of JUnit reports without a database
-  version   print the version
+  run         run a test command; exit 0 if every failure is quarantined
+  ingest      store JUnit reports from one CI run, locally or on a server
+  report      list FLAKY and BROKEN tests, or summarise one run
+  quarantine  list, add, remove or export quarantined tests
+  serve       serve the HTTP API and web UI
+  token       create, list or revoke API tokens
+  migrate     create or upgrade the database
+  analyze     score a directory of JUnit reports without a database
+  version     print the version
 
 Run "flaketrap <command> -h" for the flags of a command.
 `
@@ -45,7 +51,7 @@ type app struct {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	a := &app{
 		stdout: os.Stdout,
@@ -64,8 +70,18 @@ func (a *app) run(ctx context.Context, args []string) int {
 	}
 	var err error
 	switch cmd, rest := args[0], args[1:]; cmd {
+	case "run":
+		err = a.runCmd(ctx, rest)
 	case "ingest":
 		err = a.ingest(ctx, rest)
+	case "quarantine":
+		err = a.quarantineCmd(ctx, rest)
+	case "serve":
+		err = a.serve(ctx, rest)
+	case "token":
+		err = a.token(ctx, rest)
+	case "migrate":
+		err = a.migrate(ctx, rest)
 	case "report":
 		err = a.report(ctx, rest)
 	case "analyze":
@@ -78,10 +94,15 @@ func (a *app) run(ctx context.Context, args []string) int {
 		fmt.Fprintf(a.stderr, "flaketrap: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
 	}
-	var ue usageError
+	var (
+		ue usageError
+		ec exitCode
+	)
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		return exitOK
+	case errors.As(err, &ec):
+		return int(ec)
 	case errors.As(err, &ue):
 		fmt.Fprintf(a.stderr, "flaketrap %s\n", err)
 		return exitUsage

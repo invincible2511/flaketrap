@@ -1,0 +1,415 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"text/tabwriter"
+	"time"
+
+	"github.com/invincible2511/flaketrap/internal/api"
+	"github.com/invincible2511/flaketrap/internal/quarantine"
+	"github.com/invincible2511/flaketrap/internal/server"
+	"github.com/invincible2511/flaketrap/internal/store"
+)
+
+func (a *app) dbFlag(fs interface {
+	String(string, string, string) *string
+}) *string {
+	return fs.String("db", envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db"), "SQLite database `path` (env FLAKETRAP_DB)")
+}
+
+func (a *app) migrate(ctx context.Context, args []string) error {
+	fs := a.newFlagSet("migrate", `migrate [flags]
+
+Creates the database or applies pending schema migrations. Every command
+does this on open; migrate does only that, for deploy scripts.`)
+	db := a.dbFlag(fs)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	st, err := store.Open(ctx, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	fmt.Fprintf(a.stdout, "database %s is up to date\n", *db)
+	return nil
+}
+
+func (a *app) token(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return usagef("token: want create, list or revoke")
+	}
+	sub, rest := args[0], args[1:]
+	fs := a.newFlagSet("token "+sub, `token create -scope ingest|read|admin [-repo OWNER/NAME] [-name NAME]
+       flaketrap token list
+       flaketrap token revoke ID
+
+Manages API tokens in the server's database. Ingest tokens upload runs and
+read the quarantine list of one repository; read tokens see everything;
+admin tokens can also change quarantine. A new token is printed once.`)
+	db := a.dbFlag(fs)
+	if isHelp(sub) {
+		fs.Usage()
+		return flag.ErrHelp
+	}
+	var scope, repo, name *string
+	if sub == "create" {
+		scope = fs.String("scope", "", "token `scope`: ingest, read or admin (required)")
+		repo = fs.String("repo", "", "repository `owner/name`; required for ingest tokens")
+		name = fs.String("name", "", "`label` shown in token list")
+	}
+	if err := parseFlags(fs, rest); err != nil {
+		return err
+	}
+	switch sub {
+	case "create", "list", "revoke":
+	default:
+		return usagef("token: unknown subcommand %q (want create, list or revoke)", sub)
+	}
+	st, err := store.Open(ctx, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	switch sub {
+	case "create":
+		if *scope == "" {
+			return usagef("token create: -scope is required")
+		}
+		secret, t, err := st.CreateToken(ctx, *name, *scope, *repo, a.now())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(a.stdout, secret)
+		fmt.Fprintf(a.stderr, "token %d created (%s%s); it is shown only once\n", t.ID, t.Scope, repoSuffix(t.Repo))
+	case "list":
+		toks, err := st.Tokens(ctx)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tNAME\tSCOPE\tREPO\tCREATED\tLAST USED\tREVOKED")
+		for _, t := range toks {
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, dash(t.Name), t.Scope, dash(t.Repo),
+				day(t.CreatedAt), day(t.LastUsedAt), day(t.RevokedAt))
+		}
+		return tw.Flush()
+	case "revoke":
+		if fs.NArg() != 1 {
+			return usagef("token revoke: want one token ID")
+		}
+		id, err := strconv.ParseInt(fs.Arg(0), 10, 64)
+		if err != nil {
+			return usagef("token revoke: bad ID %q", fs.Arg(0))
+		}
+		if err := st.RevokeToken(ctx, id, a.now()); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.stdout, "token %d revoked\n", id)
+	}
+	return nil
+}
+
+func isHelp(arg string) bool {
+	switch arg {
+	case "-h", "-help", "--help", "help":
+		return true
+	}
+	return false
+}
+
+func repoSuffix(repo string) string {
+	if repo == "" {
+		return ""
+	}
+	return " for " + repo
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func day(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return t.UTC().Format("2006-01-02")
+}
+
+func (a *app) quarantineCmd(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return usagef("quarantine: want list, add, rm or export")
+	}
+	sub, rest := args[0], args[1:]
+	fs := a.newFlagSet("quarantine "+sub, `quarantine list [-suite NAME]
+       flaketrap quarantine add -suite NAME -key KEY [-mode mute|skip] [-reason TEXT] [-owner WHO] [-days N]
+       flaketrap quarantine rm -suite NAME -key KEY
+       flaketrap quarantine export -suite NAME [-format yaml|go-skip|pytest|jest|vitest|playwright|surefire|gradle|dotnet|rspec] [-o FILE]
+
+Manages quarantine in a local database, or on a server with -server (add
+and rm need an admin token). KEY is the test key that report prints.
+export -format yaml writes the file "flaketrap run" reads when the server
+is unreachable; commit it as .flaketrap/quarantine.yaml. The other formats
+print skip arguments for that runner, for tests quarantined with -mode
+skip (or every muted test with -all). BROKEN tests are never exported.`)
+	var (
+		db      = a.dbFlag(fs)
+		srv     = fs.String("server", a.getenv("FLAKETRAP_SERVER"), "flaketrap server `URL` (env FLAKETRAP_SERVER)")
+		tok     = fs.String("token", "", "API `token` for -server (default env FLAKETRAP_TOKEN)")
+		repo    = fs.String("repo", "", "repository `owner/name`, when a suite name exists in several")
+		suite   = fs.String("suite", "", "suite `name`")
+		key     = fs.String("key", "", "test `key`")
+		mode    = fs.String("mode", store.ModeMute, "`mode`: mute keeps running the test, skip is for export")
+		reason  = fs.String("reason", "", "why the test is quarantined")
+		owner   = fs.String("owner", "", "who will fix it, for example @team")
+		days    = fs.Int("days", 28, "quarantine for this many `days`; 0 means no expiry")
+		format  = fs.String("format", "yaml", "export `format`")
+		out     = fs.String("o", "", "write the export to this `file` instead of stdout")
+		all     = fs.Bool("all", false, "export: include mute-mode tests in skip formats")
+		expired = fs.Bool("expired", false, "list: include expired entries")
+	)
+	if isHelp(sub) {
+		fs.Usage()
+		return flag.ErrHelp
+	}
+	if err := parseFlags(fs, rest); err != nil {
+		return err
+	}
+	q, err := a.quarantineBackend(ctx, *srv, *tok, *db)
+	if err != nil {
+		return err
+	}
+	defer q.close()
+	ref := store.TestRef{Repo: *repo, Suite: *suite, Key: *key}
+	now := a.now()
+
+	switch sub {
+	case "list":
+		entries, err := q.list(ctx, *repo, *suite, *expired)
+		if err != nil {
+			return err
+		}
+		if len(entries) == 0 {
+			fmt.Fprintln(a.stdout, "No tests are quarantined.")
+			return nil
+		}
+		tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "SUITE\tTEST\tMODE\tSOURCE\tSTATE\tEXPIRES\tOWNER\tREASON")
+		for _, e := range entries {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Suite, e.Key, e.Mode, e.Source, dash(string(e.State)),
+				day(e.ExpiresAt), dash(e.Owner), e.Reason)
+		}
+		return tw.Flush()
+	case "add":
+		if ref.Suite == "" || ref.Key == "" {
+			return usagef("quarantine add: -suite and -key are required")
+		}
+		if *mode != store.ModeMute && *mode != store.ModeSkip {
+			return usagef("quarantine add: -mode must be mute or skip")
+		}
+		if *days < 0 {
+			return usagef("quarantine add: -days must not be negative")
+		}
+		var expires time.Time
+		if *days > 0 {
+			expires = now.AddDate(0, 0, *days)
+		}
+		if err := q.add(ctx, ref, *mode, *reason, *owner, expires, now); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.stdout, "quarantined %s (%s)\n", ref.Key, *mode)
+	case "rm":
+		if ref.Suite == "" || ref.Key == "" {
+			return usagef("quarantine rm: -suite and -key are required")
+		}
+		if err := q.rm(ctx, ref, now); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.stdout, "removed %s from quarantine\n", ref.Key)
+	case "export":
+		if ref.Suite == "" {
+			return usagef("quarantine export: -suite is required")
+		}
+		entries, err := q.list(ctx, *repo, *suite, false)
+		if err != nil {
+			return err
+		}
+		// Render first: a bad -format must not truncate the committed file.
+		var buf bytes.Buffer
+		if *format == "yaml" {
+			err = quarantine.Write(&buf, quarantine.FromEntries(ref.Suite, entries))
+		} else {
+			if !*all {
+				var skips []store.QuarantineEntry
+				for _, e := range entries {
+					if e.Mode == store.ModeSkip {
+						skips = append(skips, e)
+					}
+				}
+				entries = skips
+			}
+			err = quarantine.Export(&buf, *format, entries)
+		}
+		if err != nil {
+			return err
+		}
+		if *out == "" {
+			_, err = a.stdout.Write(buf.Bytes())
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(*out, buf.Bytes(), 0o644)
+	default:
+		return usagef("quarantine: unknown subcommand %q (want list, add, rm or export)", sub)
+	}
+	return nil
+}
+
+// quarantineBackend is a local database or a server.
+type quarantineBackend struct {
+	list  func(ctx context.Context, repo, suite string, expired bool) ([]store.QuarantineEntry, error)
+	add   func(ctx context.Context, ref store.TestRef, mode, reason, owner string, expires, now time.Time) error
+	rm    func(ctx context.Context, ref store.TestRef, now time.Time) error
+	close func()
+}
+
+func (a *app) quarantineBackend(ctx context.Context, srv, tok, db string) (*quarantineBackend, error) {
+	if srv != "" {
+		c := a.client(srv, tok)
+		return &quarantineBackend{
+			list: func(ctx context.Context, repo, suite string, expired bool) ([]store.QuarantineEntry, error) {
+				if expired {
+					return nil, usagef("quarantine list: -expired works only with a local database")
+				}
+				return c.Quarantine(ctx, repo, suite)
+			},
+			add: func(ctx context.Context, ref store.TestRef, mode, reason, owner string, expires, _ time.Time) error {
+				return c.AddQuarantine(ctx, api.QuarantineRequest{Repo: ref.Repo, Suite: ref.Suite, Key: ref.Key,
+					Mode: mode, Reason: reason, Owner: owner, ExpiresAt: expires})
+			},
+			rm:    func(ctx context.Context, ref store.TestRef, _ time.Time) error { return c.RemoveQuarantine(ctx, ref) },
+			close: func() {},
+		}, nil
+	}
+	st, err := store.Open(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	actor := "cli:" + envOr(a.getenv, "USER", envOr(a.getenv, "USERNAME", "unknown"))
+	return &quarantineBackend{
+		list: func(ctx context.Context, repo, suite string, expired bool) ([]store.QuarantineEntry, error) {
+			return st.QuarantineList(ctx, store.QuarantineFilter{Repo: repo, Suite: suite, Expired: expired}, a.now())
+		},
+		add: func(ctx context.Context, ref store.TestRef, mode, reason, owner string, expires, now time.Time) error {
+			return st.Quarantine(ctx, store.QuarantineRequest{TestRef: ref, Mode: mode, Source: store.SourceManual,
+				Reason: reason, Owner: owner, ExpiresAt: expires, Actor: actor}, now)
+		},
+		rm: func(ctx context.Context, ref store.TestRef, now time.Time) error {
+			return st.Unquarantine(ctx, ref, actor, now)
+		},
+		close: func() { st.Close() },
+	}, nil
+}
+
+func (a *app) serve(ctx context.Context, args []string) error {
+	fs := a.newFlagSet("serve", `serve [flags]
+
+Serves the HTTP API (/api/v1), the web UI, /healthz and /metrics, and
+re-scores uploaded runs in the background. Create tokens first with
+"flaketrap token create". Put TLS in front of it (a reverse proxy or load
+balancer); tokens travel in headers and cookies.`)
+	var (
+		db        = a.dbFlag(fs)
+		addr      = fs.String("addr", envOr(a.getenv, "FLAKETRAP_ADDR", ":8080"), "listen `address` (env FLAKETRAP_ADDR)")
+		protected = fs.String("protected", "main,master", "comma-separated protected branch `patterns`")
+		every     = fs.Duration("rescore-every", time.Minute, "how often new uploads are scored")
+		full      = fs.Duration("full-rescore-every", time.Hour, "how often every test is re-scored")
+		retention = fs.Duration("retention", 30*24*time.Hour, "how long raw results are kept")
+		autoQ     = fs.Bool("auto-quarantine", false, "quarantine FLAKY tests automatically for 28 days, at most 2% of a suite or 50 tests")
+		rate      = fs.Float64("rate", 10, "requests per second allowed per token")
+		burst     = fs.Int("burst", 60, "request burst allowed per token")
+		openUI    = fs.Bool("open-ui", false, "serve the UI without a token, for deployments behind an SSO proxy")
+		maxUpload = fs.Int64("max-upload-mb", 50, "largest compressed upload in `MB`")
+		strip     listFlag
+		redact    listFlag
+	)
+	fs.Var(&strip, "strip", "extra `regexp` removed from test names (repeatable)")
+	fs.Var(&redact, "redact", "extra `regexp` redacted from failure messages (repeatable)")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return usagef("serve: unexpected arguments %q", fs.Args())
+	}
+	opt, err := parseOptions(strip, redact)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(ctx, *db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	srv, err := server.New(server.Config{
+		Store: st, Protected: store.ProtectedBranches(splitList(*protected)), Parse: opt, Log: a.log,
+		RescoreEvery: *every, FullRescoreEvery: *full, Retention: *retention, AutoQuarantine: *autoQ,
+		RatePerSecond: *rate, Burst: *burst, OpenUI: *openUI, MaxUploadBytes: *maxUpload << 20,
+	})
+	if err != nil {
+		return err
+	}
+	hs := &http.Server{
+		Addr:              *addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       5 * time.Minute,
+		WriteTimeout:      10 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+		// Requests outlive the shutdown signal so Shutdown can drain them.
+		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
+	}
+	bg, stopBG := context.WithCancel(ctx)
+	defer stopBG()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.Run(bg)
+	}()
+	errc := make(chan error, 1)
+	go func() { errc <- hs.ListenAndServe() }()
+	a.log.Info("serving", "addr", *addr, "db", *db)
+	select {
+	case err := <-errc:
+		stopBG()
+		<-done
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+	a.log.Info("shutting down")
+	shutCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err = hs.Shutdown(shutCtx)
+	stopBG()
+	<-done
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve: shutdown: %w", err)
+	}
+	return nil
+}
