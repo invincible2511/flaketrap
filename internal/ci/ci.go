@@ -90,6 +90,11 @@ func buildkite(getenv func(string) string) Meta {
 		RunID:  getenv("BUILDKITE_BUILD_ID"),
 		Job:    first(getenv("BUILDKITE_STEP_KEY"), getenv("BUILDKITE_LABEL")),
 	}
+	// Builds started without a commit say HEAD. Taken as a SHA it would
+	// make different commits look like one, and a fix look like a flake.
+	if m.SHA == "HEAD" {
+		m.SHA = ""
+	}
 	m.PR, _ = strconv.Atoi(getenv("BUILDKITE_PULL_REQUEST"))
 	if n, err := strconv.Atoi(getenv("BUILDKITE_RETRY_COUNT")); err == nil {
 		m.Attempt = n + 1

@@ -37,6 +37,8 @@ func TestFromEnv(t *testing.T) {
 			"CI_COMMIT_TIMESTAMP": "not a time", "CI_JOB_RETRY_COUNT": "1",
 		}, Meta{SHA: "def", Branch: "feature/y", PR: 12, Attempt: 2}},
 		{"gitlab tag", map[string]string{"GITLAB_CI": "true", "CI_COMMIT_REF_NAME": "v1.2.0"}, Meta{Branch: "v1.2.0"}},
+		{"buildkite build without a commit", map[string]string{"BUILDKITE": "true", "BUILDKITE_COMMIT": "HEAD", "BUILDKITE_BRANCH": "main"},
+			Meta{Branch: "main"}},
 		{"buildkite branch", map[string]string{
 			"BUILDKITE": "true", "BUILDKITE_REPO": "git@github.com:o/r.git", "BUILDKITE_COMMIT": "abc",
 			"BUILDKITE_BRANCH": "main", "BUILDKITE_PULL_REQUEST": "false", "BUILDKITE_BUILD_ID": "uuid-1",
