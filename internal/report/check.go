@@ -198,50 +198,55 @@ func newLocator(co Checkout) *locator {
 // "file.py", line 12 (Python).
 var sourceRef = regexp.MustCompile(`([^\s:()\[\]"'<>|]+\.[A-Za-z]\w{0,4})(?::line |:|", line )([0-9]{1,7})`)
 
+// dependency matches paths of installed packages and toolchains, whose ends
+// can look like files of the repository.
+var dependency = regexp.MustCompile(`/(site-packages|dist-packages|node_modules|pkg/mod|hostedtoolcache|usr/lib|usr/local/lib|usr/local/go)/`)
+
 // find returns the file and line of t's failure. A line in the test's own
 // file wins over one in a helper or in the code under test, because that
 // is where a reader looks for the test.
 func (l *locator) find(t store.RunTest) (string, int, bool) {
-	own := l.resolve(t.File, t.Key)
-	var file string
-	line := 0
+	own, _ := l.resolve(t.File, t.Key)
+	file, line, best := own, 1, -1
 	for _, m := range sourceRef.FindAllStringSubmatch(t.Message, -1) {
 		n, _ := strconv.Atoi(m[2])
-		f := l.resolve(m[1], t.Key)
-		if f == "" || n == 0 {
+		f, sure := l.resolve(m[1], t.Key)
+		if f == "" || n == 0 || own != "" && f != own {
 			continue
 		}
-		if f == own || own == "" && ownsTest(f, t.Key) {
-			return f, n, true
+		rank := 0
+		if sure {
+			rank += 2
 		}
-		if file == "" {
-			file, line = f, n
+		if ownsTest(f, t.Key) {
+			rank++
+		}
+		if rank > best {
+			file, line, best = f, n, rank
 		}
 	}
-	switch {
-	case own != "":
-		return own, 1, true
-	case file != "":
-		return file, line, true
-	}
-	return "", 0, false
+	return file, line, file != ""
 }
 
 // resolve maps a path from a report to the one tracked file it can mean,
 // or "" when there is none or the choice is unclear: an annotation on the
-// wrong file is worse than none.
-func (l *locator) resolve(p, key string) string {
+// wrong file is worse than none. sure is false when the path lies outside
+// the tree and only its end matches.
+func (l *locator) resolve(p, key string) (file string, sure bool) {
 	if p == "" {
-		return ""
+		return "", false
 	}
 	p = cleanPath(p)
 	same := l.byBase[path.Base(p)]
 	if strings.HasPrefix(p, "/") {
 		if rel, ok := strings.CutPrefix(p, l.root+"/"); ok && l.root != "" {
 			if slices.Contains(same, rel) {
-				return rel
+				return rel, true
 			}
-			return ""
+			return "", false
+		}
+		if dependency.MatchString(p) {
+			return "", false
 		}
 		// Another mount of the tree, such as a container. A bare file name
 		// is too weak: a dependency's /x/index.js is not our index.js.
@@ -251,10 +256,7 @@ func (l *locator) resolve(p, key string) string {
 				best = f
 			}
 		}
-		return best
-	}
-	if f := path.Join(l.dir, p); slices.Contains(same, f) {
-		return f
+		return best, false
 	}
 	var match, owned []string
 	for _, f := range same {
@@ -265,13 +267,21 @@ func (l *locator) resolve(p, key string) string {
 			}
 		}
 	}
+	// Go and Java print bare names, which say nothing about the directory,
+	// so there the test's package comes before the working directory.
+	bare := !strings.Contains(p, "/")
+	inDir := path.Join(l.dir, p)
 	switch {
+	case bare && len(owned) == 1:
+		return owned[0], true
+	case slices.Contains(match, inDir):
+		return inDir, true
 	case len(owned) == 1:
-		return owned[0]
+		return owned[0], true
 	case len(match) == 1:
-		return match[0]
+		return match[0], true
 	}
-	return ""
+	return "", false
 }
 
 // ownsTest reports whether the classname in key names file: its directory

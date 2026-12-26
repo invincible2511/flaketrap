@@ -134,6 +134,7 @@ func TestLocate(t *testing.T) {
 		"py/tests/test_a.py", "other/tests/test_a.py", "py/app.py",
 		"a/src/test/java/sample/RetryTest.java", "b/src/test/java/other/RetryTest.java", "a/src/main/java/sample/Calc.java",
 		"net/CalculatorTests.cs", "spec/calculator_spec.rb",
+		"py/util_test.go", "py/store/util_test.go", "http/server.go", "http/server_test.go", "utils/helpers.py",
 	}}
 	l := newLocator(co)
 	for _, c := range []struct {
@@ -144,6 +145,11 @@ func TestLocate(t *testing.T) {
 		{"go, package picks the file", store.RunTest{Key: "github.com/acme/x/store::TestA", Message: "calc_test.go:13: got 1"}, "store/calc_test.go:13"},
 		{"go, test file before helper", store.RunTest{Key: "github.com/acme/x/calc::TestA", Message: "calc.go:3 +0x1\ncalc_test.go:13"}, "calc/calc.go:3"},
 		{"go, unclear", store.RunTest{Key: "x::TestA", Message: "calc_test.go:13: got 1"}, ""},
+		{"go, package before the working directory", store.RunTest{Key: "acme/py/store::TestA", Message: "util_test.go:12: boom"}, "py/store/util_test.go:12"},
+		{"go, package is the working directory", store.RunTest{Key: "acme/py::TestA", Message: "util_test.go:12: boom"}, "py/util_test.go:12"},
+		{"go, standard library", store.RunTest{Key: "acme/http::TestX", Message: "/usr/local/go/src/net/http/server.go:2136 +0x1\n/w/repo/http/server_test.go:9 +0x2"}, "http/server_test.go:9"},
+		{"go, standard library elsewhere", store.RunTest{Key: "acme/http::TestX", Message: "/home/me/sdk/src/net/http/server.go:2136 +0x1\n/w/repo/http/server_test.go:9 +0x2"}, "http/server_test.go:9"},
+		{"python dependency", store.RunTest{Key: "x::y", Message: "/venv/lib/python3.12/site-packages/django/utils/helpers.py:99"}, ""},
 		{"java, own class", store.RunTest{Key: "sample.RetryTest::x()", Message: "at org.junit.Assert.java:89\nat sample.Calc.add(Calc.java:9)\nat sample.RetryTest.x(RetryTest.java:29)"}, "a/src/test/java/sample/RetryTest.java:29"},
 		{"java, nested class", store.RunTest{Key: "other.RetryTest$Inner::x()", Message: "(RetryTest.java:5)"}, "b/src/test/java/other/RetryTest.java:5"},
 		{"pytest, working directory", store.RunTest{Key: "tests.test_a::test_x", File: "tests/test_a.py", Message: "app.py:4: in f\ntests\\test_a.py:46: AssertionError"}, "py/tests/test_a.py:46"},
