@@ -446,7 +446,7 @@ func TestUploadLimitsCoverTheWholeUpload(t *testing.T) {
 	if resp, _ := e.do("POST", "/api/v1/uploads", e.ingest, body, ctype); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("run older than retention: %d", resp.StatusCode)
 	}
-	future := now.Add(30 * 24 * time.Hour).Format(time.RFC3339)
+	future := now.Add(90 * time.Second).Format(time.RFC3339)
 	body, ctype = multipartBody(t, `{"suite":"api","sha":"f","started_at":"`+future+`"}`, []byte(reportXML))
 	resp, text := e.do("POST", "/api/v1/uploads", e.ingest, body, ctype)
 	if resp.StatusCode != http.StatusAccepted {

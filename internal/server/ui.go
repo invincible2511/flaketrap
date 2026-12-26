@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -228,9 +229,12 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
+// setCookie uses SameSite=Lax so links from a pull request or Slack open
+// signed in. Browsers still leave the cookie out of cross-site posts, and
+// every post is checked by sameOrigin.
 func setCookie(w http.ResponseWriter, r *http.Request, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: secureRequest(r), SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: secureRequest(r), SameSite: http.SameSiteLaxMode})
 }
 
 func withPrincipal(r *http.Request, p principal) context.Context {
@@ -290,7 +294,7 @@ type quarantineFields struct {
 
 const (
 	defaultDays = 28
-	maxDays     = 365
+	maxDays     = 3650
 	maxReason   = 500
 	maxOwner    = 100
 )
@@ -319,7 +323,10 @@ func (s *Server) showTest(w http.ResponseWriter, r *http.Request, code int, msg 
 	d := testData{TestDetail: t, Form: quarantineFields{Mode: store.ModeMute, Days: strconv.Itoa(defaultDays)}}
 	d.Broken = slices.ContainsFunc(t.Statuses, func(st store.TestStatus) bool { return st.State == score.Broken })
 	if q := t.Quarantine; q != nil {
-		d.Form.Mode, d.Form.Reason, d.Form.Owner = q.Mode, q.Reason, q.Owner
+		d.Form = quarantineFields{Mode: q.Mode, Reason: q.Reason, Owner: q.Owner, Days: "0"}
+		if !q.ExpiresAt.IsZero() {
+			d.Form.Days = strconv.Itoa(int(math.Ceil(q.ExpiresAt.Sub(s.cfg.Now()).Hours() / 24)))
+		}
 	}
 	if form != nil {
 		d.Form = *form
@@ -365,8 +372,8 @@ func (s *Server) quarantineForm(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case f.Mode != store.ModeMute && f.Mode != store.ModeSkip:
 		msg = "Mode must be mute or skip."
-	case err != nil || days < 1 || days > maxDays:
-		msg = fmt.Sprintf("Days must be a number from 1 to %d.", maxDays)
+	case err != nil || days < 0 || days > maxDays:
+		msg = fmt.Sprintf("Days must be a number from 0 to %d; 0 means no expiry.", maxDays)
 	case utf8.RuneCountInString(f.Reason) > maxReason:
 		msg = fmt.Sprintf("Keep the reason under %d characters.", maxReason)
 	case utf8.RuneCountInString(f.Owner) > maxOwner:
@@ -377,9 +384,13 @@ func (s *Server) quarantineForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.cfg.Now()
+	var expires time.Time
+	if days > 0 {
+		expires = now.AddDate(0, 0, days)
+	}
 	s.afterForm(w, r, id, s.st.Quarantine(r.Context(), store.QuarantineRequest{
 		TestRef: store.TestRef{TestID: id}, Mode: f.Mode, Source: store.SourceManual, Reason: f.Reason, Owner: f.Owner,
-		ExpiresAt: now.AddDate(0, 0, days), Actor: principalFrom(r.Context()).actor(),
+		ExpiresAt: expires, Actor: principalFrom(r.Context()).actor(),
 	}, now))
 }
 

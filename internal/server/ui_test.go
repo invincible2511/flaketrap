@@ -116,6 +116,27 @@ func TestSessionEnds(t *testing.T) {
 	}
 }
 
+// Under no-referrer, browsers on plain HTTP send "Origin: null" with our own
+// forms, and a Strict cookie is missing when a link in Slack is followed.
+func TestLoginWorksInBrowsersOverHTTP(t *testing.T) {
+	e := newEnv(t, nil)
+	resp, _ := e.do("GET", "/login", "", nil, "")
+	if p := resp.Header.Get("Referrer-Policy"); p != "same-origin" {
+		t.Fatalf("Referrer-Policy = %q", p)
+	}
+	req, _ := http.NewRequest("POST", e.ts.URL+"/login", strings.NewReader(url.Values{"token": {e.read}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", e.ts.URL)
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if c := resp.Cookies(); len(c) != 2 || c[0].Name != cookieName || c[0].SameSite != http.SameSiteLaxMode || !c[0].HttpOnly {
+		t.Fatalf("cookies = %v", c)
+	}
+}
+
 func (e *env) uploadOne() int64 {
 	e.t.Helper()
 	res, err := e.client(e.ingest).Upload(context.Background(), api.UploadMeta{Suite: "api"}, []string{writeReport(e.t, reportXML)})
@@ -172,7 +193,7 @@ func TestQuarantineForm(t *testing.T) {
 			t.Fatalf("cross-site %s: %d", p, resp.StatusCode)
 		}
 	}
-	for field, bad := range map[string]string{"mode": "nuke", "days": "0", "reason": strings.Repeat("x", 501), "owner": strings.Repeat("x", 101)} {
+	for field, bad := range map[string]string{"mode": "nuke", "days": "-1", "reason": strings.Repeat("x", 501), "owner": strings.Repeat("x", 101)} {
 		form := url.Values{"mode": {"skip"}, "reason": {"keep this"}, "owner": {"me"}, "days": {"9"}}
 		form.Set(field, bad)
 		resp, body := admin.post(page+"/quarantine", e.ts.URL, form)
@@ -192,6 +213,13 @@ func TestQuarantineForm(t *testing.T) {
 	if len(q) != 1 || q[0].Reason != "<b>lock</b>" || q[0].Owner != "@db" || q[0].Source != "manual" || !q[0].ExpiresAt.Equal(now.AddDate(0, 0, 7)) {
 		t.Fatalf("entry = %+v", q)
 	}
+	if !strings.Contains(body, `name="days" type="number" min="0" max="3650" value="7"`) {
+		t.Fatal("the form does not keep the expiry")
+	}
+	good.Set("days", "0")
+	if _, body = admin.post(page+"/quarantine", e.ts.URL, good); !e.quarantined()[0].ExpiresAt.IsZero() || !strings.Contains(body, `max="3650" value="0"`) {
+		t.Fatalf("no expiry: %+v", e.quarantined())
+	}
 	for range 2 { // the second one finds nothing to remove
 		if resp, _ := admin.post(page+"/unquarantine", e.ts.URL, nil); resp.StatusCode != 200 || resp.Request.URL.Path != page {
 			t.Fatalf("unquarantine: %d %s", resp.StatusCode, resp.Request.URL)
@@ -210,7 +238,7 @@ func TestQuarantineForm(t *testing.T) {
 	defer db.Close()
 	var audit string
 	if err := db.QueryRow(`SELECT group_concat(actor || ' ' || action, ', ') FROM (SELECT * FROM audit_events ORDER BY id)`).Scan(&audit); err != nil ||
-		audit != "token:3:root quarantine, token:3:root unquarantine" {
+		audit != "token:3:root quarantine, token:3:root quarantine, token:3:root unquarantine" {
 		t.Fatalf("audit = %q, %v", audit, err)
 	}
 }

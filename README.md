@@ -113,7 +113,7 @@ flaketrap run -suite api -junit 'reports/*.xml' -ingest -sha "$SHA" -branch "$BR
 
 `run` keeps the command's exit status. It exits 0 instead only when the command failed, the JUnit reports written by this run all parsed, and every failing test is quarantined. A BROKEN test, a build error or a crash with no failing test case always keeps the failure. If the server cannot be reached, `run` uses the committed `.flaketrap/quarantine.yaml`; with neither, the failure stands.
 
-On GitHub Actions, GitLab CI, Buildkite and CircleCI the repository, SHA, branch, pull or merge request, run and job are read from the environment, plus the attempt where the CI has a counter (GitHub, Buildkite, GitLab 19.3 and later) and the commit time on GitLab. Elsewhere, or to override, pass `-repo`, `-sha`, `-branch`, `-pr`, `-run-id`, `-job`, `-attempt` and `-commit-time`. Always pass `-repo` when one server holds several repositories with the same suite name.
+On GitHub Actions, GitLab CI, Buildkite and CircleCI the repository, SHA, branch, pull or merge request, run and job are read from the environment, plus the attempt where the CI has a counter (GitHub, Buildkite, GitLab 19.3 and later) and the commit time on GitLab. A Buildkite build started without a commit reports `HEAD`, which is ignored; pass `-sha "$(git rev-parse HEAD)"` there. Elsewhere, or to override, pass `-repo`, `-sha`, `-branch`, `-pr`, `-run-id`, `-job`, `-attempt` and `-commit-time`. Always pass `-repo` when one server holds several repositories with the same suite name.
 
 ## Quarantine
 
@@ -166,7 +166,7 @@ A test that fails and then passes on retry is the strongest sign of a flake. fla
 
 ## Security model
 
-- Tokens are random 256-bit secrets, stored as SHA-256 hashes and sent as `Authorization: Bearer` headers. Signing in to the UI starts a 30-day session with a secret of its own, also stored hashed, in an `HttpOnly`, `SameSite=Strict` cookie; the browser does not keep the token. Signing out or revoking the token ends it, and `flaketrap token signout ID` ends every session of a token without revoking it. Serve the UI over HTTPS.
+- Tokens are random 256-bit secrets, stored as SHA-256 hashes and sent as `Authorization: Bearer` headers. Signing in to the UI starts a 30-day session with a secret of its own, also stored hashed, in an `HttpOnly`, `SameSite=Lax` cookie; the browser does not keep the token. Signing out or revoking the token ends it, and `flaketrap token signout ID` ends every session of a token without revoking it. Serve the UI over HTTPS.
 - Quarantine changes in the UI need a session of an admin token and a same-origin request, and each change is recorded in the `audit_events` table with the token's name.
 - An ingest token can write history for its own repository, and that history decides what is FLAKY. Treat it like a deploy key: keep it in a CI secret. `flaketrap run` removes `FLAKETRAP_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` from the test command's environment so test code cannot read them. With `-auto-quarantine` on, someone holding an ingest token could make a test look flaky and get it muted, so leave it off if you do not trust every holder.
 - Uploads are limited to 50 MB compressed, 500 MB decompressed and 200,000 test cases. Failure messages are cut to 4 KB and common secrets (GitHub, AWS, JWT, bearer tokens) are redacted before storage; add patterns with `-redact`. Standard output is never stored.

@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/junit"
@@ -158,10 +157,10 @@ func (s *Server) ingestUpload(w http.ResponseWriter, r *http.Request, p principa
 			return out, http.StatusForbidden, fmt.Errorf("this token may only upload to %s", p.token.Repo)
 		}
 	}
-	// A client clock far off, or a forged time, must not escape retention
-	// or reorder history.
+	// A client clock that is off, or a forged time, must not escape
+	// retention or reorder history, and scoring skips runs in the future.
 	now := s.cfg.Now()
-	if meta.StartedAt.IsZero() || meta.StartedAt.After(now.Add(5*time.Minute)) {
+	if meta.StartedAt.IsZero() || meta.StartedAt.After(now) {
 		meta.StartedAt = now
 	}
 	if meta.StartedAt.Before(now.Add(-s.cfg.Retention)) {

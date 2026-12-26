@@ -15,7 +15,7 @@
   <form method="post" action="/tests/{{.ID}}/quarantine">
     <label>Reason <input name="reason" value="{{.Form.Reason}}" maxlength="500"></label>
     <label>Owner <input name="owner" value="{{.Form.Owner}}" maxlength="100"></label>
-    <label>Days from today <input name="days" type="number" min="1" max="365" value="{{.Form.Days}}" required></label>
+    <label>Days from today (0 for no expiry) <input name="days" type="number" min="0" max="3650" value="{{.Form.Days}}" required></label>
     <label>Mode
       <select name="mode">
         <option value="mute"{{if eq .Form.Mode "mute"}} selected{{end}}>mute: run it, ignore its failures</option>
