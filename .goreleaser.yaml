@@ -99,6 +99,11 @@ docker_signs:
   - id: images
     cmd: cosign
     artifacts: manifests
+    # Signatures go to their own package: stored next to the image as
+    # sha256-<digest>.sig tags, the newest one becomes what the GitHub
+    # package page offers to install.
+    env:
+      - COSIGN_REPOSITORY=ghcr.io/invincible2511/flaketrap-signatures
     args:
       - sign
       - ${artifact}@${digest}
