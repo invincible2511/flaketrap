@@ -19,6 +19,7 @@ import (
 	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/identity"
 	"github.com/invincible2511/flaketrap/internal/junit"
+	"github.com/invincible2511/flaketrap/internal/notify"
 	"github.com/invincible2511/flaketrap/internal/score"
 	"github.com/invincible2511/flaketrap/internal/store"
 )
@@ -54,6 +55,14 @@ type Config struct {
 	// OpenUI serves the UI without a token, for deployments behind an SSO
 	// proxy.
 	OpenUI bool
+
+	// Sinks receive events about tests; none means no notifications.
+	Sinks []notify.Sink
+	// RemindBefore is how long before a quarantine expires to announce it;
+	// 0 turns reminders off.
+	RemindBefore time.Duration
+	// PublicURL is the UI address used for links in events.
+	PublicURL string
 }
 
 func (c *Config) defaults() {
@@ -113,10 +122,15 @@ type Server struct {
 
 	mu    sync.Mutex
 	dirty map[int64]bool // uploaded runs not yet scored
+	// overLimit is what the last auto-quarantine pass refused.
+	overLimit []store.SuiteRef
 	// scoreMu serialises rescoring, which writes test_status. Pending runs
 	// are taken out of dirty only while it is held, so a reader that finds
 	// its run no longer pending knows the pass that scored it has finished.
 	scoreMu sync.Mutex
+	// unrecorded holds, per sink, events that were delivered but could not
+	// be recorded as sent. Only notifyPending uses it.
+	unrecorded map[string][]string
 }
 
 // New returns a Server. Call Handler to serve and Run for background work.
@@ -136,6 +150,8 @@ func New(cfg Config) (*Server, error) {
 		limiter: newLimiter(cfg.RatePerSecond, cfg.Burst),
 		ui:      u,
 		dirty:   map[int64]bool{},
+
+		unrecorded: map[string][]string{},
 	}, nil
 }
 
@@ -372,15 +388,24 @@ func (s *Server) fullRescore(ctx context.Context) error {
 		s.log.Info("auto-quarantined flaky tests", "added", res.Added)
 	}
 	for _, suite := range res.OverLimit {
-		s.log.Warn("too many flaky tests to auto-quarantine; look for a systemic failure", "suite", suite)
+		s.log.Warn("too many flaky tests to auto-quarantine; look for a systemic failure", "suite", suite.String())
 	}
+	s.mu.Lock()
+	s.overLimit = res.OverLimit
+	s.mu.Unlock()
 	return nil
 }
 
 // Run does the background work until ctx is cancelled: scoring new
-// uploads, periodic full rescores with auto-quarantine, and daily
-// retention.
+// uploads, periodic full rescores with auto-quarantine, notifications, and
+// daily retention.
 func (s *Server) Run(ctx context.Context) {
+	scored := make(chan struct{}, 1)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	if len(s.cfg.Sinks) > 0 {
+		wg.Go(func() { s.notifyLoop(ctx, scored) })
+	}
 	if err := s.fullRescore(ctx); err != nil && ctx.Err() == nil {
 		s.log.Error("full rescore failed", "err", err)
 	}
@@ -396,6 +421,13 @@ func (s *Server) Run(ctx context.Context) {
 			} else if n > 0 {
 				s.log.Info("deleted old results", "results", n)
 			}
+			if _, err := s.st.PruneSent(ctx, s.cfg.Now().Add(-sentKeep)); err != nil && ctx.Err() == nil {
+				s.log.Error("pruning sent notifications failed", "err", err)
+			}
+		}
+		select {
+		case scored <- struct{}{}:
+		default: // a pass is already waiting
 		}
 		select {
 		case <-ctx.Done():
@@ -453,6 +485,7 @@ type metrics struct {
 	authFailures, rateLimited                  atomic.Int64
 	rescores, rescoreErrors                    atomic.Int64
 	rescoreNanos                               atomic.Int64
+	notified, notifyErrors                     atomic.Int64
 	responses                                  [6]atomic.Int64 // by status class 1xx..5xx
 }
 
@@ -503,6 +536,10 @@ func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	p("# HELP flaketrap_rescore_last_seconds Duration of the last rescore pass.")
 	p("# TYPE flaketrap_rescore_last_seconds gauge")
 	p("flaketrap_rescore_last_seconds %g", time.Duration(m.rescoreNanos.Load()).Seconds())
+	p("# HELP flaketrap_notifications_total Events delivered, and failed deliveries.")
+	p("# TYPE flaketrap_notifications_total counter")
+	p("flaketrap_notifications_total %d", m.notified.Load())
+	p("flaketrap_notification_errors_total %d", m.notifyErrors.Load())
 	p("# HELP flaketrap_tests Test statuses by state.")
 	p("# TYPE flaketrap_tests gauge")
 	for _, st := range []score.State{score.Flaky, score.Broken, score.Healthy, score.New, score.Inactive} {

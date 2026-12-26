@@ -192,7 +192,7 @@ func TestAutoQuarantineCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Added != 0 || len(got.OverLimit) != 1 || got.OverLimit[0] != "o/r/api" {
+	if got.Added != 0 || len(got.OverLimit) != 1 || got.OverLimit[0] != (SuiteRef{"o/r", "api"}) {
 		t.Fatalf("over cap = %+v, want suite reported and nothing added", got)
 	}
 }

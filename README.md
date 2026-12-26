@@ -38,6 +38,25 @@ The server scores new uploads every minute and every test once an hour, deletes 
 
 The container image `ghcr.io/invincible2511/flaketrap` runs `serve` as a nonroot user and keeps the database in `/home/nonroot`, so mount a volume there: `docker run -v flaketrap:/home/nonroot -p 8080:8080 ghcr.io/invincible2511/flaketrap:0.0.1`. Create tokens with `docker exec <container> /flaketrap token create ...`.
 
+### Notifications
+
+```sh
+export FLAKETRAP_SLACK_WEBHOOK=https://hooks.slack.com/services/...   # Slack incoming webhook
+export FLAKETRAP_WEBHOOK_URL=https://hooks.example.com/flaketrap FLAKETRAP_WEBHOOK_SECRET=...
+flaketrap serve -db /data/flaketrap.db -public-url https://flaketrap.example.com
+```
+
+Set either or both. The server checks for new events every minute and sends each one once to each receiver; if a delivery fails, it retries on the next pass. State changes older than three days are not sent, so turning notifications on does not announce old flakes. A test that was quarantined before it turned FLAKY is not announced unless its quarantine ends in that time. Slack gets one message per pass that lists the 20 most important events and counts the rest; the webhook gets all of them.
+
+| Event | Sent when |
+|---|---|
+| `test.flaky`, `test.broken` | A test becomes FLAKY or BROKEN. |
+| `quarantine.broken` | A quarantined test is BROKEN, so its failures break the build again. |
+| `quarantine.expiring` | A quarantine ends within `-remind-before` (default `72h`, `0` turns it off). |
+| `autoquarantine.over_limit` | A suite has more FLAKY tests than `-auto-quarantine` may quarantine. Repeated once per calendar week (UTC) while it lasts. |
+
+The webhook receives `{"events": [...]}`, at most 100 events per request, each with an `id`, `type`, `suite` and, where they apply, `repo`, `test`, `test_id`, `variant`, `state`, `since`, `owner`, `reason`, `expires_at` and `url`. Any 2xx answer counts as delivered. A delivery can repeat if the server stops at the wrong moment, so use `id` to drop duplicates. To check a request, compute the HMAC-SHA256 of `<X-Flaketrap-Timestamp>.<raw body>` with your secret, compare `sha256=<hex>` with `X-Flaketrap-Signature` in constant time, and refuse old timestamps. To open GitHub or Jira issues, do it from your webhook receiver; the server holds no credentials for them.
+
 ### Use it from GitHub Actions
 
 ```yaml

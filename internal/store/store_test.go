@@ -44,16 +44,21 @@ func count(t *testing.T, s *Store, table string) int {
 }
 
 func TestMigrateIsIdempotent(t *testing.T) {
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	for range 2 {
 		s, err := Open(context.Background(), filepath.Join(dir, "ft.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n := count(t, s, "schema_migrations"); n != 1 {
-			t.Fatalf("schema_migrations has %d rows", n)
-		}
+		n := count(t, s, "schema_migrations")
 		s.Close()
+		if n != len(files) {
+			t.Fatalf("schema_migrations has %d rows, want %d", n, len(files))
+		}
 	}
 }
 

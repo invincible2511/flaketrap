@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/api"
+	"github.com/invincible2511/flaketrap/internal/notify"
 	"github.com/invincible2511/flaketrap/internal/quarantine"
 	"github.com/invincible2511/flaketrap/internal/server"
 	"github.com/invincible2511/flaketrap/internal/store"
@@ -332,7 +333,11 @@ func (a *app) serve(ctx context.Context, args []string) error {
 Serves the HTTP API (/api/v1), the web UI, /healthz and /metrics, and
 re-scores uploaded runs in the background. Create tokens first with
 "flaketrap token create". Put TLS in front of it (a reverse proxy or load
-balancer); tokens travel in headers and cookies.`)
+balancer); tokens travel in headers and cookies.
+
+With -slack-webhook or -webhook-url it announces tests that become FLAKY or
+BROKEN, quarantines that are about to expire, and suites with too many
+FLAKY tests to auto-quarantine.`)
 	var (
 		db        = a.dbFlag(fs)
 		addr      = fs.String("addr", envOr(a.getenv, "FLAKETRAP_ADDR", ":8080"), "listen `address` (env FLAKETRAP_ADDR)")
@@ -345,6 +350,11 @@ balancer); tokens travel in headers and cookies.`)
 		burst     = fs.Int("burst", 60, "request burst allowed per token")
 		openUI    = fs.Bool("open-ui", false, "serve the UI without a token, for deployments behind an SSO proxy")
 		maxUpload = fs.Int64("max-upload-mb", 50, "largest compressed upload in `MB`")
+		slack     = fs.String("slack-webhook", "", "Slack incoming webhook `URL` (default env FLAKETRAP_SLACK_WEBHOOK)")
+		hook      = fs.String("webhook-url", "", "`URL` that receives events as signed JSON (default env FLAKETRAP_WEBHOOK_URL)")
+		hookKey   = fs.String("webhook-secret", "", "`secret` that signs webhook requests; required with -webhook-url (default env FLAKETRAP_WEBHOOK_SECRET)")
+		remind    = fs.Duration("remind-before", 3*24*time.Hour, "how long before a quarantine expires to announce it; 0 turns it off")
+		publicURL = fs.String("public-url", envOr(a.getenv, "FLAKETRAP_PUBLIC_URL", ""), "`URL` of the web UI, for links in notifications (env FLAKETRAP_PUBLIC_URL)")
 		strip     listFlag
 		redact    listFlag
 	)
@@ -354,7 +364,18 @@ balancer); tokens travel in headers and cookies.`)
 		return err
 	}
 	if fs.NArg() > 0 {
-		return usagef("serve: unexpected arguments %q", fs.Args())
+		// Not echoed: flags after a stray argument land here, secrets included.
+		return usagef("serve: takes no arguments, got %d; write bool flags as -open-ui or -open-ui=true", fs.NArg())
+	}
+	if *remind < 0 || *remind > 28*24*time.Hour {
+		return usagef("serve: -remind-before must be between 0 and 672h (28 days)")
+	}
+	if *publicURL != "" && notify.CheckURL(*publicURL) != nil {
+		return usagef("serve: -public-url: want an http or https URL")
+	}
+	sinks, err := a.sinks(*slack, *hook, *hookKey)
+	if err != nil {
+		return err
 	}
 	opt, err := parseOptions(strip, redact)
 	if err != nil {
@@ -369,6 +390,7 @@ balancer); tokens travel in headers and cookies.`)
 		Store: st, Protected: store.ProtectedBranches(splitList(*protected)), Parse: opt, Log: a.log,
 		RescoreEvery: *every, FullRescoreEvery: *full, Retention: *retention, AutoQuarantine: *autoQ,
 		RatePerSecond: *rate, Burst: *burst, OpenUI: *openUI, MaxUploadBytes: *maxUpload << 20,
+		Sinks: sinks, RemindBefore: *remind, PublicURL: *publicURL,
 	})
 	if err != nil {
 		return err
@@ -412,4 +434,34 @@ balancer); tokens travel in headers and cookies.`)
 		return fmt.Errorf("serve: shutdown: %w", err)
 	}
 	return nil
+}
+
+// sinks builds the notification sinks. Their URLs and the signing secret are
+// not flag defaults so -h never prints them.
+func (a *app) sinks(slackURL, hookURL, hookSecret string) ([]notify.Sink, error) {
+	if slackURL == "" {
+		slackURL = a.getenv("FLAKETRAP_SLACK_WEBHOOK")
+	}
+	if hookURL == "" {
+		hookURL = a.getenv("FLAKETRAP_WEBHOOK_URL")
+	}
+	if hookSecret == "" {
+		hookSecret = a.getenv("FLAKETRAP_WEBHOOK_SECRET")
+	}
+	var out []notify.Sink
+	if slackURL != "" {
+		s, err := notify.NewSlack(slackURL)
+		if err != nil {
+			return nil, usagef("serve: -slack-webhook: %v", err)
+		}
+		out = append(out, s)
+	}
+	if hookURL != "" {
+		w, err := notify.NewWebhook(hookURL, hookSecret, "flaketrap/"+buildVersion())
+		if err != nil {
+			return nil, usagef("serve: -webhook-url: %v", err)
+		}
+		out = append(out, w)
+	}
+	return out, nil
 }

@@ -308,6 +308,8 @@ func (s *Store) Quarantine(ctx context.Context, req QuarantineRequest, now time.
 	})
 }
 
+// quarantineTx keeps created_at when it updates an entry that is in force;
+// an expired entry starts over.
 func quarantineTx(ctx context.Context, tx *sql.Tx, testID int64, req QuarantineRequest, now time.Time) error {
 	var expires any
 	if !req.ExpiresAt.IsZero() {
@@ -316,7 +318,9 @@ func quarantineTx(ctx context.Context, tx *sql.Tx, testID int64, req QuarantineR
 	if _, err := tx.ExecContext(ctx, `INSERT INTO quarantine (test_id, mode, source, reason, owner, created_at, expires_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (test_id) DO UPDATE SET mode = excluded.mode, source = excluded.source,
-			reason = excluded.reason, owner = excluded.owner, expires_at = excluded.expires_at`,
+			reason = excluded.reason, owner = excluded.owner, expires_at = excluded.expires_at,
+			created_at = CASE WHEN quarantine.expires_at <= excluded.created_at
+				THEN excluded.created_at ELSE quarantine.created_at END`,
 		testID, req.Mode, req.Source, req.Reason, req.Owner, now.UnixMilli(), expires); err != nil {
 		return fmt.Errorf("store: quarantine: %w", err)
 	}
@@ -426,10 +430,16 @@ func DefaultAutoQuarantine() AutoQuarantineConfig {
 	return AutoQuarantineConfig{For: 28 * 24 * time.Hour, MaxShare: 0.02, MaxTests: 50}
 }
 
-// AutoQuarantineResult reports one suite where the cap stopped quarantine.
+// SuiteRef names one suite of a repository.
+type SuiteRef struct{ Repo, Suite string }
+
+func (r SuiteRef) String() string { return strings.TrimPrefix(r.Repo+"/"+r.Suite, "/") }
+
+// AutoQuarantineResult reports how many tests were quarantined and the
+// suites where the cap stopped it.
 type AutoQuarantineResult struct {
 	Added     int
-	OverLimit []string
+	OverLimit []SuiteRef
 }
 
 // AutoQuarantine quarantines FLAKY tests that are not quarantined yet, per
@@ -439,7 +449,7 @@ type AutoQuarantineResult struct {
 func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, now time.Time) (AutoQuarantineResult, error) {
 	var res AutoQuarantineResult
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT su.id, re.name || '/' || su.name,
+		rows, err := tx.QueryContext(ctx, `SELECT su.id, re.name, su.name,
 				(SELECT COUNT(DISTINCT ts.test_id) FROM test_status ts JOIN tests t2 ON t2.id = ts.test_id
 					WHERE t2.suite_id = su.id AND ts.state <> 'INACTIVE'),
 				(SELECT COUNT(*) FROM quarantine q JOIN tests t3 ON t3.id = q.test_id
@@ -450,13 +460,13 @@ func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, no
 		}
 		type suite struct {
 			id            int64
-			name          string
+			ref           SuiteRef
 			active, autoQ int
 		}
 		var suites []suite
 		for rows.Next() {
 			var su suite
-			if err := rows.Scan(&su.id, &su.name, &su.active, &su.autoQ); err != nil {
+			if err := rows.Scan(&su.id, &su.ref.Repo, &su.ref.Suite, &su.active, &su.autoQ); err != nil {
 				rows.Close()
 				return fmt.Errorf("store: auto-quarantine scan: %w", err)
 			}
@@ -478,7 +488,7 @@ func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, no
 			// reported as a systemic failure.
 			limit := min(max(1, int(float64(su.active)*cfg.MaxShare)), cfg.MaxTests)
 			if su.autoQ+len(candidates) > limit {
-				res.OverLimit = append(res.OverLimit, su.name)
+				res.OverLimit = append(res.OverLimit, su.ref)
 				continue
 			}
 			for _, id := range candidates {
