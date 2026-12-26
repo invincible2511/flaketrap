@@ -1,4 +1,5 @@
-// Package report renders test statuses as a text table or JSON.
+// Package report renders test statuses and run summaries as text, JSON or
+// markdown.
 package report
 
 import (
@@ -12,15 +13,17 @@ import (
 	"github.com/invincible2511/flaketrap/internal/store"
 )
 
-// Write renders rows in format "text" or "json".
+// Write renders rows in format "text", "json" or "markdown".
 func Write(w io.Writer, format string, rows []store.TestStatus) error {
 	switch format {
 	case "json":
 		return writeJSON(w, rows)
+	case "markdown":
+		return writeMarkdown(w, rows)
 	case "text", "":
 		return writeText(w, rows)
 	}
-	return fmt.Errorf("report: unknown format %q (want text or json)", format)
+	return fmt.Errorf("report: unknown format %q (want text, json or markdown)", format)
 }
 
 func writeJSON(w io.Writer, rows []store.TestStatus) error {

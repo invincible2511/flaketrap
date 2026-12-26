@@ -76,3 +76,91 @@ func TestFirstLine(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func summary() store.RunSummary {
+	return store.RunSummary{
+		Run: store.RunInfo{ID: 7, Suite: "api", Variant: "linux", SHA: "0123456789abcdef", Total: 50, Failed: 3},
+		Tests: []store.RunTest{
+			{TestID: 1, Key: "pkg::TestMuted", Outcome: "failed", Attempts: 2, FailedAttempts: 2, State: score.Flaky, Quarantined: "mute", Message: "lock timeout"},
+			{TestID: 2, Key: "pkg::TestBroken", Outcome: "failed", Attempts: 1, FailedAttempts: 1, State: score.Broken, Quarantined: "mute", BrokenAnywhere: true},
+			{TestID: 3, Key: "pkg::Test|Pipe", Outcome: "failed", Attempts: 1, FailedAttempts: 1, Message: "<img src=x> @octocat\nmore"},
+			{TestID: 4, Key: "pkg::TestRetry", Outcome: "passed", Attempts: 2, FailedAttempts: 1, State: score.New},
+		},
+	}
+}
+
+func TestRunMarkdown(t *testing.T) {
+	var b bytes.Buffer
+	if err := WriteRun(&b, "markdown", summary(), RunOptions{BaseURL: "https://ft.example/"}); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"<!-- flaketrap suite=api variant=linux -->\n",
+		"### flaketrap: <code>api</code> (<code>linux</code>)",
+		"[Run 7](https://ft.example/runs/7): 50 tests, 3 failed at <code>01234567</code>.",
+		"**2 of 3 failures are not quarantined.**",
+		"1 quarantined test is now BROKEN",
+		"| failed | [<code>pkg::TestMuted</code>](https://ft.example/tests/1) |  | FLAKY, quarantined | 2/2 | <code>lock timeout</code> |",
+		"BROKEN, quarantined but not muted",
+		"<code>pkg::Test&#124;Pipe</code>",
+		"<code>&lt;img src=x&gt; @octocat</code>",
+		"| passed on retry |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "<img") || strings.Contains(out, "\nmore") {
+		t.Errorf("unescaped or multi-line failure text:\n%s", out)
+	}
+}
+
+func TestRunMarkdownAllMuted(t *testing.T) {
+	sum := summary()
+	sum.Tests = sum.Tests[:1]
+	var b bytes.Buffer
+	_ = WriteRun(&b, "markdown", sum, RunOptions{})
+	if !strings.Contains(b.String(), "**The only failure is a quarantined test.**") || strings.Contains(b.String(), "](") {
+		t.Errorf("got\n%s", b.String())
+	}
+	sum.Tests = nil
+	b.Reset()
+	_ = WriteRun(&b, "markdown", sum, RunOptions{})
+	if !strings.Contains(b.String(), "No test failed.") {
+		t.Errorf("got\n%s", b.String())
+	}
+}
+
+func TestRunTextAndJSON(t *testing.T) {
+	var b bytes.Buffer
+	_ = WriteRun(&b, "text", summary(), RunOptions{})
+	for _, want := range []string{"run 7 (api, linux): 50 tests, 3 failed, 1 quarantined, 1 passed on retry", "FAILED  pkg::TestMuted [FLAKY, quarantined]", "RETRIED pkg::TestRetry"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in\n%s", want, b.String())
+		}
+	}
+	b.Reset()
+	_ = WriteRun(&b, "json", store.RunSummary{}, RunOptions{})
+	if !strings.Contains(b.String(), `"tests": []`) {
+		t.Errorf("json = %s", b.String())
+	}
+	if err := WriteRun(&b, "xml", summary(), RunOptions{}); err == nil {
+		t.Error("unknown format accepted")
+	}
+}
+
+func TestStatusMarkdown(t *testing.T) {
+	var b bytes.Buffer
+	_ = Write(&b, "markdown", rows())
+	if !strings.Contains(b.String(), "| FLAKY | 0.31 | 6 | 0 | 2 | 0 | <code>api</code> | <code>linux</code> | <code>pkg::TestX</code> |") {
+		t.Errorf("got\n%s", b.String())
+	}
+}
+
+func TestMarkerCannotCloseComment(t *testing.T) {
+	m := Marker("----><img src=x>", "a b")
+	if strings.Count(m, "-->") != 1 || !strings.HasSuffix(m, " -->") || strings.Contains(m, "<img") {
+		t.Fatalf("marker = %q", m)
+	}
+}
