@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +18,18 @@ import (
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
+
+// buildVersion falls back to the module version Go records for
+// "go install ...@v0.0.1", which does not set -ldflags.
+func buildVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return strings.TrimPrefix(bi.Main.Version, "v")
+	}
+	return version
+}
 
 const usage = `flaketrap finds flaky and broken tests in JUnit XML reports.
 
@@ -87,7 +100,7 @@ func (a *app) run(ctx context.Context, args []string) int {
 	case "analyze":
 		err = a.analyze(ctx, rest)
 	case "version", "-version", "--version":
-		fmt.Fprintln(a.stdout, "flaketrap", version)
+		fmt.Fprintln(a.stdout, "flaketrap", buildVersion())
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(a.stdout, usage)
 	default:

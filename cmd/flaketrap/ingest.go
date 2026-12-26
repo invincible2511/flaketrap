@@ -63,7 +63,7 @@ func (a *app) tokenOr(flagValue string) string {
 }
 
 func (a *app) client(server, token string) *api.Client {
-	return api.NewClient(server, a.tokenOr(token), "flaketrap/"+version)
+	return api.NewClient(server, a.tokenOr(token), "flaketrap/"+buildVersion())
 }
 
 // uploadMeta is the parsed form of uploadFlags.
