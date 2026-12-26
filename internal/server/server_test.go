@@ -1,0 +1,490 @@
+package server
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/invincible2511/flaketrap/internal/api"
+	"github.com/invincible2511/flaketrap/internal/store"
+)
+
+var now = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+
+type env struct {
+	t      *testing.T
+	st     *store.Store
+	srv    *Server
+	ts     *httptest.Server
+	ingest string // ingest token for acme/api
+	read   string
+	admin  string
+}
+
+func newEnv(t *testing.T, mod func(*Config)) *env {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "ft.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg := Config{Store: st, Now: func() time.Time { return now }}
+	if mod != nil {
+		mod(&cfg)
+	}
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	e := &env{t: t, st: st, srv: srv, ts: ts}
+	e.ingest, _, _ = st.CreateToken(ctx, "ci", store.ScopeIngest, "acme/api", now)
+	e.read, _, _ = st.CreateToken(ctx, "ro", store.ScopeRead, "", now)
+	e.admin, _, _ = st.CreateToken(ctx, "root", store.ScopeAdmin, "", now)
+	return e
+}
+
+func (e *env) client(token string) *api.Client {
+	return api.NewClient(e.ts.URL, token, "test")
+}
+
+func (e *env) do(method, path, token string, body io.Reader, contentType string) (*http.Response, string) {
+	e.t.Helper()
+	req, _ := http.NewRequest(method, e.ts.URL+path, body)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp, string(b)
+}
+
+const reportXML = `<testsuite name="s"><testcase classname="pkg" name="TestOK"/>` +
+	`<testcase classname="pkg" name="TestFlaky"><failure message="boom">token=ghp_abcdefghijklmnopqrstuvwxyz0123456789</failure></testcase>` +
+	`<testcase classname="pkg" name="TestFlaky"/></testsuite>`
+
+func writeReport(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "report.xml")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestUploadAndSummary(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	file := writeReport(t, reportXML)
+	meta := api.UploadMeta{Suite: "api", SHA: "abc", Branch: "main", RunID: "77", Job: "test"}
+
+	res, err := e.client(e.ingest).Upload(ctx, meta, []string{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Duplicate || res.RunID == 0 || res.Total != 2 || res.Failed != 0 || res.Files != 1 {
+		t.Fatalf("upload = %+v", res)
+	}
+	again, err := e.client(e.ingest).Upload(ctx, meta, []string{file})
+	if err != nil || !again.Duplicate || again.RunID != res.RunID {
+		t.Fatalf("retry = %+v, %v; want duplicate of run %d", again, err, res.RunID)
+	}
+
+	sum, err := e.client(e.ingest).RunSummary(ctx, res.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Run.Repo != "acme/api" || len(sum.Tests) != 1 || sum.Tests[0].Key != "pkg::TestFlaky" || sum.Tests[0].State != "NEW" {
+		t.Fatalf("summary = %+v", sum)
+	}
+	if strings.Contains(sum.Tests[0].Message, "ghp_") {
+		t.Fatalf("token not redacted: %q", sum.Tests[0].Message)
+	}
+
+	other, _, _ := e.st.CreateToken(ctx, "other", store.ScopeIngest, "acme/web", now)
+	if _, err := e.client(other).RunSummary(ctx, res.RunID); !api.IsStatus(err, http.StatusNotFound) {
+		t.Fatalf("other repo's ingest token read summary: %v", err)
+	}
+	meta.Repo = "acme/api"
+	if _, err := e.client(other).Upload(ctx, meta, []string{file}); !api.IsStatus(err, http.StatusForbidden) {
+		t.Fatalf("upload to another repo: %v", err)
+	}
+	if _, err := e.client(e.read).Upload(ctx, meta, []string{file}); !api.IsStatus(err, http.StatusForbidden) {
+		t.Fatalf("read token uploaded: %v", err)
+	}
+}
+
+func multipartBody(t *testing.T, meta string, reports ...[]byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if meta != "" {
+		_ = mw.WriteField(api.FieldMeta, meta)
+	}
+	for _, r := range reports {
+		w, _ := mw.CreateFormFile(api.FieldReport, "r.xml")
+		_, _ = w.Write(r)
+	}
+	_ = mw.Close()
+	return &buf, mw.FormDataContentType()
+}
+
+func gz(b []byte) []byte {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, _ = zw.Write(b)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+func TestUploadRejects(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.MaxUploadBytes = 4 << 10; c.MaxDecompressedBytes = 8 << 10 })
+	big := []byte("<testsuite>" + strings.Repeat(`<testcase classname="c" name="n"/>`, 400) + "</testsuite>")
+	cases := []struct {
+		name   string
+		meta   string
+		parts  [][]byte
+		ctype  string
+		status int
+	}{
+		{"not multipart", "", nil, "application/json", http.StatusUnsupportedMediaType},
+		{"no meta", "", [][]byte{[]byte(reportXML)}, "", http.StatusBadRequest},
+		{"no suite", `{}`, [][]byte{[]byte(reportXML)}, "", http.StatusBadRequest},
+		{"bad meta", `{`, [][]byte{[]byte(reportXML)}, "", http.StatusBadRequest},
+		{"no reports", `{"suite":"api"}`, nil, "", http.StatusBadRequest},
+		{"unparseable", `{"suite":"api"}`, [][]byte{[]byte("not xml")}, "", http.StatusBadRequest},
+		{"too large compressed", `{"suite":"api"}`, [][]byte{big}, "", http.StatusRequestEntityTooLarge},
+		{"too large decompressed", `{"suite":"api"}`, [][]byte{gz(big)}, "", http.StatusRequestEntityTooLarge},
+		{"nested gzip", `{"suite":"api"}`, [][]byte{gz(gz([]byte(reportXML)))}, "", http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			body, ctype := multipartBody(t, c.meta, c.parts...)
+			if c.ctype != "" {
+				ctype = c.ctype
+			}
+			resp, text := e.do("POST", "/api/v1/uploads", e.ingest, body, ctype)
+			if resp.StatusCode != c.status {
+				t.Fatalf("status %d (%s), want %d", resp.StatusCode, text, c.status)
+			}
+		})
+	}
+}
+
+func TestAuth(t *testing.T) {
+	e := newEnv(t, nil)
+	for _, c := range []struct {
+		token  string
+		path   string
+		status int
+	}{
+		{"", "/api/v1/tests", http.StatusUnauthorized},
+		{"ft_nope", "/api/v1/tests", http.StatusUnauthorized},
+		{e.ingest, "/api/v1/tests", http.StatusForbidden},
+		{e.read, "/api/v1/tests", http.StatusOK},
+		{e.read, "/api/v1/runs/0/summary", http.StatusBadRequest},
+		{e.read, "/api/v1/runs/42/summary", http.StatusNotFound},
+		{e.read, "/api/v1/tests/42", http.StatusNotFound},
+		{"", "/healthz", http.StatusOK},
+		{"", "/metrics", http.StatusOK},
+	} {
+		resp, body := e.do("GET", c.path, c.token, nil, "")
+		if resp.StatusCode != c.status {
+			t.Errorf("GET %s with %.6q: %d (%s), want %d", c.path, c.token, resp.StatusCode, body, c.status)
+		}
+	}
+	resp, _ := e.do("GET", "/healthz", "", nil, "")
+	if resp.Header.Get("Content-Security-Policy") == "" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("security headers missing")
+	}
+	toks, _ := e.st.Tokens(context.Background())
+	_ = e.st.RevokeToken(context.Background(), toks[1].ID, now)
+	if resp, _ := e.do("GET", "/api/v1/tests", e.read, nil, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked token: %d", resp.StatusCode)
+	}
+}
+
+func TestQuarantineEndpoints(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	if _, err := e.client(e.ingest).Upload(ctx, api.UploadMeta{Suite: "api"}, []string{writeReport(t, reportXML)}); err != nil {
+		t.Fatal(err)
+	}
+	req := api.QuarantineRequest{Suite: "api", Key: "pkg::TestFlaky", Reason: "lock race", Owner: "@db", ExpiresAt: now.Add(48 * time.Hour)}
+	if err := e.client(e.ingest).AddQuarantine(ctx, req); !api.IsStatus(err, http.StatusForbidden) {
+		t.Fatalf("ingest token changed quarantine: %v", err)
+	}
+	if err := e.client(e.admin).AddQuarantine(ctx, api.QuarantineRequest{Suite: "api", Key: "nope"}); !api.IsStatus(err, http.StatusNotFound) {
+		t.Fatalf("unknown test: %v", err)
+	}
+	if err := e.client(e.admin).AddQuarantine(ctx, api.QuarantineRequest{Suite: "api", Key: "pkg::TestFlaky", ExpiresAt: now.Add(-time.Hour)}); !api.IsStatus(err, http.StatusBadRequest) {
+		t.Fatalf("past expiry: %v", err)
+	}
+	if err := e.client(e.admin).AddQuarantine(ctx, api.QuarantineRequest{Suite: "api", Key: "pkg::TestFlaky", Mode: "nuke"}); !api.IsStatus(err, http.StatusBadRequest) {
+		t.Fatalf("bad mode: %v", err)
+	}
+	if err := e.client(e.admin).AddQuarantine(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	list, err := e.client(e.ingest).Quarantine(ctx, "", "api")
+	if err != nil || len(list) != 1 || list[0].Reason != "lock race" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if _, err := e.client(e.ingest).Quarantine(ctx, "acme/web", "api"); !api.IsStatus(err, http.StatusForbidden) {
+		t.Fatalf("ingest token read another repo: %v", err)
+	}
+	_, yml := e.do("GET", "/api/v1/quarantine?suite=api&format=yaml", e.read, nil, "")
+	if !strings.Contains(yml, "key: pkg::TestFlaky") || !strings.Contains(yml, `expires: "2026-12-11"`) {
+		t.Fatalf("yaml = %s", yml)
+	}
+	_, skip := e.do("GET", "/api/v1/quarantine?format=go-skip", e.read, nil, "")
+	if strings.TrimSpace(skip) != "go test -skip '^TestFlaky$' pkg" {
+		t.Fatalf("go-skip = %q", skip)
+	}
+	if resp, _ := e.do("GET", "/api/v1/quarantine?format=nunit", e.read, nil, ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown format: %d", resp.StatusCode)
+	}
+	if err := e.client(e.admin).RemoveQuarantine(ctx, store.TestRef{Suite: "api", Key: "pkg::TestFlaky"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.client(e.admin).RemoveQuarantine(ctx, store.TestRef{Suite: "api", Key: "pkg::TestFlaky"}); !api.IsStatus(err, http.StatusNotFound) {
+		t.Fatalf("second remove: %v", err)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.RatePerSecond = 0.001; c.Burst = 2 })
+	codes := []int{}
+	for range 3 {
+		resp, _ := e.do("GET", "/api/v1/tests", e.read, nil, "")
+		codes = append(codes, resp.StatusCode)
+	}
+	if codes[0] != 200 || codes[1] != 200 || codes[2] != http.StatusTooManyRequests {
+		t.Fatalf("codes = %v", codes)
+	}
+	_, m := e.do("GET", "/metrics", "", nil, "")
+	if !strings.Contains(m, "flaketrap_rate_limited_total 1") || !strings.Contains(m, `flaketrap_http_responses_total{class="4xx"} 1`) {
+		t.Fatalf("metrics:\n%s", m)
+	}
+}
+
+func TestBackgroundRescore(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	res, err := e.client(e.ingest).Upload(ctx, api.UploadMeta{Suite: "api"}, []string{writeReport(t, reportXML)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := e.srv.takeDirty(); len(ids) != 1 || ids[0] != res.RunID {
+		t.Fatalf("dirty = %v", ids)
+	}
+	e.srv.markDirty(res.RunID)
+	if err := e.srv.scorePending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tests, err := e.client(e.read).Tests(ctx, "", "api", nil)
+	if err != nil || len(tests) != 2 {
+		t.Fatalf("tests = %+v, %v", tests, err)
+	}
+	if err := e.srv.fullRescore(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUILogin(t *testing.T) {
+	e := newEnv(t, nil)
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+
+	resp, err := c.Get(e.ts.URL + "/tests/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Request.URL.Path != "/login" || resp.Request.URL.Query().Get("next") != "/tests/1" {
+		t.Fatalf("not redirected to login: %s", resp.Request.URL)
+	}
+
+	post := func(token, next, origin string) *http.Response {
+		req, _ := http.NewRequest("POST", e.ts.URL+"/login", strings.NewReader(url.Values{"token": {token}, "next": {next}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	if r := post(e.ingest, "/", ""); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("ingest token signed in: %d", r.StatusCode)
+	}
+	if r := post(e.read, "/", "https://evil.example"); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site login: %d", r.StatusCode)
+	}
+	if r := post(e.read, "//evil.example/x", e.ts.URL); r.StatusCode != http.StatusOK || r.Request.URL.Host != strings.TrimPrefix(e.ts.URL, "http://") || r.Request.URL.Path != "/" {
+		t.Fatalf("open redirect: %d %s", r.StatusCode, r.Request.URL)
+	}
+	u, _ := url.Parse(e.ts.URL)
+	cookies := jar.Cookies(u)
+	if len(cookies) != 1 || cookies[0].Name != cookieName {
+		t.Fatalf("cookies = %v", cookies)
+	}
+
+	if _, err := e.client(e.ingest).Upload(context.Background(), api.UploadMeta{Suite: "api"}, []string{writeReport(t, reportXML)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.srv.scorePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"/": `href="/runs/1"`, "/?state=all": "TestFlaky", "/runs/1": "TestFlaky", "/tests/1": "pkg::"} {
+		resp, err := c.Get(e.ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.Contains(string(b), want) {
+			t.Fatalf("GET %s: %d\n%s", path, resp.StatusCode, b)
+		}
+		if strings.Contains(string(b), "ghp_") {
+			t.Fatalf("GET %s shows an unredacted token", path)
+		}
+	}
+	if resp, _ := c.Get(e.ts.URL + "/?state=bogus"); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad state: %d", resp.StatusCode)
+	}
+	if resp, _ := c.Get(e.ts.URL + "/static/style.css"); resp.StatusCode != 200 {
+		t.Fatalf("css: %d", resp.StatusCode)
+	}
+}
+
+func TestOpenUI(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.OpenUI = true })
+	resp, body := e.do("GET", "/", "", nil, "")
+	if resp.StatusCode != 200 || !strings.Contains(body, "No tests match") {
+		t.Fatalf("open UI: %d", resp.StatusCode)
+	}
+	if resp, _ := e.do("GET", "/api/v1/tests", "", nil, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatal("OpenUI must not open the API")
+	}
+}
+
+func TestTestsEndpointJSON(t *testing.T) {
+	e := newEnv(t, nil)
+	if resp, _ := e.do("GET", "/api/v1/tests?state=bogus", e.read, nil, ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad state: %d", resp.StatusCode)
+	}
+	_, body := e.do("GET", "/api/v1/runs", e.read, nil, "")
+	var runs struct {
+		Runs []store.RunInfo `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(body), &runs); err != nil || runs.Runs == nil {
+		t.Fatalf("runs = %s, %v", body, err)
+	}
+}
+
+func TestSafeNext(t *testing.T) {
+	for in, want := range map[string]string{
+		"/tests/1?x=y":          "/tests/1?x=y",
+		"":                      "/",
+		"//evil.example":        "/",
+		`/\evil.example`:        "/",
+		`/./\evil.example`:      "/",
+		"/%5Cevil.example":      "/",
+		"/%09/evil.example":     "/",
+		"/\t/evil.example":      "/",
+		"https://evil.example/": "/",
+		"tests/1":               "/",
+	} {
+		if got := safeNext(in); got != want {
+			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestUploadLimitsCoverTheWholeUpload(t *testing.T) {
+	e := newEnv(t, nil)
+	var reports [][]byte
+	for i := range 3 {
+		reports = append(reports, []byte(fmt.Sprintf(`<testsuite><testcase classname="c" name="t%d"/></testsuite>`, i)))
+	}
+	body, ctype := multipartBody(t, `{"suite":"api"}`, reports...)
+	if resp, text := e.do("POST", "/api/v1/uploads", e.ingest, body, ctype); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("small upload: %d %s", resp.StatusCode, text)
+	}
+	old := now.Add(-40 * 24 * time.Hour).Format(time.RFC3339)
+	body, ctype = multipartBody(t, `{"suite":"api","started_at":"`+old+`"}`, []byte(reportXML))
+	if resp, _ := e.do("POST", "/api/v1/uploads", e.ingest, body, ctype); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("run older than retention: %d", resp.StatusCode)
+	}
+	future := now.Add(30 * 24 * time.Hour).Format(time.RFC3339)
+	body, ctype = multipartBody(t, `{"suite":"api","sha":"f","started_at":"`+future+`"}`, []byte(reportXML))
+	resp, text := e.do("POST", "/api/v1/uploads", e.ingest, body, ctype)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("future run: %d %s", resp.StatusCode, text)
+	}
+	runs, _ := e.st.Runs(context.Background(), store.RunFilter{Limit: 1})
+	if len(runs) != 1 || !runs[0].StartedAt.Equal(now) {
+		t.Fatalf("future start time kept: %+v", runs)
+	}
+}
+
+func TestUploadCaseLimitAcrossReports(t *testing.T) {
+	e := newEnv(t, nil)
+	// Each report is under the 200k-case limit; together they are over it.
+	report := func(prefix string) []byte {
+		var b strings.Builder
+		b.WriteString("<testsuite>")
+		for i := range 120_000 {
+			fmt.Fprintf(&b, `<testcase classname="c" name="%s%d"/>`, prefix, i)
+		}
+		b.WriteString("</testsuite>")
+		return gz([]byte(b.String()))
+	}
+	body, ctype := multipartBody(t, `{"suite":"api"}`, report("a"), report("b"))
+	if resp, text := e.do("POST", "/api/v1/uploads", e.admin, body, ctype); resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status %d (%s), want 413", resp.StatusCode, text)
+	}
+}
+
+func TestQuarantineListRefusesAmbiguousSuite(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	other, _, _ := e.st.CreateToken(ctx, "web", store.ScopeIngest, "acme/web", now)
+	for _, tok := range []string{e.ingest, other} {
+		if _, err := e.client(tok).Upload(ctx, api.UploadMeta{Suite: "api"}, []string{writeReport(t, reportXML)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.client(e.read).Quarantine(ctx, "", "api"); !api.IsStatus(err, http.StatusBadRequest) {
+		t.Fatalf("merged two repositories' quarantine: %v", err)
+	}
+	if _, err := e.client(e.read).Quarantine(ctx, "acme/web", "api"); err != nil {
+		t.Fatal(err)
+	}
+}

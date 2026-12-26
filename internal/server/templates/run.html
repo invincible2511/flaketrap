@@ -1,0 +1,32 @@
+{{define "content"}}
+{{with .Data}}
+{{with .Run}}
+<p class="crumb"><a href="/?suite={{.Suite}}">{{.Suite}}</a></p>
+<h1>Run #{{.ID}}</h1>
+<p class="meta">{{if .Repo}}{{.Repo}} · {{end}}{{if .PR}}PR #{{.PR}}{{else}}{{.Branch}}{{end}} · <code>{{short .SHA}}</code>{{if .Variant}} · {{.Variant}}{{end}} · {{ago .StartedAt}}{{if .CIRunID}} · CI run {{.CIRunID}}{{if .CIJob}} / {{.CIJob}}{{end}}{{end}}</p>
+<p>{{.Total}} tests, {{.Failed}} failed.{{if .InfraExcluded}} <strong>80% or more failed, so this run is treated as an infrastructure failure and not scored.</strong>{{end}}{{if .Cancelled}} Cancelled; not scored.{{end}}</p>
+{{end}}
+{{if .Tests}}
+<div class="scroll">
+<table>
+  <thead><tr><th>Outcome</th><th>State</th><th>Quarantine</th><th>Test</th><th>Variant</th><th class="num">Failed attempts</th><th>Message</th></tr></thead>
+  <tbody>
+  {{range .Tests}}
+  <tr>
+    <td>{{if eq .Outcome "failed"}}<span class="badge state-broken">failed</span>{{else}}<span class="badge state-flaky">passed on retry</span>{{end}}</td>
+    <td>{{if .State}}<span class="badge {{stateClass .State}}">{{.State}}</span>{{else}}-{{end}}</td>
+    <td>{{if .Muted}}muted{{else if .Quarantined}}not muted (BROKEN){{else}}-{{end}}</td>
+    <td class="key"><a href="/tests/{{.TestID}}">{{.Key}}</a></td>
+    <td>{{or .Variant "-"}}</td>
+    <td class="num">{{.FailedAttempts}}/{{.Attempts}}</td>
+    <td class="msg">{{firstLine .Message}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="empty">No test failed an attempt in this run.</p>
+{{end}}
+{{end}}
+{{end}}

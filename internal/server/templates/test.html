@@ -1,0 +1,48 @@
+{{define "content"}}
+{{with .Data}}
+<p class="crumb"><a href="/?suite={{.Suite}}">{{.Suite}}</a></p>
+<h1 class="key">{{.Key}}</h1>
+<p class="meta">{{if .File}}{{.File}} · {{end}}first seen {{ago .FirstSeen}} · last seen {{ago .LastSeen}}</p>
+
+{{with .Quarantine}}
+<p class="notice">Quarantined ({{.Mode}}, {{.Source}}){{if .Reason}}: {{.Reason}}{{end}}{{if .Owner}} · owner {{.Owner}}{{end}}{{if not .ExpiresAt.IsZero}} · until {{ago .ExpiresAt}}{{end}}{{if not .Muted}} · <strong>BROKEN, so not muted</strong>{{end}}</p>
+{{end}}
+
+<h2>Status</h2>
+{{if .Statuses}}
+<div class="scroll">
+<table>
+  <thead><tr><th>Variant</th><th>State</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Since</th></tr></thead>
+  <tbody>
+  {{range .Statuses}}
+  <tr><td>{{or .Variant "-"}}</td><td><span class="badge {{stateClass .State}}">{{.State}}</span></td><td class="num">{{pct .Score}}</td>
+  <td class="num">{{.Runs}}</td><td class="num">{{.RedRuns}}</td><td class="num">{{.MixedCommits}}</td><td class="num">{{.Flips}}</td><td>{{ago .Since}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="empty">Not scored yet.</p>
+{{end}}
+
+<h2>History</h2>
+{{if .History}}
+<p class="legend"><span class="cell cell-pass"></span> passed <span class="cell cell-retry"></span> passed after retry <span class="cell cell-fail"></span> failed <span class="cell cell-skip"></span> skipped · oldest on the left</p>
+<div class="strip" role="list">
+{{range reverse .History}}<a role="listitem" class="cell {{cell .}}" href="/runs/{{.RunID}}" title="{{ago .StartedAt}} {{if .PR}}PR #{{.PR}}{{else}}{{.Branch}}{{end}} {{short .SHA}} {{.Variant}}: {{.Outcome}}, {{.FailedAttempts}}/{{.Attempts}} attempts failed"><span class="sr">{{.Outcome}}</span></a>{{end}}
+</div>
+{{else}}
+<p class="empty">No results in the retention window.</p>
+{{end}}
+
+<h2>Recent failures</h2>
+{{range .Samples}}
+<details>
+  <summary>{{ago .CreatedAt}}{{if .RunID}} · <a href="/runs/{{.RunID}}">run #{{.RunID}}</a>{{end}} · {{firstLine .Message}}</summary>
+  <pre>{{.Message}}</pre>
+</details>
+{{else}}
+<p class="empty">No failures recorded.</p>
+{{end}}
+{{end}}
+{{end}}

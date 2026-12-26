@@ -1,0 +1,66 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Flaky and broken tests</h1>
+<ul class="counts">
+  <li><span class="badge state-flaky">FLAKY</span> {{index .Counts "FLAKY"}}</li>
+  <li><span class="badge state-broken">BROKEN</span> {{index .Counts "BROKEN"}}</li>
+  <li><span class="badge state-healthy">HEALTHY</span> {{index .Counts "HEALTHY"}}</li>
+  <li><span class="badge state-new">NEW</span> {{index .Counts "NEW"}}</li>
+  <li><span class="badge state-inactive">INACTIVE</span> {{index .Counts "INACTIVE"}}</li>
+</ul>
+<form class="filters" method="get" action="/">
+  <label>Suite <input name="suite" value="{{.Suite}}" placeholder="all"></label>
+  <label>States <input name="state" value="{{.State}}"></label>
+  <button type="submit">Filter</button>
+</form>
+{{if .Tests}}
+<div class="scroll">
+<table>
+  <thead><tr><th>State</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Suite</th><th>Variant</th><th>Test</th><th>Last failure</th></tr></thead>
+  <tbody>
+  {{range .Tests}}
+  <tr>
+    <td><span class="badge {{stateClass .State}}">{{.State}}</span></td>
+    <td class="num">{{pct .Score}}</td>
+    <td class="num">{{.Runs}}</td>
+    <td class="num">{{.RedRuns}}</td>
+    <td class="num">{{.MixedCommits}}</td>
+    <td class="num">{{.Flips}}</td>
+    <td>{{.Suite}}</td>
+    <td>{{or .Variant "-"}}</td>
+    <td class="key"><a href="/tests/{{.TestID}}">{{.Key}}</a></td>
+    <td class="msg">{{firstLine .LastFailure}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="empty">No tests match.</p>
+{{end}}
+
+<h2>Recent runs</h2>
+{{if .Runs}}
+<div class="scroll">
+<table>
+  <thead><tr><th>Run</th><th>Started</th><th>Suite</th><th>Branch</th><th>Commit</th><th class="num">Tests</th><th class="num">Failed</th></tr></thead>
+  <tbody>
+  {{range .Runs}}
+  <tr>
+    <td><a href="/runs/{{.ID}}">#{{.ID}}</a></td>
+    <td>{{ago .StartedAt}}</td>
+    <td>{{.Suite}}{{if .Variant}} / {{.Variant}}{{end}}</td>
+    <td>{{if .PR}}PR #{{.PR}}{{else}}{{.Branch}}{{end}}</td>
+    <td><code>{{short .SHA}}</code></td>
+    <td class="num">{{.Total}}</td>
+    <td class="num">{{.Failed}}{{if .InfraExcluded}} <span class="badge state-inactive" title="80% or more failed; excluded from scoring">infra</span>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="empty">No runs yet.</p>
+{{end}}
+{{end}}
+{{end}}
