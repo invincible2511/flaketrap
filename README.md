@@ -89,7 +89,7 @@ flaketrap run -suite api -junit 'reports/*.xml' -ingest -sha "$SHA" -branch "$BR
 
 `run` keeps the command's exit status. It exits 0 instead only when the command failed, the JUnit reports written by this run all parsed, and every failing test is quarantined. A BROKEN test, a build error or a crash with no failing test case always keeps the failure. If the server cannot be reached, `run` uses the committed `.flaketrap/quarantine.yaml`; with neither, the failure stands.
 
-On GitHub Actions the repository, SHA, branch, pull request, run ID, job and attempt are read from the environment. Elsewhere, pass `-repo`, `-sha`, `-branch`, `-pr`, `-run-id`, `-job` and `-attempt`. Always pass `-repo` when one server holds several repositories with the same suite name.
+On GitHub Actions, GitLab CI, Buildkite and CircleCI the repository, SHA, branch, pull or merge request, run and job are read from the environment, plus the attempt where the CI has a counter (GitHub, Buildkite, GitLab 19.3 and later) and the commit time on GitLab. Elsewhere, or to override, pass `-repo`, `-sha`, `-branch`, `-pr`, `-run-id`, `-job`, `-attempt` and `-commit-time`. Always pass `-repo` when one server holds several repositories with the same suite name.
 
 ## Quarantine
 

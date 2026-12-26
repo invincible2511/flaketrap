@@ -88,8 +88,9 @@ func (a *app) parseUploadFlags(cmd string, f *uploadFlags) (uploadMeta, error) {
 	if m.opt, err = parseOptions(f.strip, f.redact); err != nil {
 		return m, err
 	}
-	m.ci = ci.Meta{Repo: *f.repo, SHA: *f.sha, Branch: *f.branch, PR: *f.pr, RunID: *f.runID, Job: *f.job, Attempt: *f.attempt}.
-		Merge(ci.FromEnv(a.getenv))
+	m.ci = ci.Meta{Repo: *f.repo, SHA: *f.sha, Branch: *f.branch, PR: *f.pr, RunID: *f.runID, Job: *f.job, Attempt: *f.attempt,
+		CommitTime: m.committed}.Merge(ci.FromEnv(a.getenv))
+	m.committed = m.ci.CommitTime
 	return m, nil
 }
 
@@ -170,9 +171,10 @@ func (a *app) ingest(ctx context.Context, args []string) error {
 Parses JUnit XML reports from one CI run and appends them to the database,
 or uploads them to a flaketrap server with -server. Directories are
 searched for *.xml files; globs may use ** and should be quoted. On GitHub
-Actions the repository, SHA, branch, pull request, run ID, job and attempt
-are read from the environment; flags override them. Uploading the same run
-twice is a no-op.`)
+Actions, GitLab CI, Buildkite and CircleCI the repository, SHA, branch,
+pull or merge request, run and job are read from the environment (plus the
+attempt where the CI has one, and the commit time on GitLab); flags
+override them. Uploading the same run twice is a no-op.`)
 	f := a.addUploadFlags(fs)
 	if err := parseFlags(fs, args); err != nil {
 		return err

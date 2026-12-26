@@ -27,10 +27,11 @@ type RunInfo struct {
 	InfraExcluded bool      `json:"infra_excluded,omitempty"`
 	Cancelled     bool      `json:"cancelled,omitempty"`
 	StartedAt     time.Time `json:"started_at"`
+	CommitTime    time.Time `json:"commit_time,omitzero"`
 }
 
 const runColumns = `ru.id, re.name, su.name, ru.sha, ru.branch, ru.pr, ru.ci_run_id, ru.ci_job, ru.ci_attempt,
-	ru.variant, ru.total, ru.failed, ru.infra_excluded, ru.cancelled, ru.started_at`
+	ru.variant, ru.total, ru.failed, ru.infra_excluded, ru.cancelled, ru.started_at, ru.commit_time`
 
 const runJoins = ` FROM runs ru JOIN suites su ON su.id = ru.suite_id JOIN repos re ON re.id = su.repo_id`
 
@@ -40,10 +41,12 @@ func scanRun(sc scanner) (RunInfo, error) {
 	var (
 		r       RunInfo
 		started int64
+		commit  sql.NullInt64
 	)
 	err := sc.Scan(&r.ID, &r.Repo, &r.Suite, &r.SHA, &r.Branch, &r.PR, &r.CIRunID, &r.CIJob, &r.CIAttempt,
-		&r.Variant, &r.Total, &r.Failed, &r.InfraExcluded, &r.Cancelled, &started)
+		&r.Variant, &r.Total, &r.Failed, &r.InfraExcluded, &r.Cancelled, &started, &commit)
 	r.StartedAt = time.UnixMilli(started).UTC()
+	r.CommitTime = optTime(commit)
 	return r, err
 }
 

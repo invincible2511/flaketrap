@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/invincible2511/flaketrap/internal/store"
 )
 
 const e2eDir = "../../testdata/e2e"
@@ -299,5 +301,34 @@ func copyFile(t *testing.T, from, to string) {
 	defer out.Close()
 	if _, err := io.Copy(out, in); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEndToEndGitLabEnv(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "ft.db")
+	env := map[string]string{
+		"GITLAB_CI": "true", "CI_PROJECT_PATH": "group/app", "CI_COMMIT_SHA": "abc",
+		"CI_COMMIT_REF_NAME": "feature/x", "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "feature/x",
+		"CI_MERGE_REQUEST_IID": "12", "CI_PIPELINE_ID": "900", "CI_JOB_NAME": "unit",
+		"CI_COMMIT_TIMESTAMP": "2026-12-20T09:30:00+01:00",
+	}
+	if r := runCLI(t, env, "ingest", "-db", db, "-suite", "e2e", filepath.Join(e2eDir, "clean.xml")); r.code != exitOK {
+		t.Fatalf("ingest: %+v", r)
+	}
+	st, err := store.Open(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	runs, err := st.Runs(context.Background(), store.RunFilter{})
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs = %+v, %v", runs, err)
+	}
+	r := runs[0]
+	if r.Repo != "group/app" || r.Branch != "feature/x" || r.PR != 12 || r.CIRunID != "900" || r.CIJob != "unit" {
+		t.Fatalf("run = %+v", r)
+	}
+	if want := time.Date(2026, 12, 20, 8, 30, 0, 0, time.UTC); !r.CommitTime.Equal(want) {
+		t.Fatalf("commit time = %v, want %v", r.CommitTime, want)
 	}
 }
