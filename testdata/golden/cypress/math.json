@@ -8,7 +8,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 12
+    "duration_ms": 26
   },
   {
     "key": "cypress/e2e/math.cy.js::math fails with an assertion message",
@@ -19,20 +19,9 @@
     "outcome": "failed",
     "attempts": 1,
     "failed_attempts": 1,
-    "duration_ms": 4051,
-    "message": "expected 4 to equal 5\nAssertionError: expected 4 to equal 5\n    at Context.eval (webpack://fixture/./cypress/e2e/math.cy.js:6:23)",
-    "failure_fp": "351ed9e2496b7dc4"
-  },
-  {
-    "key": "cypress/e2e/math.cy.js::math is skipped",
-    "classname": "",
-    "name": "math is skipped",
-    "file": "cypress/e2e/math.cy.js",
-    "identity_file": "cypress/e2e/math.cy.js",
-    "outcome": "skipped",
-    "attempts": 0,
-    "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 13,
+    "message": "expected 4 to equal 5\nAssertionError: expected 4 to equal 5\n    at Context.eval (webpack://flaketrap-fixture-cypress/./cypress/e2e/math.cy.js:7:21)\n\n      + expected - actual\n\n      -4\n      +5",
+    "failure_fp": "93d76e3d396f1d6f"
   },
   {
     "key": "cypress/e2e/math.cy.js::math fails once then passes",
@@ -43,7 +32,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 31
+    "duration_ms": 34
   },
   {
     "key": "cypress/e2e/math.cy.js::math fails on every attempt",
@@ -54,9 +43,9 @@
     "outcome": "failed",
     "attempts": 1,
     "failed_attempts": 1,
-    "duration_ms": 4022,
-    "message": "Timed out retrying after 4000ms: expected false to be true\nAssertionError: Timed out retrying after 4000ms: expected false to be true\n    at Context.eval (webpack://fixture/./cypress/e2e/math.cy.js:20:21)",
-    "failure_fp": "fe44a7f72e90cce9"
+    "duration_ms": 4019,
+    "message": "Timed out retrying after 4000ms: expected false to be true\nAssertionError: Timed out retrying after 4000ms: expected false to be true\n    at Context.eval (webpack://flaketrap-fixture-cypress/./cypress/e2e/math.cy.js:21:19)\n\n      + expected - actual:  failed to generate Mocha diff",
+    "failure_fp": "98baec00dbfe371f"
   },
   {
     "key": "cypress/e2e/math.cy.js::math add(1, 2) = 3",
@@ -67,7 +56,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 8
+    "duration_ms": 21
   },
   {
     "key": "cypress/e2e/math.cy.js::math add(2, 3) = 5",
@@ -78,7 +67,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 7
+    "duration_ms": 18
   },
   {
     "key": "cypress/e2e/math.cy.js::math nested works two levels down",
@@ -89,6 +78,6 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 10
+    "duration_ms": 21
   }
 ]

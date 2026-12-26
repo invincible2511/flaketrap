@@ -1,25 +1,25 @@
 [
   {
-    "key": "sample.RetryTest::failsOnceThenPasses()",
-    "classname": "sample.RetryTest",
-    "name": "failsOnceThenPasses()",
-    "outcome": "passed",
-    "attempts": 2,
-    "failed_attempts": 1,
-    "duration_ms": 2,
-    "message": "org.opentest4j.AssertionFailedError: first attempt fails ==\u003e expected: \u003ctrue\u003e but was: \u003cfalse\u003e\n\n      org.opentest4j.AssertionFailedError: first attempt fails ==\u003e expected: \u003ctrue\u003e but was: \u003cfalse\u003e\n\tat app//sample.RetryTest.failsOnceThenPasses(RetryTest.java:18)",
-    "failure_fp": "a1f8bccbcb05a77f"
-  },
-  {
     "key": "sample.RetryTest::alwaysFails()",
     "classname": "sample.RetryTest",
     "name": "alwaysFails()",
     "outcome": "failed",
     "attempts": 3,
     "failed_attempts": 3,
-    "duration_ms": 4,
-    "message": "org.opentest4j.AssertionFailedError: still broken ==\u003e expected: \u003c1\u003e but was: \u003c2\u003e\norg.opentest4j.AssertionFailedError: still broken ==\u003e expected: \u003c1\u003e but was: \u003c2\u003e\n\tat app//sample.RetryTest.alwaysFails(RetryTest.java:24)",
-    "failure_fp": "f38647f1fceb64e3"
+    "duration_ms": 14,
+    "message": "org.opentest4j.AssertionFailedError: still broken ==\u003e expected: \u003c1\u003e but was: \u003c2\u003e\norg.opentest4j.AssertionFailedError: still broken ==\u003e expected: \u003c1\u003e but was: \u003c2\u003e\n\tat org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)\n\tat org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)\n\tat org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)\n\tat org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)\n\tat org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)\n\tat sample.RetryTest.alwaysFails(RetryTest.java:29)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)",
+    "failure_fp": "f50815326b3bc45f"
+  },
+  {
+    "key": "sample.RetryTest::failsOnceThenPasses()",
+    "classname": "sample.RetryTest",
+    "name": "failsOnceThenPasses()",
+    "outcome": "passed",
+    "attempts": 2,
+    "failed_attempts": 1,
+    "duration_ms": 0,
+    "message": "org.opentest4j.AssertionFailedError: first attempt fails ==\u003e expected: \u003ctrue\u003e but was: \u003cfalse\u003e\n\n      org.opentest4j.AssertionFailedError: first attempt fails ==\u003e expected: \u003ctrue\u003e but was: \u003cfalse\u003e\n\tat org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)\n\tat org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)\n\tat org.junit.jupiter.api.AssertTrue.failNotTrue(AssertTrue.java:63)\n\tat org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)\n\tat org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:214)\n\tat sample.RetryTest.failsOnceThenPasses(RetryTest.java:24)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)",
+    "failure_fp": "a50e45befd1c1fc7"
   },
   {
     "key": "sample.RetryTest::passes()",
@@ -28,7 +28,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 1
+    "duration_ms": 0
   },
   {
     "key": "sample.RetryTest::throwsUnexpectedly()",
@@ -38,7 +38,7 @@
     "attempts": 3,
     "failed_attempts": 3,
     "duration_ms": 2,
-    "message": "java.lang.IllegalStateException: connection pool exhausted\njava.lang.IllegalStateException: connection pool exhausted\n\tat app//sample.RetryTest.throwsUnexpectedly(RetryTest.java:29)",
-    "failure_fp": "bb455507064add90"
+    "message": "java.lang.IllegalStateException: connection pool exhausted\njava.lang.IllegalStateException: connection pool exhausted\n\tat sample.RetryTest.throwsUnexpectedly(RetryTest.java:39)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)",
+    "failure_fp": "b25c2143634aa405"
   }
 ]

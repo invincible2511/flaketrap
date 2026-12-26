@@ -1,32 +1,82 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="sample.RetryTest" tests="7" skipped="0" failures="5" errors="0" timestamp="2026-12-07T09:30:00" hostname="ci-host" time="0.071">
+<testsuite name="sample.RetryTest" tests="9" skipped="0" failures="7" errors="0" timestamp="2026-12-26T04:03:54.351Z" hostname="ci-host" time="1.107">
   <properties/>
-  <testcase name="failsOnceThenPasses()" classname="sample.RetryTest" time="0.012">
+  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.02">
+    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)
+	at sample.RetryTest.alwaysFails(RetryTest.java:29)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+</failure>
+  </testcase>
+  <testcase name="failsOnceThenPasses()" classname="sample.RetryTest" time="0.005">
     <failure message="org.opentest4j.AssertionFailedError: first attempt fails ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: first attempt fails ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;
-	at app//org.junit.jupiter.api.AssertTrue.failNotTrue(AssertTrue.java:63)
-	at app//sample.RetryTest.failsOnceThenPasses(RetryTest.java:18)
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertTrue.failNotTrue(AssertTrue.java:63)
+	at org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)
+	at org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:214)
+	at sample.RetryTest.failsOnceThenPasses(RetryTest.java:24)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
 </failure>
   </testcase>
-  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.004">
-    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
-	at app//sample.RetryTest.alwaysFails(RetryTest.java:24)
-</failure>
-  </testcase>
-  <testcase name="passes()" classname="sample.RetryTest" time="0.001"/>
-  <testcase name="failsOnceThenPasses()" classname="sample.RetryTest" time="0.002"/>
-  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.003">
-    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
-	at app//sample.RetryTest.alwaysFails(RetryTest.java:24)
-</failure>
-  </testcase>
-  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.003">
-    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
-	at app//sample.RetryTest.alwaysFails(RetryTest.java:24)
-</failure>
-  </testcase>
+  <testcase name="passes()" classname="sample.RetryTest" time="0.0"/>
   <testcase name="throwsUnexpectedly()" classname="sample.RetryTest" time="0.002">
     <failure message="java.lang.IllegalStateException: connection pool exhausted" type="java.lang.IllegalStateException">java.lang.IllegalStateException: connection pool exhausted
-	at app//sample.RetryTest.throwsUnexpectedly(RetryTest.java:29)
+	at sample.RetryTest.throwsUnexpectedly(RetryTest.java:39)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+</failure>
+  </testcase>
+  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.013">
+    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)
+	at sample.RetryTest.alwaysFails(RetryTest.java:29)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+</failure>
+  </testcase>
+  <testcase name="failsOnceThenPasses()" classname="sample.RetryTest" time="0.001"/>
+  <testcase name="throwsUnexpectedly()" classname="sample.RetryTest" time="0.001">
+    <failure message="java.lang.IllegalStateException: connection pool exhausted" type="java.lang.IllegalStateException">java.lang.IllegalStateException: connection pool exhausted
+	at sample.RetryTest.throwsUnexpectedly(RetryTest.java:39)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+</failure>
+  </testcase>
+  <testcase name="alwaysFails()" classname="sample.RetryTest" time="0.013">
+    <failure message="org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: still broken ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)
+	at sample.RetryTest.alwaysFails(RetryTest.java:29)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+</failure>
+  </testcase>
+  <testcase name="throwsUnexpectedly()" classname="sample.RetryTest" time="0.003">
+    <failure message="java.lang.IllegalStateException: connection pool exhausted" type="java.lang.IllegalStateException">java.lang.IllegalStateException: connection pool exhausted
+	at sample.RetryTest.throwsUnexpectedly(RetryTest.java:39)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
 </failure>
   </testcase>
   <system-out><![CDATA[attempt 1 of failsOnceThenPasses

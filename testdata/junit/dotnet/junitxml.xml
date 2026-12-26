@@ -1,24 +1,48 @@
-<?xml version="1.0" encoding="utf-8"?>
 <testsuites>
-  <testsuite name="Sample.Tests.dll" tests="8" skipped="1" failures="2" errors="0" time="0.0712" timestamp="2026-12-07T09:30:00" hostname="ci-host" id="0" package="Sample.Tests.dll">
+  <testsuite name="Sample.Tests.dll" tests="8" skipped="1" failures="2" errors="0" time="0.0396245" timestamp="2026-12-26T04:03:37" hostname="ci-host" id="0" package="Sample.Tests.dll">
     <properties />
-    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Adds" time="0.0021" />
-    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.FailsWithMessage" time="0.0134">
-      <failure type="failure" message="Assert.Equal() Failure: Values differ&#xA;Expected: 5&#xA;Actual:   4">   at Sample.Tests.CalculatorTests.FailsWithMessage() in /src/Sample.Tests/CalculatorTests.cs:line 15
-   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)</failure>
+    <testcase classname="Sample.Tests.CalculatorTests+WhenEmpty" name="CalculatorTests+WhenEmpty.IsEmpty" time="0.0027138" />
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Sums(a: 2, b: 3, expected: 5)" time="0.0041101" />
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Sums(a: 1, b: 2, expected: 3)" time="0.0003011" />
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.NeedsDatabase" time="0.0010000">
+      <skipped />
     </testcase>
-    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.NeedsDatabase" time="0">
-      <skipped message="needs a database" />
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.FailsWithMessage" time="0.0311276">
+      <failure type="failure" message="Assert.Equal() Failure: Values differ&#xA;Expected: 5&#xA;Actual:   4">at Sample.Tests.CalculatorTests.FailsWithMessage() in /workspace/flaketrap/fixtures/dotnet/Sample.Tests/CalculatorTests.cs:line 17
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</failure>
     </testcase>
-    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.ThrowsUnexpectedly" time="0.0009">
-      <failure type="failure" message="System.InvalidOperationException : connection pool exhausted">   at Sample.Tests.CalculatorTests.ThrowsUnexpectedly() in /src/Sample.Tests/CalculatorTests.cs:line 21</failure>
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.ThrowsUnexpectedly" time="0.0002309">
+      <failure type="failure" message="System.InvalidOperationException : connection pool exhausted">at Sample.Tests.CalculatorTests.ThrowsUnexpectedly() in /workspace/flaketrap/fixtures/dotnet/Sample.Tests/CalculatorTests.cs:line 28
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</failure>
     </testcase>
-    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Sums(a: 1, b: 2, expected: 3)" time="0.0003" />
-    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Sums(a: 2, b: 3, expected: 5)" time="0.0001" />
-    <testcase classname="Sample.Tests.CalculatorTests" name="handles café naïve input" time="0.0002" />
-    <testcase classname="Sample.Tests.CalculatorTests+WhenEmpty" name="WhenEmpty.IsEmpty" time="0.0001" />
-    <system-out>[xUnit.net 00:00:00.12]   Discovering: Sample.Tests
-[xUnit.net 00:00:00.31]   Finished:    Sample.Tests</system-out>
-    <system-err></system-err>
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.UnicodeDisplayName" time="0.0000930" />
+    <testcase classname="Sample.Tests.CalculatorTests" name="CalculatorTests.Adds" time="0.0000480" />
+    <system-out>
+Test Framework Informational Messages:
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 8.0.34)
+[xUnit.net 00:00:00.20]   Discovering: Sample.Tests
+[xUnit.net 00:00:00.37]   Discovered:  Sample.Tests
+[xUnit.net 00:00:00.37]   Starting:    Sample.Tests
+[xUnit.net 00:00:00.41]       needs a database
+[xUnit.net 00:00:00.55]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.55]       Expected: 5
+[xUnit.net 00:00:00.55]       Actual:   4
+[xUnit.net 00:00:00.55]       Stack Trace:
+[xUnit.net 00:00:00.55]         /workspace/flaketrap/fixtures/dotnet/Sample.Tests/CalculatorTests.cs(17,0): at Sample.Tests.CalculatorTests.FailsWithMessage()
+[xUnit.net 00:00:00.55]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+[xUnit.net 00:00:00.55]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.55]       System.InvalidOperationException : connection pool exhausted
+[xUnit.net 00:00:00.55]       Stack Trace:
+[xUnit.net 00:00:00.55]         /workspace/flaketrap/fixtures/dotnet/Sample.Tests/CalculatorTests.cs(28,0): at Sample.Tests.CalculatorTests.ThrowsUnexpectedly()
+[xUnit.net 00:00:00.55]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+[xUnit.net 00:00:00.55]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.55]   Finished:    Sample.Tests
+</system-out>
+    <system-err>Warning - [xUnit.net 00:00:00.41]     Sample.Tests.CalculatorTests.NeedsDatabase [SKIP]
+Error - [xUnit.net 00:00:00.54]     Sample.Tests.CalculatorTests.FailsWithMessage [FAIL]
+Error - [xUnit.net 00:00:00.55]     Sample.Tests.CalculatorTests.ThrowsUnexpectedly [FAIL]
+</system-err>
   </testsuite>
 </testsuites>

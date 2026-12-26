@@ -8,7 +8,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 21
+    "duration_ms": 27
   },
   {
     "key": "cypress/e2e/strings.cy.js::strings trims whitespace",
@@ -19,6 +19,6 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 20
+    "duration_ms": 13
   }
 ]

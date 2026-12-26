@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="sample.BasicsTest" tests="4" skipped="1" failures="0" errors="0" timestamp="2026-12-26T04:03:57.018Z" hostname="ci-host" time="0.065">
+  <properties/>
+  <testcase name="handles café naïve input" classname="sample.BasicsTest" time="0.0"/>
+  <testcase name="[1] 1, 2, 3" classname="sample.BasicsTest" time="0.02"/>
+  <testcase name="[2] 2, 3, 5" classname="sample.BasicsTest" time="0.001"/>
+  <testcase name="disabled()" classname="sample.BasicsTest" time="0.0">
+    <skipped/>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
