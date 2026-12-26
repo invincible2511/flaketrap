@@ -86,6 +86,10 @@ var (
 	ErrEmptyInput = errors.New("junit: empty report")
 )
 
+// SuiteErrorName names the result standing in for a suite that reported
+// errors without any test case.
+const SuiteErrorName = "[suite error]"
+
 // maxRawMessage bounds failure text held in memory before redaction.
 const maxRawMessage = 64 << 10
 
@@ -153,7 +157,11 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 	d := xml.NewDecoder(r)
 	d.CharsetReader = charsetReader
 
-	type suite struct{ name, hostname string }
+	type suite struct {
+		name, hostname string
+		// declared errors and failures, and test cases seen inside
+		declared, cases int
+	}
 	var (
 		suites []suite
 		stack  []string
@@ -192,7 +200,9 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 			stack = append(stack, name)
 			switch {
 			case name == "testsuite":
-				suites = append(suites, suite{attr(t, "name"), attr(t, "hostname")})
+				errs, _ := strconv.Atoi(strings.TrimSpace(attr(t, "errors")))
+				fails, _ := strconv.Atoi(strings.TrimSpace(attr(t, "failures")))
+				suites = append(suites, suite{name: attr(t, "name"), hostname: attr(t, "hostname"), declared: errs + fails})
 				// mocha-junit-reporter puts the spec file only on the
 				// "Root Suite" element that precedes the real suites.
 				if docFile == "" {
@@ -211,6 +221,9 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 				cur.seconds, _ = strconv.ParseFloat(strings.TrimSpace(attr(t, "time")), 64)
 				if n := len(suites); n > 0 {
 					cur.suite, cur.hostname = suites[n-1].name, suites[n-1].hostname
+				}
+				for i := range suites {
+					suites[i].cases++
 				}
 				if cur.file == "" {
 					cur.file = docFile
@@ -231,7 +244,21 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 			switch name {
 			case "testsuite":
 				if len(suites) > 0 {
+					su := suites[len(suites)-1]
 					suites = suites[:len(suites)-1]
+					// A suite that failed before running anything, such as a
+					// spec file that does not import, reports errors but has
+					// no test case. Keep it as a failure so it is never
+					// mistaken for a clean or fully quarantined run.
+					if su.declared > 0 && su.cases == 0 {
+						if len(cases) >= lim.MaxCases {
+							return nil, false, ErrTooMany
+						}
+						c := &rawCase{suite: su.name, hostname: su.hostname, classname: su.name, name: SuiteErrorName,
+							file: docFile, outcome: Failed, failures: 1}
+						c.msg.WriteString(fmt.Sprintf("suite %q reported %d errors or failures but no test case", su.name, su.declared))
+						cases = append(cases, c)
+					}
 				}
 			case "testcase":
 				if cur != nil {

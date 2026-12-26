@@ -285,3 +285,25 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestSuiteErrorWithoutCases(t *testing.T) {
+	in := `<testsuites>
+<testsuite name="tests/broken.test.js" errors="1" failures="0" tests="0"></testsuite>
+<testsuite name="tests/ok.test.js" errors="0" failures="1" tests="1"><testcase classname="ok" name="fails"><failure>x</failure></testcase></testsuite>
+<testsuite name="empty" errors="0" failures="0" tests="0"/>
+</testsuites>`
+	rs, err := Parse(strings.NewReader(in), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var suiteErr *Result
+	for i := range rs {
+		if rs[i].Name == SuiteErrorName {
+			suiteErr = &rs[i]
+		}
+	}
+	if len(rs) != 2 || suiteErr == nil || suiteErr.Outcome != Failed || suiteErr.Classname != "tests/broken.test.js" ||
+		!strings.Contains(suiteErr.Message, "no test case") {
+		t.Fatalf("results = %+v", rs)
+	}
+}
