@@ -30,6 +30,9 @@ jobs:
 
   action:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -62,9 +65,10 @@ jobs:
           junit: out/*.xml
           command: |
             mkdir -p out
-            echo '<testsuite><testcase classname="pkg" name="TestOK"/><testcase classname="pkg" name="TestFlaky"><failure>race</failure></testcase></testsuite>' >out/r.xml
+            echo '<testsuite><testcase classname="pkg" name="TestOK"/><testcase classname="pkg" name="TestFlaky"><failure>cmd/flaketrap/main_test.go:1: race</failure></testcase></testsuite>' >out/r.xml
             exit 1
           comment: "false"
+          check-run: "true"
       - name: the quarantined failure was muted and the run stored
         env:
           EXIT_CODE: ${{ steps.ft.outputs.exit-code }}
@@ -73,6 +77,17 @@ jobs:
           test "$EXIT_CODE" = 0
           test -n "$RUN_ID"
           grep -q 'The only failure is a quarantined test' "$RUNNER_TEMP/flaketrap-report.md"
+      - name: the check run is on the commit, with its annotation
+        # Pull requests from forks get a read-only token.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          check="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs" -f check_name='flaketrap: ci' --jq '.check_runs[0]')"
+          test "$(jq -r .conclusion <<<"$check")" = success
+          note="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$(jq -r .id <<<"$check")/annotations" --jq '.[0]')"
+          test "$(jq -r '"\(.annotation_level) \(.path):\(.start_line)"' <<<"$note")" = 'warning cmd/flaketrap/main_test.go:1'
       - name: server log
         if: failure()
         run: cat "$RUNNER_TEMP/serve.log"

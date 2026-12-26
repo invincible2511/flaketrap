@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -337,5 +338,45 @@ func TestReportDoesNotEchoStrayToken(t *testing.T) {
 	r := runCLI(t, nil, "report", "x", "-token", "s3cret")
 	if r.code != 2 || !strings.Contains(r.stderr, "takes no arguments, got 3") || strings.Contains(r.stderr, "s3cret") {
 		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
+	}
+}
+
+func TestReportGitHubCheck(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "ft.db")
+	repo := filepath.Join(dir, "repo")
+	src := filepath.Join(repo, "svc", "pkg", "a_test.go")
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("package pkg\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	xml := filepath.Join(dir, "r.xml")
+	if err := os.WriteFile(xml, []byte(`<testsuite><testcase classname="acme/svc/pkg" name="TestA"><failure>a_test.go:9: boom</failure></testcase></testsuite>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Skipf("git %v: %v %s", args, err, out)
+		}
+	}
+	if r := runCLI(t, nil, "ingest", "-db", db, "-suite", "api", "-sha", "abc", xml); r.code != exitOK {
+		t.Fatalf("ingest: %+v", r)
+	}
+	t.Chdir(filepath.Join(repo, "svc"))
+	r := runCLI(t, nil, "report", "-db", db, "-run", "1", "-format", "github-check", "-head-sha", "def", "-exit-code", "1")
+	if r.code != exitOK || strings.Count(r.stdout, "\n") != 1 {
+		t.Fatalf("report: %+v", r)
+	}
+	for _, want := range []string{`"head_sha":"def"`, `"conclusion":"failure"`, `"path":"svc/pkg/a_test.go","start_line":9`} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("missing %s in %s", want, r.stdout)
+		}
+	}
+	for _, args := range [][]string{{"-format", "github-check"}, {"-run", "1", "-format", "github-check", "-exit-code", "x"}} {
+		if r := runCLI(t, nil, append([]string{"report", "-db", db}, args...)...); r.code != exitUsage {
+			t.Errorf("report %v: code %d", args, r.code)
+		}
 	}
 }

@@ -55,13 +55,24 @@ func writeMarkdown(w io.Writer, rows []store.TestStatus) error {
 	return err
 }
 
+// maxMarkdown keeps a summary under GitHub's 65535 characters for comments
+// and check runs, with room for the lines after the table.
+const maxMarkdown = 60_000
+
 // RunOptions configure WriteRun. BaseURL, when set, links the run and
-// tests to the web UI.
+// tests to the web UI. The other fields are for the github-check format.
 type RunOptions struct {
 	BaseURL string
+	// HeadSHA is the commit to attach the check run to, if it is not the
+	// commit the run was stored with.
+	HeadSHA string
+	// ExitCode is the test command's status after quarantine; nil decides
+	// from the failures alone.
+	ExitCode *int
+	Checkout Checkout
 }
 
-// WriteRun renders one run summary as text, json or markdown.
+// WriteRun renders one run summary as text, json, markdown or github-check.
 func WriteRun(w io.Writer, format string, sum store.RunSummary, opt RunOptions) error {
 	switch format {
 	case "json":
@@ -75,8 +86,10 @@ func WriteRun(w io.Writer, format string, sum store.RunSummary, opt RunOptions) 
 		return writeRunMarkdown(w, sum, opt)
 	case "text", "":
 		return writeRunText(w, sum)
+	case "github-check":
+		return writeCheck(w, sum, opt)
 	}
-	return fmt.Errorf("report: unknown format %q (want text, json or markdown)", format)
+	return fmt.Errorf("report: unknown format %q (want text, json, markdown or github-check)", format)
 }
 
 type runCounts struct {
@@ -182,7 +195,7 @@ func writeRunMarkdown(w io.Writer, sum store.RunSummary, opt RunOptions) error {
 	if len(sum.Tests) > 0 {
 		b.WriteString("| Result | Test | Variant | State | Failed attempts | Failure |\n")
 		b.WriteString("|---|---|---|---|--:|---|\n")
-		for _, t := range sum.Tests {
+		for i, t := range sum.Tests {
 			result := "failed"
 			if t.Outcome != "failed" {
 				result = "passed on retry"
@@ -191,8 +204,13 @@ func writeRunMarkdown(w io.Writer, sum store.RunSummary, opt RunOptions) error {
 			if base != "" {
 				key = fmt.Sprintf("[%s](%s/tests/%d)", key, base, t.TestID)
 			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %d/%d | %s |\n", result, key, code(t.Variant), label(t),
+			row := fmt.Sprintf("| %s | %s | %s | %s | %d/%d | %s |\n", result, key, code(t.Variant), label(t),
 				t.FailedAttempts, t.Attempts, code(firstLine(t.Message, 120)))
+			if b.Len()+len(row) > maxMarkdown {
+				fmt.Fprintf(&b, "\n%d more tests are not shown.\n", len(sum.Tests)-i)
+				break
+			}
+			b.WriteString(row)
 		}
 	}
 	_, err := io.WriteString(w, b.String())

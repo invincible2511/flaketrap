@@ -40,8 +40,12 @@ inputs:
     description: Post or update a comment on the pull request. Needs pull-requests write permission.
     required: false
     default: "true"
+  check-run:
+    description: Create a check run on the commit, with annotations on the failing tests. Needs checks write permission.
+    required: false
+    default: "false"
   github-token:
-    description: Token used to comment on the pull request.
+    description: Token used for the pull request comment and the check run.
     required: false
     default: ${{ github.token }}
   version:
@@ -103,6 +107,12 @@ runs:
         FT_RUN_ID: ${{ steps.run.outputs.run-id }}
         FT_COMMENT: ${{ inputs.comment }}
         FT_PR: ${{ github.event.pull_request.number }}
+        FT_CHECK_RUN: ${{ inputs.check-run }}
+        # github.sha is a temporary merge commit on pull requests; checks on
+        # it are not shown there.
+        FT_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        FT_COMMAND: ${{ inputs.command }}
+        FT_EXIT: ${{ steps.run.outputs.exit-code }}
         FLAKETRAP_SERVER: ${{ inputs.server-url }}
         FLAKETRAP_TOKEN: ${{ inputs.token }}
         FLAKETRAP_PUBLIC_URL: ${{ inputs.public-url || inputs.server-url }}

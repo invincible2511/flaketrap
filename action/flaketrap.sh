@@ -8,6 +8,7 @@ repo_url="https://github.com/invincible2511/flaketrap"
 bin_dir="${RUNNER_TEMP:-/tmp}/flaketrap-bin"
 run_id_file="${RUNNER_TEMP:-/tmp}/flaketrap-run-id"
 report_file="${RUNNER_TEMP:-/tmp}/flaketrap-report.md"
+check_file="${RUNNER_TEMP:-/tmp}/flaketrap-check.jsonl"
 
 die() {
   echo "::error::flaketrap: $*" >&2
@@ -99,13 +100,20 @@ run() {
 
 report() {
   [[ -n "${FLAKETRAP_SERVER:-}" ]] || return 0
-  if ! flaketrap report -run "$FT_RUN_ID" -format markdown >"$report_file"; then
+  if flaketrap report -run "$FT_RUN_ID" -format markdown >"$report_file"; then
+    cat "$report_file" >>"$GITHUB_STEP_SUMMARY"
+    if [[ "${FT_COMMENT:-true}" == "true" && -n "${FT_PR:-}" ]]; then
+      comment
+    fi
+  else
     echo "::warning::flaketrap: could not fetch the run report"
-    return 0
   fi
-  cat "$report_file" >>"$GITHUB_STEP_SUMMARY"
+  if [[ "${FT_CHECK_RUN:-false}" == "true" ]]; then
+    check_run
+  fi
+}
 
-  [[ "${FT_COMMENT:-true}" == "true" && -n "${FT_PR:-}" ]] || return 0
+comment() {
   local marker
   marker="$(head -n 1 "$report_file")"
   local existing
@@ -120,6 +128,31 @@ report() {
     gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$FT_PR/comments" -F "body=@$report_file" >/dev/null ||
       echo "::warning::flaketrap: could not comment on the pull request (does the job have pull-requests: write?)"
   fi
+}
+
+# check_run sends one request per line of the report: the first creates the
+# check run, the others add annotations to it.
+check_run() {
+  local args=(-run "$FT_RUN_ID" -format github-check -head-sha "$FT_HEAD_SHA")
+  # An upload-only step exits 0 whatever the tests did, so there the
+  # failures decide.
+  [[ -n "${FT_COMMAND:-}" ]] && args+=(-exit-code "$FT_EXIT")
+  if ! flaketrap report "${args[@]}" >"$check_file"; then
+    echo "::warning::flaketrap: could not build the check run"
+    return 0
+  fi
+  local body id=""
+  while IFS= read -r body; do
+    if [[ -z "$id" ]]; then
+      if ! id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id <<<"$body")"; then
+        echo "::warning::flaketrap: could not create the check run (does the job have checks: write?)"
+        return 0
+      fi
+    elif ! gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" --input - <<<"$body" >/dev/null; then
+      echo "::warning::flaketrap: could not add every annotation to the check run"
+      return 0
+    fi
+  done <"$check_file"
 }
 
 case "${1:-}" in

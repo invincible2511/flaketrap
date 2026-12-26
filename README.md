@@ -10,7 +10,7 @@ v0.0.1 is the first release. Commands, the API and the database schema may still
 
 - JUnit parsing for Go (gotestsum, go-junit-report), pytest, Jest, Vitest, Maven Surefire, Gradle, RSpec, .NET and Playwright, and for Cypress through mocha-junit-reporter. Retries are folded into one result per test.
 - A single binary with a SQLite store: `serve` (HTTP API, web UI, background scoring), `run` (quarantine wrapper), `ingest`, `report`, `quarantine`, `token`, `migrate`, `analyze` and `version`. Every command takes `-h`, and so does every subcommand (`flaketrap quarantine add -h`).
-- A GitHub Action that runs your tests through `flaketrap run`, uploads the results, and comments on the pull request.
+- A GitHub Action that runs your tests through `flaketrap run`, uploads the results, comments on the pull request, and can annotate the failing tests in a check run.
 
 ## Quick start
 
@@ -66,6 +66,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write   # for the comment
+      checks: write          # for check-run
     steps:
       - uses: actions/checkout@v4
       - uses: invincible2511/flaketrap/action@v0.0.1   # pin to a commit SHA in practice
@@ -75,9 +76,12 @@ jobs:
           command: go run gotest.tools/gotestsum@latest --junitfile reports/unit.xml ./...
           server-url: https://flaketrap.example.com
           token: ${{ secrets.FLAKETRAP_TOKEN }}
+          check-run: true
 ```
 
 The action downloads the release binary, checks it against the release's `checksums.txt` and its GitHub build attestation, runs the command, uploads the reports, writes a summary to the job page and keeps one comment per suite and variant up to date on the pull request. Without `server-url` it still mutes failures listed in the committed `.flaketrap/quarantine.yaml`, but posts no report.
+
+With `check-run: true` it also creates a check run on the commit, named after the suite and variant, that annotates the failing tests in the diff: `failure` for a test that is not quarantined, `warning` for a muted one, `notice` for a pass on retry. The check passes when the step does; without a `command`, it passes when every failure is quarantined. A test is annotated when its report names a file that git tracks in the checkout, up to 100 tests, and the check's summary lists the rest. Pull requests from forks get a read-only token, so there the action prints a warning instead of posting the comment and the check run.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -89,7 +93,8 @@ The action downloads the release binary, checks it against the release's `checks
 | `quarantine-file` | `.flaketrap/quarantine.yaml` | Used when the server cannot be reached. |
 | `public-url` | `server-url` | UI address for links in the report. |
 | `comment` | `true` | Comment on the pull request. |
-| `github-token` | `github.token` | Used for the comment and the attestation check. |
+| `check-run` | `false` | Create a check run with annotations. Needs `checks: write`. |
+| `github-token` | `github.token` | Used for the comment, the check run and the attestation check. |
 | `version` | `0.0.1` | Release to download. |
 | `verify-provenance` | `true` | Check the build attestation of the download. |
 | `binary` | empty | Use this binary instead of downloading one. |

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 
@@ -22,7 +24,10 @@ score, runs, red runs, mixed commits (a commit with both a failed and a
 passed attempt) and flips (pass/fail changes between runs on a protected
 branch). With -run it summarises one run instead: every test that failed
 an attempt, its state and whether it is quarantined. -format markdown is
-what the GitHub Action posts on pull requests. With -server the data
+what the GitHub Action posts on pull requests, and -format github-check
+prints the request bodies for a GitHub check run, one per line: create it
+with the first and update it with the rest. Its annotations point at files
+tracked by git in the current directory. With -server the data
 comes from a flaketrap server, which scores in the background.`)
 	var (
 		db        = fs.String("db", envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db"), "SQLite database `path` (env FLAKETRAP_DB)")
@@ -33,7 +38,9 @@ comes from a flaketrap server, which scores in the background.`)
 		baseURL   = fs.String("base-url", a.getenv("FLAKETRAP_PUBLIC_URL"), "public UI `URL` for links in markdown (env FLAKETRAP_PUBLIC_URL)")
 		repo      = fs.String("repo", "", "only this repository `owner/name`")
 		suite     = fs.String("suite", "", "only this suite `name`")
-		format    = fs.String("format", "text", "output `format`: text, json or markdown")
+		format    = fs.String("format", "text", "output `format`: text, json, markdown, or github-check with -run")
+		headSHA   = fs.String("head-sha", "", "github-check: `commit` to attach the check run to (default the run's own)")
+		exitFlag  = fs.String("exit-code", "", "github-check: `status` of the test command after quarantine; decides whether the check passes")
 		states    = fs.String("state", "flaky,broken", "comma-separated `states` to list: flaky, broken, healthy, new, inactive, or all")
 		protected = fs.String("protected", "main,master", "comma-separated protected branch `patterns`, for example main,release/*")
 		at        = fs.String("now", "", "evaluate as of this RFC 3339 `time` (default now)")
@@ -53,8 +60,10 @@ comes from a flaketrap server, which scores in the background.`)
 	if err != nil {
 		return err
 	}
-	if *format != "text" && *format != "json" && *format != "markdown" {
-		return usagef("report: -format must be text, json or markdown")
+	switch *format {
+	case "text", "json", "markdown", "github-check":
+	default:
+		return usagef("report: -format must be text, json, markdown or github-check")
 	}
 	if *runIDFile != "" {
 		b, err := os.ReadFile(*runIDFile)
@@ -65,7 +74,22 @@ comes from a flaketrap server, which scores in the background.`)
 			return fmt.Errorf("report: %s does not hold a run ID", *runIDFile)
 		}
 	}
-	opt := report.RunOptions{BaseURL: *baseURL}
+	opt := report.RunOptions{BaseURL: *baseURL, HeadSHA: *headSHA}
+	if *format == "github-check" {
+		if *runID == 0 {
+			return usagef("report: -format github-check needs -run or -run-file")
+		}
+		if *exitFlag != "" {
+			code, err := strconv.Atoi(*exitFlag)
+			if err != nil {
+				return usagef("report: -exit-code must be a number")
+			}
+			opt.ExitCode = &code
+		}
+		if opt.Checkout, err = checkout(ctx); err != nil {
+			a.log.Warn("no annotations: could not list the files of this git checkout", "err", err)
+		}
+	}
 	if *srv != "" {
 		c := a.client(*srv, *tok)
 		if *runID != 0 {
@@ -147,4 +171,32 @@ func stateSet(states []score.State) func(score.State) bool {
 		}
 		return false
 	}
+}
+
+// checkout lists the git working tree around the current directory.
+func checkout(ctx context.Context) (report.Checkout, error) {
+	git := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "git", args...).Output()
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(ee.Stderr)))
+		}
+		return string(out), err
+	}
+	var co report.Checkout
+	root, err := git("rev-parse", "--show-toplevel")
+	if err != nil {
+		return co, err
+	}
+	dir, err := git("rev-parse", "--show-prefix")
+	if err != nil {
+		return co, err
+	}
+	files, err := git("ls-files", "-z", "--full-name", ":/")
+	if err != nil {
+		return co, err
+	}
+	co.Root, co.Dir = strings.TrimSpace(root), strings.TrimSpace(dir)
+	co.Files = strings.Split(strings.TrimSuffix(files, "\x00"), "\x00")
+	return co, nil
 }
