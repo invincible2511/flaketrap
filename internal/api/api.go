@@ -1,0 +1,281 @@
+// Package api holds the HTTP wire types shared by the server and the CLI,
+// and a client for the server.
+package api
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/invincible2511/flaketrap/internal/store"
+)
+
+// Upload form field names.
+const (
+	FieldMeta   = "meta"
+	FieldReport = "report"
+)
+
+// UploadMeta describes the CI run an upload came from.
+type UploadMeta struct {
+	Repo       string    `json:"repo,omitempty"`
+	Suite      string    `json:"suite"`
+	Variant    string    `json:"variant,omitempty"`
+	SHA        string    `json:"sha,omitempty"`
+	Branch     string    `json:"branch,omitempty"`
+	PR         int       `json:"pr,omitempty"`
+	RunID      string    `json:"run_id,omitempty"`
+	Job        string    `json:"job,omitempty"`
+	Attempt    int       `json:"attempt,omitempty"`
+	StartedAt  time.Time `json:"started_at,omitzero"`
+	CommitTime time.Time `json:"commit_time,omitzero"`
+	Cancelled  bool      `json:"cancelled,omitempty"`
+}
+
+// IdemKey identifies one upload: its CI coordinates plus the SHA-256 of
+// every report. The contents are always part of it because a CI job name is
+// shared by every matrix leg and shard of that job. The CLI and the server
+// use the same key, so a local database keeps deduplicating old uploads.
+func IdemKey(m UploadMeta, reportSums []string) string {
+	sums := slices.Clone(reportSums)
+	slices.Sort(sums)
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%d\x1f%s\x1f%s\x1f%d\x1f%s",
+		m.Repo, m.Suite, m.Variant, m.RunID, m.Job, m.Attempt, m.SHA, m.Branch, m.PR, strings.Join(sums, ","))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// UploadResponse is returned with 202 Accepted: the run is stored and will
+// be scored by the next rescore.
+type UploadResponse struct {
+	RunID         int64 `json:"run_id"`
+	Duplicate     bool  `json:"duplicate"`
+	Files         int   `json:"files"`
+	Skipped       int   `json:"skipped,omitempty"`
+	Total         int   `json:"total"`
+	Failed        int   `json:"failed"`
+	InfraExcluded bool  `json:"infra_excluded,omitempty"`
+}
+
+// QuarantineRequest adds a test to quarantine.
+type QuarantineRequest struct {
+	Repo      string    `json:"repo,omitempty"`
+	Suite     string    `json:"suite"`
+	Key       string    `json:"key"`
+	Mode      string    `json:"mode,omitempty"`
+	Reason    string    `json:"reason,omitempty"`
+	Owner     string    `json:"owner,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+}
+
+// QuarantineList is the body of GET quarantine.
+type QuarantineList struct {
+	Tests []store.QuarantineEntry `json:"tests"`
+}
+
+// TestList is the body of GET tests.
+type TestList struct {
+	Tests []store.TestStatus `json:"tests"`
+}
+
+// Error is the body of every error response.
+type Error struct {
+	Error string `json:"error"`
+}
+
+// StatusError is a non-2xx answer from the server.
+type StatusError struct {
+	Code    int
+	Message string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("server answered %d: %s", e.Code, e.Message)
+}
+
+// Client talks to a flaketrap server.
+type Client struct {
+	BaseURL   string
+	Token     string
+	HTTP      *http.Client
+	UserAgent string
+}
+
+// NewClient returns a client. Requests time out after 60 seconds, uploads
+// after UploadTimeout because the server parses the reports before
+// answering.
+func NewClient(baseURL, token, userAgent string) *Client {
+	return &Client{
+		BaseURL:   strings.TrimRight(baseURL, "/"),
+		Token:     token,
+		HTTP:      &http.Client{},
+		UserAgent: userAgent,
+	}
+}
+
+// Request and upload timeouts.
+const (
+	RequestTimeout = time.Minute
+	UploadTimeout  = 10 * time.Minute
+)
+
+func (c *Client) do(ctx context.Context, method, path string, body io.Reader, contentType string, out any) error {
+	timeout := RequestTimeout
+	if method == http.MethodPost && path == "/api/v1/uploads" {
+		timeout = UploadTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
+	if err != nil {
+		return fmt.Errorf("api: %w", err)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("api: %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		var e Error
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if json.Unmarshal(b, &e) != nil || e.Error == "" {
+			e.Error = strings.TrimSpace(string(b))
+		}
+		return &StatusError{Code: resp.StatusCode, Message: e.Error}
+	}
+	if out == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("api: decode %s %s: %w", method, path, err)
+	}
+	return nil
+}
+
+// Upload sends report files, each gzip-compressed, with the run metadata.
+func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string) (UploadResponse, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	mj, err := json.Marshal(meta)
+	if err != nil {
+		return UploadResponse{}, fmt.Errorf("api: encode meta: %w", err)
+	}
+	if err := mw.WriteField(FieldMeta, string(mj)); err != nil {
+		return UploadResponse{}, fmt.Errorf("api: %w", err)
+	}
+	for _, f := range files {
+		if err := addReport(mw, f); err != nil {
+			return UploadResponse{}, err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return UploadResponse{}, fmt.Errorf("api: %w", err)
+	}
+	var out UploadResponse
+	err = c.do(ctx, http.MethodPost, "/api/v1/uploads", &buf, mw.FormDataContentType(), &out)
+	return out, err
+}
+
+func addReport(mw *multipart.Writer, path string) error {
+	in, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("api: open report: %w", err)
+	}
+	defer in.Close()
+	part, err := mw.CreateFormFile(FieldReport, filepath.Base(path)+".gz")
+	if err != nil {
+		return fmt.Errorf("api: %w", err)
+	}
+	// No name or mtime in the gzip header, so the same report always
+	// compresses to the same bytes and a retried upload stays a duplicate.
+	zw := gzip.NewWriter(part)
+	if _, err := io.Copy(zw, in); err != nil {
+		return fmt.Errorf("api: compress %s: %w", path, err)
+	}
+	return zw.Close()
+}
+
+// Quarantine lists the active quarantine entries of a suite.
+func (c *Client) Quarantine(ctx context.Context, repo, suite string) ([]store.QuarantineEntry, error) {
+	q := url.Values{}
+	setIf(q, "repo", repo)
+	setIf(q, "suite", suite)
+	var out QuarantineList
+	err := c.do(ctx, http.MethodGet, "/api/v1/quarantine?"+q.Encode(), nil, "", &out)
+	return out.Tests, err
+}
+
+// AddQuarantine quarantines one test. It needs an admin token.
+func (c *Client) AddQuarantine(ctx context.Context, req QuarantineRequest) error {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("api: %w", err)
+	}
+	return c.do(ctx, http.MethodPost, "/api/v1/quarantine", bytes.NewReader(b), "application/json", nil)
+}
+
+// RemoveQuarantine takes one test out of quarantine. It needs an admin
+// token.
+func (c *Client) RemoveQuarantine(ctx context.Context, ref store.TestRef) error {
+	q := url.Values{}
+	setIf(q, "repo", ref.Repo)
+	q.Set("suite", ref.Suite)
+	q.Set("key", ref.Key)
+	return c.do(ctx, http.MethodDelete, "/api/v1/quarantine?"+q.Encode(), nil, "", nil)
+}
+
+// RunSummary returns a run and its failing tests.
+func (c *Client) RunSummary(ctx context.Context, runID int64) (store.RunSummary, error) {
+	var out store.RunSummary
+	err := c.do(ctx, http.MethodGet, "/api/v1/runs/"+strconv.FormatInt(runID, 10)+"/summary", nil, "", &out)
+	return out, err
+}
+
+// Tests lists test statuses. An empty states list means all states.
+func (c *Client) Tests(ctx context.Context, repo, suite string, states []string) ([]store.TestStatus, error) {
+	q := url.Values{}
+	setIf(q, "repo", repo)
+	setIf(q, "suite", suite)
+	setIf(q, "state", strings.Join(states, ","))
+	var out TestList
+	err := c.do(ctx, http.MethodGet, "/api/v1/tests?"+q.Encode(), nil, "", &out)
+	return out.Tests, err
+}
+
+func setIf(q url.Values, k, v string) {
+	if v != "" {
+		q.Set(k, v)
+	}
+}
+
+// IsStatus reports whether err is a server answer with the given code.
+func IsStatus(err error, code int) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.Code == code
+}
