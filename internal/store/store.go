@@ -194,12 +194,11 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 }
 
 func ensureSuite(ctx context.Context, tx *sql.Tx, repo, suite string) (int64, error) {
-	var repoID, suiteID int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO repos (name) VALUES (?)
-		ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id`, repo).Scan(&repoID)
+	repoID, err := ensureRepo(ctx, tx, repo)
 	if err != nil {
-		return 0, fmt.Errorf("upsert repo: %w", err)
+		return 0, err
 	}
+	var suiteID int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO suites (repo_id, name) VALUES (?, ?)
 		ON CONFLICT (repo_id, name) DO UPDATE SET name = excluded.name RETURNING id`, repoID, suite).Scan(&suiteID)
 	if err != nil {
@@ -340,16 +339,50 @@ type statusKey struct {
 // test so memory does not grow with history. It returns the number of
 // statuses written.
 func (s *Store) Rescore(ctx context.Context, now time.Time, cfg score.Config, protected Protected) (int, error) {
-	prev, err := s.loadStatuses(ctx)
+	return s.rescore(ctx, now, cfg, protected, nil)
+}
+
+// maxRescoreRuns bounds the run ids bound into one query.
+const maxRescoreRuns = 500
+
+// RescoreRuns re-evaluates only the tests that have results in the given
+// runs. It is what keeps status fresh between full rescores.
+func (s *Store) RescoreRuns(ctx context.Context, runIDs []int64, now time.Time, cfg score.Config, protected Protected) (int, error) {
+	total := 0
+	for len(runIDs) > 0 {
+		batch := runIDs[:min(len(runIDs), maxRescoreRuns)]
+		runIDs = runIDs[len(batch):]
+		n, err := s.rescore(ctx, now, cfg, protected, batch)
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, protected Protected, runIDs []int64) (int, error) {
+	// subset limits the tests to those with results in runIDs; nil means all.
+	subset, subArgs := "", []any(nil)
+	if runIDs != nil {
+		if len(runIDs) == 0 {
+			return 0, nil
+		}
+		subset = ` AND r.test_id IN (SELECT test_id FROM results WHERE run_id IN (?` + strings.Repeat(", ?", len(runIDs)-1) + `))`
+		for _, id := range runIDs {
+			subArgs = append(subArgs, id)
+		}
+	}
+	prev, err := s.loadStatuses(ctx, strings.ReplaceAll(subset, "r.test_id", "test_id"), subArgs)
 	if err != nil {
 		return 0, err
 	}
+	args := append([]any{now.Add(-cfg.Window).UnixMilli(), now.UnixMilli()}, subArgs...)
 	rows, err := s.db.QueryContext(ctx, `SELECT r.test_id, r.variant, ru.id, ru.sha, ru.branch, ru.pr,
 			ru.started_at, ru.commit_time, r.attempts, r.failed_attempts, ru.infra_excluded, ru.cancelled
 		FROM runs ru JOIN results r ON r.run_id = ru.id
-		WHERE ru.started_at >= ? AND ru.started_at <= ?
-		ORDER BY r.test_id, r.variant`,
-		now.Add(-cfg.Window).UnixMilli(), now.UnixMilli())
+		WHERE ru.started_at >= ? AND ru.started_at <= ?`+subset+`
+		ORDER BY r.test_id, r.variant`, args...)
 	if err != nil {
 		return 0, fmt.Errorf("store: rescore query: %w", err)
 	}
@@ -420,8 +453,8 @@ func (s *Store) Rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 	return len(next), nil
 }
 
-func (s *Store) loadStatuses(ctx context.Context) (map[statusKey]score.Status, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT test_id, variant, state, since FROM test_status`)
+func (s *Store) loadStatuses(ctx context.Context, where string, args []any) (map[statusKey]score.Status, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT test_id, variant, state, since FROM test_status WHERE 1 = 1`+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: load statuses: %w", err)
 	}
@@ -471,6 +504,7 @@ func (s *Store) writeStatuses(ctx context.Context, next map[statusKey]score.Stat
 
 // TestStatus is a stored status joined with the test's identity.
 type TestStatus struct {
+	TestID      int64  `json:"test_id"`
 	Repo        string `json:"repo,omitempty"`
 	Suite       string `json:"suite"`
 	Key         string `json:"key"`
@@ -484,13 +518,16 @@ type TestStatus struct {
 
 // Filter selects statuses. Empty fields match everything.
 type Filter struct {
+	Repo   string
 	Suite  string
+	TestID int64
 	States []score.State
+	Limit  int
 }
 
 // Statuses lists stored statuses, highest rank first.
 func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
-	query := `SELECT re.name, su.name, t.key, t.classname, t.name, t.file, ts.variant, ts.state, ts.score, ts.rank,
+	query := `SELECT t.id, re.name, su.name, t.key, t.classname, t.name, t.file, ts.variant, ts.state, ts.score, ts.rank,
 			ts.runs, ts.red_runs, ts.commits, ts.mixed_commits, ts.flips, ts.last_evidence, ts.since,
 			COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id
 				ORDER BY fs.created_at DESC, fs.id DESC LIMIT 1), '')
@@ -500,9 +537,17 @@ func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
 		JOIN repos re ON re.id = su.repo_id
 		WHERE 1 = 1`
 	var args []any
+	if f.Repo != "" {
+		query += ` AND re.name = ?`
+		args = append(args, f.Repo)
+	}
 	if f.Suite != "" {
 		query += ` AND su.name = ?`
 		args = append(args, f.Suite)
+	}
+	if f.TestID != 0 {
+		query += ` AND t.id = ?`
+		args = append(args, f.TestID)
 	}
 	if len(f.States) > 0 {
 		query += ` AND ts.state IN (?` + strings.Repeat(", ?", len(f.States)-1) + `)`
@@ -511,6 +556,10 @@ func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
 		}
 	}
 	query += ` ORDER BY ts.rank DESC, ts.score DESC, su.name, t.key, ts.variant`
+	if f.Limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, f.Limit)
+	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: query statuses: %w", err)
@@ -524,7 +573,7 @@ func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
 			last  sql.NullInt64
 			since int64
 		)
-		if err := rows.Scan(&ts.Repo, &ts.Suite, &ts.Key, &ts.Classname, &ts.Name, &ts.File, &ts.Variant, &state,
+		if err := rows.Scan(&ts.TestID, &ts.Repo, &ts.Suite, &ts.Key, &ts.Classname, &ts.Name, &ts.File, &ts.Variant, &state,
 			&ts.Status.Score, &ts.Rank, &ts.Runs, &ts.RedRuns, &ts.Commits, &ts.MixedCommits, &ts.Flips,
 			&last, &since, &ts.LastFailure); err != nil {
 			return nil, fmt.Errorf("store: scan status: %w", err)

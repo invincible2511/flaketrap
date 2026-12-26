@@ -1,0 +1,257 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/invincible2511/flaketrap/internal/junit"
+	"github.com/invincible2511/flaketrap/internal/score"
+)
+
+func setState(t *testing.T, s *Store, key, variant string, st score.State) {
+	t.Helper()
+	id, err := s.FindTest(context.Background(), TestRef{Suite: "api", Key: "c::" + key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO test_status (test_id, variant, state, score, rank, runs, red_runs, commits,
+		mixed_commits, flips, since, updated_at) VALUES (?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+		ON CONFLICT (test_id, variant) DO UPDATE SET state = excluded.state`, id, variant, string(st)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTokens(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if _, _, err := s.CreateToken(ctx, "ci", ScopeIngest, "", t0); err == nil {
+		t.Fatal("ingest token without repo accepted")
+	}
+	if _, _, err := s.CreateToken(ctx, "x", "root", "", t0); err == nil {
+		t.Fatal("unknown scope accepted")
+	}
+	secret, tok, err := s.CreateToken(ctx, "ci", ScopeIngest, "o/r", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(secret, "ft_") || len(secret) != 67 {
+		t.Fatalf("secret = %q", secret)
+	}
+	var stored string
+	if err := s.db.QueryRow(`SELECT hash FROM tokens WHERE id = ?`, tok.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stored, secret[3:]) {
+		t.Fatal("secret stored in clear")
+	}
+	got, err := s.VerifyToken(ctx, secret, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != tok.ID || got.Scope != ScopeIngest || got.Repo != "o/r" || got.LastUsedAt.IsZero() {
+		t.Fatalf("verify = %+v", got)
+	}
+	for _, bad := range []string{"", "ft_", secret + "x", strings.TrimPrefix(secret, "ft_")} {
+		if _, err := s.VerifyToken(ctx, bad, t0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("VerifyToken(%q) err = %v", bad, err)
+		}
+	}
+	if err := s.RevokeToken(ctx, tok.ID, t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyToken(ctx, secret, t0.Add(3*time.Hour)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoked token verified: %v", err)
+	}
+	if err := s.RevokeToken(ctx, 999, t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoke missing err = %v", err)
+	}
+	list, err := s.Tokens(ctx)
+	if err != nil || len(list) != 1 || list[0].RevokedAt.IsZero() {
+		t.Fatalf("tokens = %+v, %v", list, err)
+	}
+}
+
+func TestQuarantineLifecycle(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if _, err := s.Ingest(ctx, run(1, "s1"), []junit.Result{
+		res("a", junit.Failed, 1, 1, "boom"), res("b", junit.Passed, 1, 0, ""), res("c", junit.Failed, 1, 1, "x"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ref := func(k string) TestRef { return TestRef{Suite: "api", Key: "c::" + k} }
+	if err := s.Quarantine(ctx, QuarantineRequest{TestRef: ref("missing")}, t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing test err = %v", err)
+	}
+	if err := s.Quarantine(ctx, QuarantineRequest{TestRef: ref("a"), Mode: "delete"}, t0); err == nil {
+		t.Fatal("bad mode accepted")
+	}
+	if err := s.Quarantine(ctx, QuarantineRequest{TestRef: ref("a"), Reason: "flaky lock", Owner: "@db", Actor: "me"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Quarantine(ctx, QuarantineRequest{TestRef: ref("b"), ExpiresAt: t0.Add(time.Hour), Actor: "me"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Quarantine(ctx, QuarantineRequest{TestRef: ref("c"), Actor: "me"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	setState(t, s, "c", "", score.Broken)
+
+	list, err := s.QuarantineList(ctx, QuarantineFilter{Suite: "api"}, t0.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].Key != "c::a" || list[1].Key != "c::c" {
+		t.Fatalf("expired entry listed or order wrong: %+v", list)
+	}
+	if list[0].Mode != ModeMute || list[0].Source != SourceManual || list[0].Reason != "flaky lock" || !list[0].Muted() {
+		t.Fatalf("entry a = %+v", list[0])
+	}
+	if list[1].State != score.Broken || list[1].Muted() {
+		t.Fatalf("BROKEN test still muted: %+v", list[1])
+	}
+	all, _ := s.QuarantineList(ctx, QuarantineFilter{Expired: true}, t0.Add(2*time.Hour))
+	if len(all) != 3 {
+		t.Fatalf("with expired: %d entries", len(all))
+	}
+
+	sum, err := s.RunSummary(ctx, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.Tests) != 2 || !sum.Tests[0].Muted() || sum.Tests[1].Muted() || sum.Tests[0].Message != "boom" {
+		t.Fatalf("summary = %+v", sum.Tests)
+	}
+
+	if err := s.Unquarantine(ctx, ref("a"), "me", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unquarantine(ctx, ref("a"), "me", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second unquarantine err = %v", err)
+	}
+	if n := count(t, s, "audit_events"); n != 4 {
+		t.Fatalf("audit events = %d, want 4", n)
+	}
+}
+
+func TestFindTestNeedsRepoWhenAmbiguous(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for i, repo := range []string{"o/one", "o/two"} {
+		r := run(i, "s")
+		r.Repo = repo
+		if _, err := s.Ingest(ctx, r, []junit.Result{res("a", junit.Passed, 1, 0, "")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.FindTest(ctx, TestRef{Suite: "api", Key: "c::a"}); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("ambiguous err = %v", err)
+	}
+	if _, err := s.FindTest(ctx, TestRef{Repo: "o/two", Suite: "api", Key: "c::a"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAutoQuarantineCap(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	var rs []junit.Result
+	for i := range 100 {
+		rs = append(rs, res(fmt.Sprintf("t%03d", i), junit.Passed, 1, 0, ""))
+	}
+	if _, err := s.Ingest(ctx, run(1, "s1"), rs); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rs {
+		setState(t, s, r.Name, "", score.Healthy)
+	}
+	setState(t, s, "t001", "", score.Flaky)
+	setState(t, s, "t002", "linux", score.Flaky)
+	setState(t, s, "t003", "", score.Flaky)
+	setState(t, s, "t003", "linux", score.Broken)
+
+	cfg := DefaultAutoQuarantine()
+	got, err := s.AutoQuarantine(ctx, cfg, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 2 || len(got.OverLimit) != 0 {
+		t.Fatalf("first pass = %+v, want 2 added (BROKEN t003 skipped)", got)
+	}
+	list, _ := s.QuarantineList(ctx, QuarantineFilter{}, t0)
+	if len(list) != 2 || list[0].Source != SourceAuto || !list[0].ExpiresAt.Equal(t0.Add(cfg.For)) {
+		t.Fatalf("auto entries = %+v", list)
+	}
+
+	setState(t, s, "t004", "", score.Flaky)
+	got, err = s.AutoQuarantine(ctx, cfg, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 0 || len(got.OverLimit) != 1 || got.OverLimit[0] != "o/r/api" {
+		t.Fatalf("over cap = %+v, want suite reported and nothing added", got)
+	}
+}
+
+func TestRescoreRunsTouchesOnlyThatRun(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	protected := ProtectedBranches([]string{"main"})
+	if _, err := s.Ingest(ctx, run(1, "s1"), []junit.Result{res("a", junit.Passed, 1, 0, "")}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Ingest(ctx, run(2, "s2"), []junit.Result{res("b", junit.Passed, 1, 0, "")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.RescoreRuns(ctx, []int64{second.RunID}, t0.Add(3*time.Hour), score.DefaultConfig(), protected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("rescored %d statuses, want 1", n)
+	}
+	rows, _ := s.Statuses(ctx, Filter{})
+	if len(rows) != 1 || rows[0].Key != "c::b" || rows[0].TestID == 0 {
+		t.Fatalf("statuses = %+v", rows)
+	}
+	if n, _ := s.RescoreRuns(ctx, nil, t0, score.DefaultConfig(), protected); n != 0 {
+		t.Fatalf("empty run list rescored %d", n)
+	}
+}
+
+func TestTestDetailAndRuns(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for i := range 3 {
+		out, failed := junit.Passed, 0
+		if i == 1 {
+			out, failed = junit.Failed, 1
+		}
+		if _, err := s.Ingest(ctx, run(i, fmt.Sprintf("s%d", i)), []junit.Result{res("a", out, 1, failed, "kaput")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := s.Runs(ctx, RunFilter{Suite: "api", Limit: 2})
+	if err != nil || len(runs) != 2 || runs[0].SHA != "s2" {
+		t.Fatalf("runs = %+v, %v", runs, err)
+	}
+	if _, err := s.RunSummary(ctx, 99, t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing run err = %v", err)
+	}
+	id, _ := s.FindTest(ctx, TestRef{Suite: "api", Key: "c::a"})
+	d, err := s.Test(ctx, id, 10, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.History) != 3 || d.History[0].SHA != "s2" || len(d.Samples) != 1 || d.Samples[0].Message != "kaput" || d.Quarantine != nil {
+		t.Fatalf("detail = %+v", d)
+	}
+	if _, err := s.Test(ctx, 999, 10, t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing test err = %v", err)
+	}
+}
