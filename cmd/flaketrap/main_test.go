@@ -332,3 +332,10 @@ func TestEndToEndGitLabEnv(t *testing.T) {
 		t.Fatalf("commit time = %v, want %v", r.CommitTime, want)
 	}
 }
+
+func TestReportDoesNotEchoStrayToken(t *testing.T) {
+	r := runCLI(t, nil, "report", "x", "-token", "s3cret")
+	if r.code != 2 || !strings.Contains(r.stderr, "takes no arguments, got 3") || strings.Contains(r.stderr, "s3cret") {
+		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
+	}
+}

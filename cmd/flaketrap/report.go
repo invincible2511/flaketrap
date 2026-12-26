@@ -42,7 +42,8 @@ comes from a flaketrap server, which scores in the background.`)
 		return err
 	}
 	if fs.NArg() > 0 {
-		return usagef("report: unexpected arguments %q", fs.Args())
+		// Not echoed: a -token after a stray argument lands here.
+		return usagef("report: takes no arguments, got %d", fs.NArg())
 	}
 	now, err := parseTime("now", *at, a.now().UTC())
 	if err != nil {
