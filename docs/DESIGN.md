@@ -30,7 +30,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 
 ## 3. Scope
 
-**v0.1 (3 weeks):**
+**v0.1 (3 weeks), released as v0.0.1:**
 - JUnit parsing for 9 dialects and a SQLite store.
 - Commands: `ingest`, `serve`, `run` (quarantine wrapper), `quarantine`, `report`.
 - Scoring, a 3-page HTML UI, a GitHub Action with a PR comment and step summary, and GoReleaser.
@@ -169,7 +169,7 @@ tests:
 
 **UI:** a flaky leaderboard, a per-test history strip, and a run view.
 
-**Configuration:** `flaketrap.yaml`, with `FLAKETRAP_*` env overrides.
+**Configuration:** flags, with `FLAKETRAP_DB`, `FLAKETRAP_SERVER`, `FLAKETRAP_TOKEN`, `FLAKETRAP_ADDR` and `FLAKETRAP_PUBLIC_URL` from the environment. A `flaketrap.yaml` file is deferred until flags stop being enough.
 
 **Security:**
 - SHA-256-hashed tokens; ingest tokens are repo-scoped and cannot change quarantine; UI reads need a token or SSO proxy.
@@ -221,6 +221,8 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 3. Mute over skip: runner-agnostic, keeps recovery evidence.
 4. PR comment from the Action: no GitHub credentials on the server.
 5. No stored stdout, plus redaction.
+6. Flags and env only in v0.1, no config file: every setting fits on the `serve` command line, and a file can be added later without breaking anyone.
+7. The first release is v0.0.1: the API and schema may still change, which a 0.0.x version says plainly.
 
 ## 12. Workflow
 

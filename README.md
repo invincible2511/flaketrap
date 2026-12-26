@@ -2,20 +2,17 @@
 
 Self-hosted flaky-test detection and quarantine for any CI system and any test runner.
 
-flaketrap reads the JUnit XML your tests already produce. It keeps per-test history in a database you run yourself, and classifies each test as FLAKY, BROKEN, HEALTHY, NEW or INACTIVE (no recent runs). A flake is a commit where the same test both failed and passed, or a test that keeps flipping on a protected branch. A test that fails every time is BROKEN, not flaky. The design is in [docs/DESIGN.md](docs/DESIGN.md).
+flaketrap reads the JUnit XML your tests already produce. It keeps per-test history in a database you run yourself, and classifies each test as FLAKY, BROKEN, HEALTHY, NEW or INACTIVE (no recent runs). A flake is a commit where the same test both failed and passed, or a test that keeps flipping on a protected branch. A test that fails every time is BROKEN, not flaky. Quarantined flaky tests keep running, but their failures stop breaking the build. The design is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Status
 
-Early development. Nothing is released yet, and the commands and database schema may change.
-
-Working today:
+Pre-release. The first release will be v0.0.1; until then build from source. Commands, the API and the database schema may still change.
 
 - JUnit parsing for Go (gotestsum, go-junit-report), pytest, Jest, Vitest, Maven Surefire, Gradle, RSpec, .NET and Playwright, and for Cypress through mocha-junit-reporter. Retries are folded into one result per test.
-- A SQLite store, the scoring engine, and three commands: `ingest`, `report` and `analyze`.
+- A single binary with a SQLite store: `serve` (HTTP API, web UI, background scoring), `run` (quarantine wrapper), `ingest`, `report`, `quarantine`, `token`, `migrate`, `analyze` and `version`. Every command takes `-h`, and so does every subcommand (`flaketrap quarantine add -h`).
+- A GitHub Action that runs your tests through `flaketrap run`, uploads the results, and comments on the pull request.
 
-Planned for v0.1: a server with an HTTP API and a small web UI, a `run` wrapper that mutes quarantined tests, quarantine export for each runner, a GitHub Action, and release builds.
-
-## Usage
+## Quick start
 
 Build from source (Go 1.25 or later; no C compiler needed):
 
@@ -23,26 +20,113 @@ Build from source (Go 1.25 or later; no C compiler needed):
 go build -o flaketrap ./cmd/flaketrap
 ```
 
-Store the reports of each CI run. On GitHub Actions the SHA, branch, pull request and run are read from the environment.
+### Run the server
 
 ```sh
-flaketrap ingest -db flaketrap.db -suite api -variant linux 'reports/**/*.xml'
+flaketrap token create -db /data/flaketrap.db -scope admin            # for you
+flaketrap token create -db /data/flaketrap.db -scope read             # for the web UI
+flaketrap token create -db /data/flaketrap.db -scope ingest -repo acme/api   # for CI
+flaketrap serve -db /data/flaketrap.db -addr :8080
 ```
 
-List flaky and broken tests with their evidence:
+Each token is printed once and stored only as a SHA-256 hash; `flaketrap token list` shows them and `flaketrap token revoke ID` disables one. Ingest tokens upload runs and read the quarantine list of one repository; read tokens see everything; admin tokens can also change quarantine. Sign in to the UI at `/` with a read or admin token, or start the server with `-open-ui` when it sits behind an SSO proxy. Put TLS in front of the server; tokens travel in headers and cookies.
+
+The server scores new uploads every minute and every test once an hour, deletes raw results after 30 days, and exposes `/healthz` and Prometheus `/metrics`. `-auto-quarantine` quarantines FLAKY tests for 28 days, at most 2% of a suite or 50 tests; above that it logs a warning instead, because so many flakes point to a systemic problem. Run `flaketrap serve -h` for every flag.
+
+A container image will be published with the first release at `ghcr.io/invincible2511/flaketrap`. It runs `serve` as a nonroot user and keeps the database in `/home/nonroot`, so mount a volume there: `docker run -v flaketrap:/home/nonroot -p 8080:8080 ghcr.io/invincible2511/flaketrap:0.0.1`. Create tokens with `docker exec <container> /flaketrap token create ...`.
+
+### Use it from GitHub Actions
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write   # for the comment
+    steps:
+      - uses: actions/checkout@v4
+      - uses: invincible2511/flaketrap/action@v0.0.1   # pin to a commit SHA in practice
+        with:
+          suite: api
+          junit: reports/*.xml
+          command: go run gotest.tools/gotestsum@latest --junitfile reports/unit.xml ./...
+          server-url: https://flaketrap.example.com
+          token: ${{ secrets.FLAKETRAP_TOKEN }}
+```
+
+The action downloads the release binary, checks it against the release's `checksums.txt` and its GitHub build attestation, runs the command, uploads the reports, writes a summary to the job page and keeps one comment per suite and variant up to date on the pull request. Without `server-url` it still mutes failures listed in the committed `.flaketrap/quarantine.yaml`, but posts no report.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `suite` | required | Test suite name. |
+| `junit` | required | Glob of the JUnit reports the tests write. |
+| `command` | empty | Test command, run through `flaketrap run`. Leave empty to upload reports from an earlier step; that needs `server-url`. |
+| `server-url`, `token` | empty | Your server and an ingest token for this repository, from a secret. |
+| `variant` | empty | Matrix axis such as `linux`; scored and reported separately. |
+| `quarantine-file` | `.flaketrap/quarantine.yaml` | Used when the server cannot be reached. |
+| `public-url` | `server-url` | UI address for links in the report. |
+| `comment` | `true` | Comment on the pull request. |
+| `github-token` | `github.token` | Used for the comment and the attestation check. |
+| `version` | `0.0.1` | Release to download. |
+| `verify-provenance` | `true` | Check the build attestation of the download. |
+| `binary` | empty | Use this binary instead of downloading one. |
+| `working-directory` | `.` | Where to run. |
+
+Outputs: `exit-code` (the status after quarantine) and `run-id` (the stored run). The step fails when `exit-code` is not 0.
+
+### Any other CI
+
+Wrap the test command:
 
 ```sh
-flaketrap report -db flaketrap.db
-flaketrap report -db flaketrap.db -format json -state all
+export FLAKETRAP_SERVER=https://flaketrap.example.com FLAKETRAP_TOKEN=ft_...
+flaketrap run -suite api -junit 'reports/*.xml' -ingest -sha "$SHA" -branch "$BRANCH" -- make test
 ```
 
-Score a folder of downloaded reports without a database. Each subfolder is one run:
+`run` keeps the command's exit status. It exits 0 instead only when the command failed, the JUnit reports written by this run all parsed, and every failing test is quarantined. A BROKEN test, a build error or a crash with no failing test case always keeps the failure. If the server cannot be reached, `run` uses the committed `.flaketrap/quarantine.yaml`; with neither, the failure stands.
+
+On GitHub Actions the repository, SHA, branch, pull request, run ID, job and attempt are read from the environment. Elsewhere, pass `-repo`, `-sha`, `-branch`, `-pr`, `-run-id`, `-job` and `-attempt`. Always pass `-repo` when one server holds several repositories with the same suite name.
+
+## Quarantine
 
 ```sh
-flaketrap analyze artifacts/
+flaketrap quarantine add -suite api -key 'example.com/api/store::TestLock/slow_path' -reason 'lock race' -owner @storage
+flaketrap quarantine list
+flaketrap quarantine rm -suite api -key 'example.com/api/store::TestLock/slow_path'
+flaketrap quarantine export -suite api -o .flaketrap/quarantine.yaml
 ```
 
-Run `flaketrap <command> -h` for every flag. Runs on `main` and `master` count as protected; change that with `-protected 'main,release/*'`. Pull request runs never are.
+These commands work on the local `flaketrap.db` (or `-db PATH`). Add `-server URL` and `-token` (or set `FLAKETRAP_SERVER` and `FLAKETRAP_TOKEN`) to work against a server; `add` and `rm` then need an admin token. Keys are what `report` prints. Entries expire after 28 days unless you pass `-days`.
+
+Quarantine mutes by default: the test still runs, so flaketrap sees when it recovers. For tests too slow or costly to run, quarantine them with `-mode skip` and export skip arguments for your runner:
+
+```sh
+flaketrap quarantine export -suite api -format go-skip      # go test -skip '...' ./pkg
+flaketrap quarantine export -suite api -format pytest       # --deselect lines
+flaketrap quarantine export -suite api -format jest         # -t with a negative lookahead (also vitest)
+flaketrap quarantine export -suite api -format playwright   # --grep-invert
+flaketrap quarantine export -suite api -format surefire     # -Dsurefire.excludesFile contents
+flaketrap quarantine export -suite api -format gradle       # filter { excludeTestsMatching(...) }
+flaketrap quarantine export -suite api -format dotnet       # --filter "FullyQualifiedName!=..."
+flaketrap quarantine export -suite api -format rspec        # filter_run_excluding snippet
+```
+
+Add `-all` to include tests quarantined in mute mode. BROKEN tests are never muted or exported.
+
+## Reports
+
+```sh
+flaketrap report                                   # FLAKY and BROKEN tests with their evidence
+flaketrap report -state all -format json
+flaketrap report -run 42 -format markdown          # one run, as posted on pull requests
+```
+
+`report` reads a local database, or a server with `-server`.
+
+Without a server, store each run locally with `flaketrap ingest -db flaketrap.db -suite api 'reports/*.xml'`, or score a folder of downloaded reports with `flaketrap analyze artifacts/`. Each subfolder (or loose XML file) is one run; a `flaketrap-run.json` in a subfolder gives that run's `sha`, `branch`, `pr`, `time` and `variant`, which flaketrap needs to see a commit that both failed and passed.
+
+Runs on `main` and `master` count as protected; change that with `-protected 'main,release/*'`. Pull request runs never are.
 
 ### Make retries visible
 
@@ -53,6 +137,23 @@ A test that fails and then passes on retry is the strongest sign of a flake. fla
 - Maven Surefire (`rerunFailingTestsCount`), gotestsum (`--rerun-fails`) and Vitest (`retry`) need no change.
 - Jest (`jest.retryTimes`), pytest-rerunfailures, rspec-retry and Cypress retries leave no trace in the XML. Rerun the failed CI job instead, which tests the same commit again, and ingest each attempt; flaketrap counts a pass and a failure on one SHA as a mixed commit.
 
+## Security model
+
+- Tokens are random 256-bit secrets, stored as SHA-256 hashes and sent as `Authorization: Bearer` headers. The UI keeps the token in an `HttpOnly`, `SameSite=Strict` cookie; serve it over HTTPS.
+- An ingest token can write history for its own repository, and that history decides what is FLAKY. Treat it like a deploy key: keep it in a CI secret. `flaketrap run` removes `FLAKETRAP_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` from the test command's environment so test code cannot read them. With `-auto-quarantine` on, someone holding an ingest token could make a test look flaky and get it muted, so leave it off if you do not trust every holder.
+- Uploads are limited to 50 MB compressed, 500 MB decompressed and 200,000 test cases. Failure messages are cut to 4 KB and common secrets (GitHub, AWS, JWT, bearer tokens) are redacted before storage; add patterns with `-redact`. Standard output is never stored.
+
+## Verify a release
+
+Release checksums are signed with keyless cosign:
+
+```sh
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity-regexp '^https://github.com/invincible2511/flaketrap/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+```
+
 ## Development
 
 ```sh
@@ -61,7 +162,7 @@ go test ./...
 go test ./internal/junit -run TestGolden -update   # refresh parser golden files
 ```
 
-`testdata/README.md` explains how each JUnit fixture was produced.
+`testdata/README.md` explains how each JUnit fixture was produced. The `fixtures` workflow regenerates the reports of the sample projects in `fixtures/`.
 
 ## License
 
