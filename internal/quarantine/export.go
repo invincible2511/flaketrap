@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/invincible2511/flaketrap/internal/store"
 )
@@ -251,24 +252,46 @@ func javaMethod(name string) string {
 	return name
 }
 
+// isJavaIdent reports whether s can be a method name. Gradle reports a
+// JUnit 5 display name ("[1] 1, 2, 3", "handles café input") instead of
+// the method, and no filter can select a test by that.
+func isJavaIdent(s string) bool {
+	for i, r := range s {
+		if !(r == '_' || r == '$' || unicode.IsLetter(r) || i > 0 && unicode.IsDigit(r)) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// javaTargets splits entries into class+sep+method names and comments for
+// the ones reported only by display name.
+func javaTargets(entries []store.QuarantineEntry, sep, comment string) (names, skipped []string) {
+	for _, e := range entries {
+		m := javaMethod(e.Name)
+		if !isJavaIdent(m) {
+			skipped = append(skipped, comment+" cannot skip "+e.Classname+" "+e.Name+": reported by display name; keep it in mute mode")
+			continue
+		}
+		names = append(names, e.Classname+sep+m)
+	}
+	sort.Strings(names)
+	sort.Strings(skipped)
+	return dedupe(names), skipped
+}
+
 // surefire writes an excludes file for -Dsurefire.excludesFile.
 func surefire(entries []store.QuarantineEntry) []string {
-	var out []string
-	for _, e := range entries {
-		out = append(out, e.Classname+"#"+javaMethod(e.Name))
-	}
-	sort.Strings(out)
-	return append([]string{"# mvn test -Dsurefire.excludesFile=.flaketrap/surefire-excludes.txt (Surefire 3.0.0-M6 or later)"}, dedupe(out)...)
+	names, skipped := javaTargets(entries, "#", "#")
+	out := append([]string{"# mvn test -Dsurefire.excludesFile=.flaketrap/surefire-excludes.txt (Surefire 3.0.0-M6 or later)"}, skipped...)
+	return append(out, names...)
 }
 
 func gradle(entries []store.QuarantineEntry) []string {
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Classname+"."+javaMethod(e.Name))
-	}
-	sort.Strings(names)
-	out := []string{"tasks.test {", "    filter {"}
-	for _, n := range dedupe(names) {
+	names, skipped := javaTargets(entries, ".", "//")
+	out := append([]string{}, skipped...)
+	out = append(out, "tasks.test {", "    filter {")
+	for _, n := range names {
 		// Kotlin and Groovy both interpolate "$", which nested Java
 		// classes contain.
 		esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`).Replace(n)

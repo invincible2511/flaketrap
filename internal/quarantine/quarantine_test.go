@@ -166,3 +166,17 @@ func TestExportEscapes(t *testing.T) {
 		t.Errorf("go-skip = %q", got)
 	}
 }
+
+func TestJavaDisplayNamesAreNotExported(t *testing.T) {
+	es := []store.QuarantineEntry{entry("sample.BasicsTest", "[1] 1, 2, 3", ""), entry("sample.BasicsTest", "handles café input", ""), entry("sample.RetryTest", "flaky()", "")}
+	got := export(t, "gradle", es...)
+	want := "// cannot skip sample.BasicsTest [1] 1, 2, 3: reported by display name; keep it in mute mode\n" +
+		"// cannot skip sample.BasicsTest handles café input: reported by display name; keep it in mute mode\n" +
+		"tasks.test {\n    filter {\n        excludeTestsMatching(\"sample.RetryTest.flaky\")\n    }\n}\n"
+	if got != want {
+		t.Errorf("gradle =\n%s\nwant\n%s", got, want)
+	}
+	if got := export(t, "surefire", es...); !strings.Contains(got, "sample.RetryTest#flaky\n") || strings.Contains(got, "sample.BasicsTest#\n") {
+		t.Errorf("surefire =\n%s", got)
+	}
+}
