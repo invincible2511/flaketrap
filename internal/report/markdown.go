@@ -92,6 +92,8 @@ func WriteRun(w io.Writer, format string, sum store.RunSummary, opt RunOptions) 
 	return fmt.Errorf("report: unknown format %q (want text, json, markdown or github-check)", format)
 }
 
+const pendingNote = "The server has not scored this run yet, so states may be out of date."
+
 type runCounts struct {
 	failed, muted, broken, retried int
 }
@@ -136,6 +138,9 @@ func writeRunText(w io.Writer, sum store.RunSummary) error {
 		fmt.Fprintf(w, ", %s", r.Variant)
 	}
 	fmt.Fprintf(w, "): %d tests, %d failed, %d quarantined, %d passed on retry\n", r.Total, c.failed, c.muted, c.retried)
+	if sum.Pending {
+		fmt.Fprintln(w, "  "+pendingNote)
+	}
 	for _, t := range sum.Tests {
 		outcome := "FAILED "
 		if t.Outcome != "failed" {
@@ -175,6 +180,9 @@ func writeRunMarkdown(w io.Writer, sum store.RunSummary, opt RunOptions) error {
 	b.WriteString(".\n\n")
 	if r.InfraExcluded {
 		b.WriteString("80% or more of the tests failed, so this run is treated as an infrastructure failure and is not scored.\n\n")
+	}
+	if sum.Pending {
+		b.WriteString(pendingNote + "\n\n")
 	}
 	switch {
 	case c.failed == 0 && c.retried == 0:

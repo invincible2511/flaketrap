@@ -9,7 +9,7 @@
 <body>
 <header class="top">
   <a class="brand" href="/">flaketrap</a>
-  {{if .LoggedIn}}<form method="post" action="/logout"><button class="link">Sign out</button></form>{{end}}
+  {{if .LoggedIn}}<form method="post" action="/logout"><button class="link">Sign out</button></form>{{else if .Open}}<a href="/login">Sign in</a>{{end}}
 </header>
 <main>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}

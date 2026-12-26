@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -378,5 +380,36 @@ func TestReportGitHubCheck(t *testing.T) {
 		if r := runCLI(t, nil, append([]string{"report", "-db", db}, args...)...); r.code != exitUsage {
 			t.Errorf("report %v: code %d", args, r.code)
 		}
+	}
+}
+
+func TestReportWaitsForAPendingRun(t *testing.T) {
+	calls := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		fmt.Fprintf(w, `{"run":{"id":1,"suite":"api"},"tests":[],"pending":%t}`, calls < 2)
+	}))
+	defer ts.Close()
+	r := runCLI(t, nil, "report", "-server", ts.URL, "-run", "1", "-wait", "0")
+	if r.code != exitOK || calls != 1 || !strings.Contains(r.stdout, "not scored this run yet") {
+		t.Fatalf("-wait 0: %d calls, %+v", calls, r)
+	}
+	calls = 0
+	r = runCLI(t, nil, "report", "-server", ts.URL, "-run", "1")
+	if r.code != exitOK || calls != 2 || strings.Contains(r.stdout, "not scored this run yet") {
+		t.Fatalf("default wait: %d calls, %+v", calls, r)
+	}
+}
+
+func TestTokenSignout(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "ft.db")
+	if r := runCLI(t, nil, "token", "create", "-db", db, "-scope", "read"); r.code != exitOK {
+		t.Fatalf("create: %+v", r)
+	}
+	if r := runCLI(t, nil, "token", "signout", "-db", db, "1"); r.code != exitOK || !strings.Contains(r.stdout, "signed out") {
+		t.Fatalf("signout: %+v", r)
+	}
+	if r := runCLI(t, nil, "token", "signout", "-db", db, "9"); r.code != exitError {
+		t.Fatalf("unknown token: %+v", r)
 	}
 }

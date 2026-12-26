@@ -236,14 +236,17 @@ func (s *Server) runSummary(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	if fresh, err := s.freshen(r.Context(), id); err != nil {
-		s.internalError(w, err)
-		return
-	} else if fresh {
+	if s.isPending(id) {
+		pending, err := s.freshen(r.Context(), id)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
 		if sum, err = s.st.RunSummary(r.Context(), id, s.cfg.Now()); err != nil {
 			s.internalError(w, err)
 			return
 		}
+		sum.Pending = pending
 	}
 	if sum.Tests == nil {
 		sum.Tests = []store.RunTest{}
@@ -295,10 +298,13 @@ func (s *Server) listQuarantine(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The run wrapper asks right after uploading; decide on states that
-	// include that upload.
-	if err := s.scorePending(r.Context()); err != nil {
+	// include that upload. Behind a long full rescore, the last states beat
+	// a client timeout, which would fail the build.
+	if scored, err := s.tryScore(r.Context(), quarantineWait, s.pendingRuns); err != nil {
 		s.internalError(w, err)
 		return
+	} else if !scored {
+		s.log.Warn("quarantine list served with the states of the last pass; a rescore is still running")
 	}
 	entries, err := s.st.QuarantineList(r.Context(), store.QuarantineFilter{Repo: repo, Suite: suite}, s.cfg.Now())
 	if err != nil {

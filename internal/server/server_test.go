@@ -26,6 +26,7 @@ var now = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 
 type env struct {
 	t      *testing.T
+	db     string
 	st     *store.Store
 	srv    *Server
 	ts     *httptest.Server
@@ -37,7 +38,8 @@ type env struct {
 func newEnv(t *testing.T, mod func(*Config)) *env {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "ft.db"))
+	db := filepath.Join(t.TempDir(), "ft.db")
+	st, err := store.Open(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +54,7 @@ func newEnv(t *testing.T, mod func(*Config)) *env {
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	e := &env{t: t, st: st, srv: srv, ts: ts}
+	e := &env{t: t, db: db, st: st, srv: srv, ts: ts}
 	e.ingest, _, _ = st.CreateToken(ctx, "ci", store.ScopeIngest, "acme/api", now)
 	e.read, _, _ = st.CreateToken(ctx, "ro", store.ScopeRead, "", now)
 	e.admin, _, _ = st.CreateToken(ctx, "root", store.ScopeAdmin, "", now)
@@ -297,12 +299,14 @@ func TestBackgroundRescore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids := e.srv.takeDirty(); len(ids) != 1 || ids[0] != res.RunID {
-		t.Fatalf("dirty = %v", ids)
+	if ids := e.srv.pendingRuns(); len(ids) != 1 || ids[0] != res.RunID {
+		t.Fatalf("pending = %v", ids)
 	}
-	e.srv.markDirty(res.RunID)
 	if err := e.srv.scorePending(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if ids := e.srv.pendingRuns(); len(ids) != 0 {
+		t.Fatalf("still pending after scoring: %v", ids)
 	}
 	tests, err := e.client(e.read).Tests(ctx, "", "api", nil)
 	if err != nil || len(tests) != 2 {

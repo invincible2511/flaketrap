@@ -255,3 +255,69 @@ func TestTestDetailAndRuns(t *testing.T) {
 		t.Fatalf("missing test err = %v", err)
 	}
 }
+
+func TestSessions(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	secret, tok, err := s.CreateToken(ctx, "ro", ScopeRead, "", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, other, _ := s.CreateToken(ctx, "ro2", ScopeAdmin, "", at)
+	var sessions []string
+	for _, id := range []int64{tok.ID, tok.ID, other.ID} {
+		sec, err := s.CreateSession(ctx, id, at, at.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions = append(sessions, sec)
+	}
+	live := func(at time.Time) string {
+		out := ""
+		for _, sec := range sessions {
+			got, err := s.VerifySession(ctx, sec, at)
+			switch {
+			case err == nil:
+				out += got.Name + " "
+			case errors.Is(err, ErrNotFound):
+				out += "- "
+			default:
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	if got := live(at); got != "ro ro ro2 " {
+		t.Fatalf("live = %q", got)
+	}
+	if got := live(at.Add(time.Hour)); got != "- - - " {
+		t.Fatalf("after expiry = %q", got)
+	}
+	if _, err := s.VerifyToken(ctx, sessions[0], at); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("session accepted as a token: %v", err)
+	}
+	if _, err := s.VerifySession(ctx, secret, at); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("token accepted as a session: %v", err)
+	}
+	if err := s.EndSession(ctx, sessions[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := live(at); got != "- ro ro2 " {
+		t.Fatalf("after sign-out = %q", got)
+	}
+	if n, err := s.EndSessions(ctx, tok.ID); err != nil || n != 1 {
+		t.Fatalf("EndSessions = %d, %v", n, err)
+	}
+	if got := live(at); got != "- - ro2 " {
+		t.Fatalf("after signing the token out = %q", got)
+	}
+	if _, err := s.EndSessions(ctx, 99); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown token: %v", err)
+	}
+	if err := s.PruneSessions(ctx, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, "sessions"); n != 0 {
+		t.Fatalf("%d sessions after pruning", n)
+	}
+}

@@ -113,6 +113,9 @@ func (t RunTest) Muted() bool { return t.Quarantined != "" && !t.BrokenAnywhere 
 type RunSummary struct {
 	Run   RunInfo   `json:"run"`
 	Tests []RunTest `json:"tests"`
+	// Pending is set by the server while the run waits to be scored, so
+	// states may not include it yet.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // RunSummary returns one run and its failing or retried tests, failures

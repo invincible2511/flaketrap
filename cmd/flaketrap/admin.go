@@ -48,16 +48,19 @@ does this on open; migrate does only that, for deploy scripts.`)
 
 func (a *app) token(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usagef("token: want create, list or revoke")
+		return usagef("token: want create, list, revoke or signout")
 	}
 	sub, rest := args[0], args[1:]
 	fs := a.newFlagSet("token "+sub, `token create -scope ingest|read|admin [-repo OWNER/NAME] [-name NAME]
        flaketrap token list
        flaketrap token revoke ID
+       flaketrap token signout ID
 
 Manages API tokens in the server's database. Ingest tokens upload runs and
 read the quarantine list of one repository; read tokens see everything;
-admin tokens can also change quarantine. A new token is printed once.`)
+admin tokens can also change quarantine. A new token is printed once.
+revoke disables a token and signs out every browser that used it; signout
+only does the latter.`)
 	db := a.dbFlag(fs)
 	if isHelp(sub) {
 		fs.Usage()
@@ -73,9 +76,9 @@ admin tokens can also change quarantine. A new token is printed once.`)
 		return err
 	}
 	switch sub {
-	case "create", "list", "revoke":
+	case "create", "list", "revoke", "signout":
 	default:
-		return usagef("token: unknown subcommand %q (want create, list or revoke)", sub)
+		return usagef("token: unknown subcommand %q (want create, list, revoke or signout)", sub)
 	}
 	st, err := store.Open(ctx, *db)
 	if err != nil {
@@ -105,13 +108,20 @@ admin tokens can also change quarantine. A new token is printed once.`)
 				day(t.CreatedAt), day(t.LastUsedAt), day(t.RevokedAt))
 		}
 		return tw.Flush()
-	case "revoke":
+	case "revoke", "signout":
 		if fs.NArg() != 1 {
-			return usagef("token revoke: want one token ID")
+			return usagef("token %s: want one token ID", sub)
 		}
 		id, err := strconv.ParseInt(fs.Arg(0), 10, 64)
 		if err != nil {
-			return usagef("token revoke: bad ID %q", fs.Arg(0))
+			return usagef("token %s: bad ID %q", sub, fs.Arg(0))
+		}
+		if sub == "signout" {
+			if _, err := st.EndSessions(ctx, id); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.stdout, "every browser using token %d is signed out\n", id)
+			return nil
 		}
 		if err := st.RevokeToken(ctx, id, a.now()); err != nil {
 			return err

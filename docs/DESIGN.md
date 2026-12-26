@@ -73,7 +73,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 - `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp)`
 - `test_status(test_id, variant, state, score, mixed_commits, flips, since)`
 - `quarantine(test_id, mode, source, reason, owner, expires_at)`
-- Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events` and `tokens`.
+- Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events`, `tokens`, `sessions` (one per UI sign-in) and `notifications_sent`.
 
 **Retries are attempts on one result.** Surefire `flakyFailure`/`flakyError` means passed after failing; `rerunFailure`/`rerunError` means failed every attempt [11]. Gradle `mergeReruns` [12] and Playwright `includeRetries` [13] emit the same. Jest, pytest-rerunfailures, rspec-retry, Cypress and Playwright's default reporter leave retries out of the XML, so the docs recommend `includeRetries` for Playwright and CI job reruns on the same SHA for the others. Repeated `<testcase>` elements with one identity (Gradle test-retry, `gotestsum --rerun-fails` [14]) are grouped in order. A new `ci_attempt` on the same SHA adds evidence for that commit.
 
@@ -164,7 +164,7 @@ tests:
 
 **API (`/api/v1`):**
 - `POST uploads`: gzip multipart, returns 202. Idempotent on `ci_run_id/job/attempt`.
-- `GET runs/{id}/summary`
+- `GET runs/{id}/summary`: `pending` is true while a longer rescore keeps the run from being scored; the server answers within about 2 seconds instead of waiting for it.
 - `GET|POST|DELETE quarantine`
 - `GET tests?state=flaky`
 - `/healthz`, `/metrics`
@@ -174,10 +174,11 @@ tests:
 **Configuration:** flags, with `FLAKETRAP_DB`, `FLAKETRAP_SERVER`, `FLAKETRAP_TOKEN`, `FLAKETRAP_ADDR` and `FLAKETRAP_PUBLIC_URL` from the environment. A `flaketrap.yaml` file is deferred until flags stop being enough.
 
 **Security:**
-- SHA-256-hashed tokens; ingest tokens are repo-scoped and cannot change quarantine; UI reads need a token or SSO proxy.
+- SHA-256-hashed tokens; ingest tokens are repo-scoped and cannot change quarantine; UI reads need a session or SSO proxy, and UI changes need an admin session.
 - Limits: 50 MB compressed, 500 MB decompressed, 200k cases, XML depth 64; `encoding/xml` expands no external entities (no XXE).
 - Failure messages cut to 4 KB and redacted (GitHub, AWS, JWT, Bearer, custom regexes); per-token rate limits.
-- The Action posts the PR comment with its own `GITHUB_TOKEN`, so the server holds no GitHub credentials.
+- UI sessions have their own hashed secret, end at sign-out, after 30 days or when the token is revoked. Form posts are refused unless `Sec-Fetch-Site` or `Origin` shows the same origin.
+- The Action posts the PR comment and the check run with its own `GITHUB_TOKEN`, so the server holds no GitHub credentials.
 
 ## 8. Testing and layout
 

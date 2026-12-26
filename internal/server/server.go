@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -120,13 +121,17 @@ type Server struct {
 	metrics metrics
 	ui      *ui
 
-	mu    sync.Mutex
-	dirty map[int64]bool // uploaded runs not yet scored
+	mu sync.Mutex
+	// dirty holds uploaded runs until a pass that scored them has finished.
+	dirty map[int64]bool
+	// starting is set until the first full rescore ends: runs uploaded
+	// before a restart are not in dirty.
+	starting bool
 	// overLimit is what the last auto-quarantine pass refused.
 	overLimit []store.SuiteRef
-	// scoreMu serialises rescoring, which writes test_status. Pending runs
-	// are taken out of dirty only while it is held, so a reader that finds
-	// its run no longer pending knows the pass that scored it has finished.
+	// scoreMu serialises rescoring, which writes test_status. A full
+	// rescore can hold it for a long time, so requests take it only through
+	// tryScore.
 	scoreMu sync.Mutex
 	// unrecorded holds, per sink, events that were delivered but could not
 	// be recorded as sent. Only notifyPending uses it.
@@ -172,6 +177,8 @@ func (p principal) canRead(repo string) bool {
 	return p.token.Scope == store.ScopeRead || p.token.Scope == store.ScopeAdmin
 }
 
+func (p principal) isAdmin() bool { return p.token.Scope == store.ScopeAdmin }
+
 func (p principal) actor() string {
 	if p.open {
 		return "ui"
@@ -210,6 +217,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /static/", s.ui.static())
 	mux.Handle("GET /{$}", s.authUI(s.leaderboard))
 	mux.Handle("GET /tests/{id}", s.authUI(s.testPage))
+	mux.Handle("POST /tests/{id}/quarantine", s.authUI(s.adminForm(s.quarantineForm)))
+	mux.Handle("POST /tests/{id}/unquarantine", s.authUI(s.adminForm(s.unquarantineForm)))
 	mux.Handle("GET /runs/{id}", s.authUI(s.runPage))
 	return s.common(mux)
 }
@@ -314,42 +323,68 @@ func (s *Server) markDirty(runID int64) {
 	s.mu.Unlock()
 }
 
-func (s *Server) takeDirty() []int64 {
+func (s *Server) pendingRuns() []int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := make([]int64, 0, len(s.dirty))
-	for id := range s.dirty {
-		ids = append(ids, id)
-	}
-	clear(s.dirty)
-	slices.Sort(ids)
-	return ids
+	return slices.Sorted(maps.Keys(s.dirty))
 }
 
-// freshen scores runID now if it is still waiting for the rescorer, so a
-// summary read right after an upload shows current states. It reports
-// whether it scored anything.
-func (s *Server) freshen(ctx context.Context, runID int64) (bool, error) {
-	s.scoreMu.Lock()
-	defer s.scoreMu.Unlock()
+func (s *Server) isPending(runID int64) bool {
 	s.mu.Lock()
-	pending := s.dirty[runID]
-	delete(s.dirty, runID)
-	s.mu.Unlock()
-	if !pending {
+	defer s.mu.Unlock()
+	return s.dirty[runID] || s.starting
+}
+
+// Requests wait this long for a running pass before they answer with the
+// states of the last one.
+const (
+	summaryWait    = 2 * time.Second
+	quarantineWait = 20 * time.Second
+)
+
+// freshen scores runID now if it waits for the rescorer, so a summary read
+// right after an upload shows current states. It reports whether the run is
+// still pending because another pass is running.
+func (s *Server) freshen(ctx context.Context, runID int64) (pending bool, err error) {
+	if !s.isPending(runID) {
 		return false, nil
 	}
-	return true, s.rescoreLocked(ctx, []int64{runID})
+	_, err = s.tryScore(ctx, summaryWait, func() []int64 {
+		if slices.Contains(s.pendingRuns(), runID) {
+			return []int64{runID}
+		}
+		return nil
+	})
+	return s.isPending(runID), err
+}
+
+// tryScore scores the runs ids returns, unless another pass runs for longer
+// than wait. It reports whether it got its turn.
+func (s *Server) tryScore(ctx context.Context, wait time.Duration, ids func() []int64) (bool, error) {
+	deadline := time.Now().Add(wait)
+	for !s.scoreMu.TryLock() {
+		if time.Now().After(deadline) {
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	defer s.scoreMu.Unlock()
+	return true, s.rescoreLocked(ctx, ids())
 }
 
 // scorePending scores every run waiting for the rescorer.
 func (s *Server) scorePending(ctx context.Context) error {
 	s.scoreMu.Lock()
 	defer s.scoreMu.Unlock()
-	return s.rescoreLocked(ctx, s.takeDirty())
+	return s.rescoreLocked(ctx, s.pendingRuns())
 }
 
-// rescoreLocked scores the tests of ids. The caller holds scoreMu.
+// rescoreLocked scores the tests of ids, which stay pending if it fails.
+// The caller holds scoreMu.
 func (s *Server) rescoreLocked(ctx context.Context, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
@@ -358,12 +393,14 @@ func (s *Server) rescoreLocked(ctx context.Context, ids []int64) error {
 	_, err := s.st.RescoreRuns(ctx, ids, s.cfg.Now(), s.cfg.Score, s.cfg.Protected)
 	s.metrics.observeRescore(time.Since(start), err)
 	if err != nil {
-		// Keep them for the next pass.
-		for _, id := range ids {
-			s.markDirty(id)
-		}
+		return err
 	}
-	return err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		delete(s.dirty, id)
+	}
+	return nil
 }
 
 func (s *Server) fullRescore(ctx context.Context) error {
@@ -396,6 +433,12 @@ func (s *Server) fullRescore(ctx context.Context) error {
 	return nil
 }
 
+func (s *Server) setStarting(v bool) {
+	s.mu.Lock()
+	s.starting = v
+	s.mu.Unlock()
+}
+
 // Run does the background work until ctx is cancelled: scoring new
 // uploads, periodic full rescores with auto-quarantine, notifications, and
 // daily retention.
@@ -406,9 +449,11 @@ func (s *Server) Run(ctx context.Context) {
 	if len(s.cfg.Sinks) > 0 {
 		wg.Go(func() { s.notifyLoop(ctx, scored) })
 	}
+	s.setStarting(true)
 	if err := s.fullRescore(ctx); err != nil && ctx.Err() == nil {
 		s.log.Error("full rescore failed", "err", err)
 	}
+	s.setStarting(false)
 	tick := time.NewTicker(s.cfg.RescoreEvery)
 	defer tick.Stop()
 	lastFull, lastRetain := time.Now(), time.Time{}
@@ -423,6 +468,9 @@ func (s *Server) Run(ctx context.Context) {
 			}
 			if _, err := s.st.PruneSent(ctx, s.cfg.Now().Add(-sentKeep)); err != nil && ctx.Err() == nil {
 				s.log.Error("pruning sent notifications failed", "err", err)
+			}
+			if err := s.st.PruneSessions(ctx, s.cfg.Now()); err != nil && ctx.Err() == nil {
+				s.log.Error("pruning sessions failed", "err", err)
 			}
 		}
 		select {

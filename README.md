@@ -32,7 +32,7 @@ flaketrap token create -db /data/flaketrap.db -scope ingest -repo acme/api   # f
 flaketrap serve -db /data/flaketrap.db -addr :8080
 ```
 
-Each token is printed once and stored only as a SHA-256 hash; `flaketrap token list` shows them and `flaketrap token revoke ID` disables one. Ingest tokens upload runs and read the quarantine list of one repository; read tokens see everything; admin tokens can also change quarantine. Sign in to the UI at `/` with a read or admin token, or start the server with `-open-ui` when it sits behind an SSO proxy. Put TLS in front of the server; tokens travel in headers and cookies.
+Each token is printed once and stored only as a SHA-256 hash; `flaketrap token list` shows them and `flaketrap token revoke ID` disables one and signs out every browser that used it. Ingest tokens upload runs and read the quarantine list of one repository; read tokens see everything; admin tokens can also change quarantine. Sign in to the UI at `/` with a read or admin token, or start the server with `-open-ui` when it sits behind an SSO proxy. Admins can quarantine a test, or take it out, on the test's page; with `-open-ui` they sign in first, so the audit trail has a name. Put TLS in front of the server; tokens travel in headers and cookies.
 
 The server scores new uploads every minute and every test once an hour, deletes raw results after 30 days, and exposes `/healthz` and Prometheus `/metrics`. `-auto-quarantine` quarantines FLAKY tests for 28 days, at most 2% of a suite or 50 tests; above that it logs a warning instead, because so many flakes point to a systemic problem. Run `flaketrap serve -h` for every flag.
 
@@ -124,7 +124,7 @@ flaketrap quarantine rm -suite api -key 'example.com/api/store::TestLock/slow_pa
 flaketrap quarantine export -suite api -o .flaketrap/quarantine.yaml
 ```
 
-These commands work on the local `flaketrap.db` (or `-db PATH`). Add `-server URL` and `-token` (or set `FLAKETRAP_SERVER` and `FLAKETRAP_TOKEN`) to work against a server; `add` and `rm` then need an admin token. Keys are what `report` prints. Entries expire after 28 days unless you pass `-days`.
+These commands work on the local `flaketrap.db` (or `-db PATH`). Add `-server URL` and `-token` (or set `FLAKETRAP_SERVER` and `FLAKETRAP_TOKEN`) to work against a server; `add` and `rm` then need an admin token. Keys are what `report` prints. An admin can do the same on a test's page in the web UI. Entries expire after 28 days unless you pass `-days`.
 
 Quarantine mutes by default: the test still runs, so flaketrap sees when it recovers. For tests too slow or costly to run, quarantine them with `-mode skip` and export skip arguments for your runner:
 
@@ -149,7 +149,7 @@ flaketrap report -state all -format json
 flaketrap report -run 42 -format markdown          # one run, as posted on pull requests
 ```
 
-`report` reads a local database, or a server with `-server`.
+`report` reads a local database, or a server with `-server`. While the server is busy with a longer rescore, `report -run` waits up to `-wait` (default `1m`) for the run to be scored; after that it prints the last known states and says so. In the API such a summary has `"pending": true`.
 
 Without a server, store each run locally with `flaketrap ingest -db flaketrap.db -suite api 'reports/*.xml'`, or score a folder of downloaded reports with `flaketrap analyze artifacts/`. Each subfolder (or loose XML file) is one run; a `flaketrap-run.json` in a subfolder gives that run's `sha`, `branch`, `pr`, `time` and `variant`, which flaketrap needs to see a commit that both failed and passed.
 
@@ -166,7 +166,8 @@ A test that fails and then passes on retry is the strongest sign of a flake. fla
 
 ## Security model
 
-- Tokens are random 256-bit secrets, stored as SHA-256 hashes and sent as `Authorization: Bearer` headers. The UI keeps the token in an `HttpOnly`, `SameSite=Strict` cookie; serve it over HTTPS.
+- Tokens are random 256-bit secrets, stored as SHA-256 hashes and sent as `Authorization: Bearer` headers. Signing in to the UI starts a 30-day session with a secret of its own, also stored hashed, in an `HttpOnly`, `SameSite=Strict` cookie; the browser does not keep the token. Signing out or revoking the token ends it, and `flaketrap token signout ID` ends every session of a token without revoking it. Serve the UI over HTTPS.
+- Quarantine changes in the UI need a session of an admin token and a same-origin request, and each change is recorded in the `audit_events` table with the token's name.
 - An ingest token can write history for its own repository, and that history decides what is FLAKY. Treat it like a deploy key: keep it in a CI secret. `flaketrap run` removes `FLAKETRAP_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` from the test command's environment so test code cannot read them. With `-auto-quarantine` on, someone holding an ingest token could make a test look flaky and get it muted, so leave it off if you do not trust every holder.
 - Uploads are limited to 50 MB compressed, 500 MB decompressed and 200,000 test cases. Failure messages are cut to 4 KB and common secrets (GitHub, AWS, JWT, bearer tokens) are redacted before storage; add patterns with `-redact`. Standard output is never stored.
 

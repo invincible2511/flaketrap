@@ -1,0 +1,279 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/invincible2511/flaketrap/internal/api"
+	"github.com/invincible2511/flaketrap/internal/store"
+)
+
+type browser struct {
+	*env
+	c *http.Client
+}
+
+func (e *env) browser() *browser {
+	jar, _ := cookiejar.New(nil)
+	return &browser{e, &http.Client{Jar: jar}}
+}
+
+func (b *browser) get(path string) (*http.Response, string) {
+	b.t.Helper()
+	resp, err := b.c.Get(b.ts.URL + path)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp, string(body)
+}
+
+func (b *browser) post(path, origin string, form url.Values) (*http.Response, string) {
+	b.t.Helper()
+	req, _ := http.NewRequest("POST", b.ts.URL+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", origin)
+	resp, err := b.c.Do(req)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp, string(body)
+}
+
+func (b *browser) login(token string) {
+	b.t.Helper()
+	if resp, _ := b.post("/login", b.ts.URL, url.Values{"token": {token}, "next": {"/"}}); resp.StatusCode != 200 || resp.Request.URL.Path != "/" {
+		b.t.Fatalf("login: %d %s", resp.StatusCode, resp.Request.URL)
+	}
+}
+
+func (b *browser) session() string {
+	u, _ := url.Parse(b.ts.URL)
+	for _, c := range b.c.Jar.Cookies(u) {
+		if c.Name == cookieName {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+func (b *browser) signedIn() bool {
+	resp, _ := b.get("/")
+	return resp.Request.URL.Path == "/"
+}
+
+func TestSessionEnds(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	b := e.browser()
+	b.login(e.read)
+	secret := b.session()
+	if secret == "" || secret == e.read || strings.Contains(secret, e.read) {
+		t.Fatalf("cookie = %q; want a secret of its own", secret)
+	}
+	if resp, _ := e.do("GET", "/api/v1/tests", secret, nil, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a session works as an API token: %d", resp.StatusCode)
+	}
+	// The v0.0.1 cookie carried the token itself.
+	req, _ := http.NewRequest("GET", e.ts.URL+"/tests/1", nil)
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: e.read})
+	if resp, err := http.DefaultTransport.RoundTrip(req); err != nil || resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("an API token works as a session: %v %v", resp, err)
+	}
+
+	// Another browser with the same token survives a sign-out here.
+	other := e.browser()
+	other.login(e.read)
+	if resp, _ := b.post("/logout", "https://evil.example", nil); resp.StatusCode != http.StatusForbidden || !b.signedIn() {
+		t.Fatalf("cross-site logout: %d", resp.StatusCode)
+	}
+	b.post("/logout", e.ts.URL, nil)
+	if _, err := e.st.VerifySession(ctx, secret, now); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a copied cookie outlives sign-out: %v", err)
+	}
+	if b.signedIn() || !other.signedIn() {
+		t.Fatal("sign-out ended the wrong sessions")
+	}
+
+	toks, _ := e.st.Tokens(ctx)
+	if err := e.st.RevokeToken(ctx, toks[1].ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if other.signedIn() {
+		t.Fatal("session outlives its token")
+	}
+}
+
+func (e *env) uploadOne() int64 {
+	e.t.Helper()
+	res, err := e.client(e.ingest).Upload(context.Background(), api.UploadMeta{Suite: "api"}, []string{writeReport(e.t, reportXML)})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return res.RunID
+}
+
+func (e *env) testPath() string {
+	e.t.Helper()
+	id, err := e.st.FindTest(context.Background(), store.TestRef{Suite: "api", Key: "pkg::TestFlaky"})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return "/tests/" + itoa(id)
+}
+
+func (e *env) quarantined() []store.QuarantineEntry {
+	e.t.Helper()
+	q, err := e.st.QuarantineList(context.Background(), store.QuarantineFilter{Suite: "api"}, now)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return q
+}
+
+func TestQuarantineForm(t *testing.T) {
+	e := newEnv(t, nil)
+	e.uploadOne()
+	page := e.testPath()
+	good := url.Values{"mode": {"mute"}, "reason": {"<b>lock</b>"}, "owner": {"@db"}, "days": {"7"}}
+
+	anon := e.browser()
+	if resp, _ := anon.post(page+"/quarantine", e.ts.URL, good); resp.Request.URL.Path != "/login" || resp.Request.URL.Query().Get("next") != page {
+		t.Fatalf("signed out: %s", resp.Request.URL)
+	}
+	reader := e.browser()
+	reader.login(e.read)
+	if _, body := reader.get(page); strings.Contains(body, "/quarantine\"") {
+		t.Fatal("a reader sees the form")
+	}
+	if resp, _ := reader.post(page+"/quarantine", e.ts.URL, good); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("reader: %d", resp.StatusCode)
+	}
+
+	admin := e.browser()
+	admin.login(e.admin)
+	if _, body := admin.get(page); !strings.Contains(body, `action="`+page+`/quarantine"`) || strings.Contains(body, "/unquarantine") {
+		t.Fatal("an admin does not see the right form")
+	}
+	for _, p := range []string{"/quarantine", "/unquarantine"} {
+		if resp, _ := admin.post(page+p, "https://evil.example", good); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("cross-site %s: %d", p, resp.StatusCode)
+		}
+	}
+	for field, bad := range map[string]string{"mode": "nuke", "days": "0", "reason": strings.Repeat("x", 501), "owner": strings.Repeat("x", 101)} {
+		form := url.Values{"mode": {"skip"}, "reason": {"keep this"}, "owner": {"me"}, "days": {"9"}}
+		form.Set(field, bad)
+		resp, body := admin.post(page+"/quarantine", e.ts.URL, form)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, `role="alert"`) || field != "reason" && !strings.Contains(body, "keep this") {
+			t.Errorf("bad %s: %d, input kept: %v", field, resp.StatusCode, strings.Contains(body, "keep this"))
+		}
+	}
+	if q := e.quarantined(); len(q) != 0 {
+		t.Fatalf("refused forms changed quarantine: %+v", q)
+	}
+
+	resp, body := admin.post(page+"/quarantine", e.ts.URL, good)
+	if resp.StatusCode != 200 || resp.Request.URL.Path != page || strings.Contains(body, "<b>lock") || !strings.Contains(body, "/unquarantine") {
+		t.Fatalf("quarantine: %d %s", resp.StatusCode, resp.Request.URL)
+	}
+	q := e.quarantined()
+	if len(q) != 1 || q[0].Reason != "<b>lock</b>" || q[0].Owner != "@db" || q[0].Source != "manual" || !q[0].ExpiresAt.Equal(now.AddDate(0, 0, 7)) {
+		t.Fatalf("entry = %+v", q)
+	}
+	for range 2 { // the second one finds nothing to remove
+		if resp, _ := admin.post(page+"/unquarantine", e.ts.URL, nil); resp.StatusCode != 200 || resp.Request.URL.Path != page {
+			t.Fatalf("unquarantine: %d %s", resp.StatusCode, resp.Request.URL)
+		}
+	}
+	if len(e.quarantined()) != 0 {
+		t.Fatal("still quarantined")
+	}
+	if resp, _ := admin.post("/tests/999/quarantine", e.ts.URL, good); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown test: %d", resp.StatusCode)
+	}
+	db, err := sql.Open("sqlite", e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var audit string
+	if err := db.QueryRow(`SELECT group_concat(actor || ' ' || action, ', ') FROM (SELECT * FROM audit_events ORDER BY id)`).Scan(&audit); err != nil ||
+		audit != "token:3:root quarantine, token:3:root unquarantine" {
+		t.Fatalf("audit = %q, %v", audit, err)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestOpenUICannotQuarantineWithoutSigningIn(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.OpenUI = true })
+	e.uploadOne()
+	page := e.testPath()
+	form := url.Values{"mode": {"mute"}, "days": {"7"}}
+	b := e.browser()
+	if resp, _ := b.post(page+"/quarantine", e.ts.URL, form); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("open UI changed quarantine: %d", resp.StatusCode)
+	}
+	b.login(e.admin)
+	if resp, _ := b.post(page+"/quarantine", e.ts.URL, form); resp.StatusCode != 200 || len(e.quarantined()) != 1 {
+		t.Fatalf("signed-in admin: %d", resp.StatusCode)
+	}
+}
+
+func TestSummaryDoesNotWaitForAFullRescore(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	run := e.uploadOne()
+	b := e.browser()
+	b.login(e.read)
+
+	e.srv.scoreMu.Lock() // a full rescore is running
+	start := time.Now()
+	sum, err := e.client(e.ingest).RunSummary(ctx, run)
+	if err != nil || !sum.Pending || len(sum.Tests) != 1 || sum.Tests[0].State != "" {
+		t.Errorf("summary during a rescore = %+v, %v", sum, err)
+	}
+	if _, body := b.get("/runs/" + itoa(run)); !strings.Contains(body, "waiting to be scored") {
+		t.Error("the run page does not say it is pending")
+	}
+	if d := time.Since(start); d > 2*summaryWait+3*time.Second {
+		t.Errorf("two reads took %v", d)
+	}
+	e.srv.scoreMu.Unlock()
+
+	if sum, err = e.client(e.ingest).RunSummary(ctx, run); err != nil || sum.Pending || sum.Tests[0].State != "NEW" {
+		t.Errorf("summary after the rescore = %+v, %v", sum, err)
+	}
+	// A scored run needs no lock at all.
+	e.srv.scoreMu.Lock()
+	defer e.srv.scoreMu.Unlock()
+	start = time.Now()
+	if sum, err = e.client(e.ingest).RunSummary(ctx, run); err != nil || sum.Pending || time.Since(start) > summaryWait {
+		t.Errorf("scored run: %+v, %v after %v", sum, err, time.Since(start))
+	}
+}
+
+func TestFailedRescoreKeepsRunsPending(t *testing.T) {
+	e := newEnv(t, nil)
+	run := e.uploadOne()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := e.srv.scorePending(ctx); err == nil {
+		t.Fatal("rescore with a cancelled context succeeded")
+	}
+	if ids := e.srv.pendingRuns(); len(ids) != 1 || ids[0] != run {
+		t.Fatalf("pending = %v", ids)
+	}
+}

@@ -53,13 +53,12 @@ func (s *Store) CreateToken(ctx context.Context, name, scope, repo string, now t
 	default:
 		return "", Token{}, fmt.Errorf("store: unknown token scope %q", scope)
 	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", Token{}, fmt.Errorf("store: token entropy: %w", err)
+	secret, err := newSecret(tokenPrefix)
+	if err != nil {
+		return "", Token{}, err
 	}
-	secret := tokenPrefix + hex.EncodeToString(raw)
 	t := Token{Name: name, Scope: scope, Repo: repo, CreatedAt: now.UTC().Truncate(time.Millisecond)}
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
 		var repoID any
 		if repo != "" {
 			id, err := ensureRepo(ctx, tx, repo)
@@ -77,6 +76,14 @@ func (s *Store) CreateToken(ctx context.Context, name, scope, repo string, now t
 	return secret, t, nil
 }
 
+func newSecret(prefix string) (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("store: entropy: %w", err)
+	}
+	return prefix + hex.EncodeToString(raw), nil
+}
+
 func hashToken(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
@@ -88,6 +95,12 @@ func (s *Store) VerifyToken(ctx context.Context, secret string, now time.Time) (
 	if !strings.HasPrefix(secret, tokenPrefix) {
 		return Token{}, ErrNotFound
 	}
+	return s.liveToken(ctx, now, `t.hash = ?`, hashToken(secret))
+}
+
+// liveToken returns the token matching where unless it is revoked, and
+// records its use.
+func (s *Store) liveToken(ctx context.Context, now time.Time, where string, args ...any) (Token, error) {
 	var (
 		t       Token
 		repo    sql.NullString
@@ -96,7 +109,7 @@ func (s *Store) VerifyToken(ctx context.Context, secret string, now time.Time) (
 	)
 	err := s.db.QueryRowContext(ctx, `SELECT t.id, t.name, t.scope, re.name, t.created_at, t.last_used_at
 		FROM tokens t LEFT JOIN repos re ON re.id = t.repo_id
-		WHERE t.hash = ? AND t.revoked_at IS NULL`, hashToken(secret)).
+		WHERE t.revoked_at IS NULL AND `+where, args...).
 		Scan(&t.ID, &t.Name, &t.Scope, &repo, &created, &used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Token{}, ErrNotFound
@@ -197,7 +210,10 @@ func (s *Store) SuiteRepos(ctx context.Context, suite string) ([]string, error) 
 const brokenSQL = `EXISTS (SELECT 1 FROM test_status b WHERE b.test_id = t.id AND b.state = 'BROKEN')`
 
 // TestRef names one test. Repo may be empty when the suite name is unique.
+// A TestID, when set, is used instead of the names.
 type TestRef struct {
+	TestID int64 `json:"-"`
+
 	Repo  string `json:"repo,omitempty"`
 	Suite string `json:"suite"`
 	Key   string `json:"key"`
@@ -216,7 +232,9 @@ func findTest(ctx context.Context, q queryer, ref TestRef) (int64, error) {
 	query := `SELECT t.id FROM tests t JOIN suites su ON su.id = t.suite_id JOIN repos re ON re.id = su.repo_id
 		WHERE su.name = ? AND t.key = ?`
 	args := []any{ref.Suite, ref.Key}
-	if ref.Repo != "" {
+	if ref.TestID != 0 {
+		query, args = `SELECT t.id FROM tests t WHERE t.id = ?`, []any{ref.TestID}
+	} else if ref.Repo != "" {
 		query += ` AND re.name = ?`
 		args = append(args, ref.Repo)
 	}

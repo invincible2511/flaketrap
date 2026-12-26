@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/report"
 	"github.com/invincible2511/flaketrap/internal/score"
 	"github.com/invincible2511/flaketrap/internal/store"
@@ -43,6 +45,7 @@ comes from a flaketrap server, which scores in the background.`)
 		exitFlag  = fs.String("exit-code", "", "github-check: `status` of the test command after quarantine; decides whether the check passes")
 		states    = fs.String("state", "flaky,broken", "comma-separated `states` to list: flaky, broken, healthy, new, inactive, or all")
 		protected = fs.String("protected", "main,master", "comma-separated protected branch `patterns`, for example main,release/*")
+		wait      = fs.Duration("wait", time.Minute, "with -run and -server: how long to wait until the run is scored")
 		at        = fs.String("now", "", "evaluate as of this RFC 3339 `time` (default now)")
 	)
 	if err := parseFlags(fs, args); err != nil {
@@ -93,7 +96,7 @@ comes from a flaketrap server, which scores in the background.`)
 	if *srv != "" {
 		c := a.client(*srv, *tok)
 		if *runID != 0 {
-			sum, err := c.RunSummary(ctx, *runID)
+			sum, err := scoredSummary(ctx, c, *runID, *wait)
 			if err != nil {
 				return err
 			}
@@ -170,6 +173,25 @@ func stateSet(states []score.State) func(score.State) bool {
 			}
 		}
 		return false
+	}
+}
+
+const pollEvery = 2 * time.Second
+
+// scoredSummary asks again while the server is busy with a longer rescore.
+// After wait it returns what there is, marked pending.
+func scoredSummary(ctx context.Context, c *api.Client, runID int64, wait time.Duration) (store.RunSummary, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		sum, err := c.RunSummary(ctx, runID)
+		if err != nil || !sum.Pending || time.Now().Add(pollEvery).After(deadline) {
+			return sum, err
+		}
+		select {
+		case <-ctx.Done():
+			return sum, ctx.Err()
+		case <-time.After(pollEvery):
+		}
 	}
 }
 
