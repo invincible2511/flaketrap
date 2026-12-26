@@ -6,7 +6,7 @@ flaketrap reads the JUnit XML your tests already produce. It keeps per-test hist
 
 ## Status
 
-Pre-release. The first release will be v0.0.1; until then build from source. Commands, the API and the database schema may still change.
+v0.0.1 is the first release. Commands, the API and the database schema may still change before 1.0.
 
 - JUnit parsing for Go (gotestsum, go-junit-report), pytest, Jest, Vitest, Maven Surefire, Gradle, RSpec, .NET and Playwright, and for Cypress through mocha-junit-reporter. Retries are folded into one result per test.
 - A single binary with a SQLite store: `serve` (HTTP API, web UI, background scoring), `run` (quarantine wrapper), `ingest`, `report`, `quarantine`, `token`, `migrate`, `analyze` and `version`. Every command takes `-h`, and so does every subcommand (`flaketrap quarantine add -h`).
@@ -14,11 +14,14 @@ Pre-release. The first release will be v0.0.1; until then build from source. Com
 
 ## Quick start
 
-Build from source (Go 1.25 or later; no C compiler needed):
+Install one of these ways:
 
 ```sh
-go build -o flaketrap ./cmd/flaketrap
+docker pull ghcr.io/invincible2511/flaketrap:0.0.1          # container image
+go install github.com/invincible2511/flaketrap/cmd/flaketrap@v0.0.1   # Go 1.25+, no C compiler
 ```
+
+or download an archive for Linux, macOS or Windows from the [releases page](https://github.com/invincible2511/flaketrap/releases).
 
 ### Run the server
 
@@ -33,7 +36,7 @@ Each token is printed once and stored only as a SHA-256 hash; `flaketrap token l
 
 The server scores new uploads every minute and every test once an hour, deletes raw results after 30 days, and exposes `/healthz` and Prometheus `/metrics`. `-auto-quarantine` quarantines FLAKY tests for 28 days, at most 2% of a suite or 50 tests; above that it logs a warning instead, because so many flakes point to a systemic problem. Run `flaketrap serve -h` for every flag.
 
-A container image will be published with the first release at `ghcr.io/invincible2511/flaketrap`. It runs `serve` as a nonroot user and keeps the database in `/home/nonroot`, so mount a volume there: `docker run -v flaketrap:/home/nonroot -p 8080:8080 ghcr.io/invincible2511/flaketrap:0.0.1`. Create tokens with `docker exec <container> /flaketrap token create ...`.
+The container image `ghcr.io/invincible2511/flaketrap` runs `serve` as a nonroot user and keeps the database in `/home/nonroot`, so mount a volume there: `docker run -v flaketrap:/home/nonroot -p 8080:8080 ghcr.io/invincible2511/flaketrap:0.0.1`. Create tokens with `docker exec <container> /flaketrap token create ...`.
 
 ### Use it from GitHub Actions
 
@@ -152,6 +155,16 @@ cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig
   --certificate-identity-regexp '^https://github.com/invincible2511/flaketrap/.github/workflows/release.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 sha256sum --ignore-missing -c checksums.txt
+```
+
+Each archive also carries a GitHub build attestation: `gh attestation verify flaketrap_0.0.1_linux_amd64.tar.gz --repo invincible2511/flaketrap`.
+
+Container images are signed too. From the next release on, their signatures live in a separate package so the image page stays tidy; v0.0.1 keeps its signature next to the image, so drop `COSIGN_REPOSITORY` for that version:
+
+```sh
+COSIGN_REPOSITORY=ghcr.io/invincible2511/flaketrap-signatures cosign verify ghcr.io/invincible2511/flaketrap:<version> \
+  --certificate-identity-regexp '^https://github.com/invincible2511/flaketrap/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Development
