@@ -27,7 +27,7 @@ flaketrap serve -public-url https://flaketrap.example.com
 | `quarantine.expiring` | A quarantine ends in less than three days. Change this with `-remind-before`. |
 | `autoquarantine.over_limit` | A suite has more flaky tests than `-auto-quarantine` may handle. Sent once a week while it lasts. |
 
-Turning notifications on does not flood you with old news: changes older than three days are not sent. Slack gets at most one message per minute, with the 20 most important events.
+Turning notifications on does not flood you with old news: changes older than three days are not sent. The server looks for new events every minute (`-rescore-every`) and puts them into one Slack message, which lists the 20 most important and counts the rest.
 
 ## Your own webhook
 
@@ -62,7 +62,7 @@ Some events also have `variant`, `owner`, `reason` and `expires_at`. Fields with
 
 ### Answer
 
-Reply with any 2xx status. Anything else is tried again a minute later. If you answer 400, 413 or 422, the events are sent again in smaller groups, so that one bad event does not hold back the rest.
+Reply with any 2xx status. Anything else is tried again the next time, normally a minute later. If you answer 400, 413 or 422, the events are sent again in smaller groups, so that one bad event does not hold back the rest.
 
 A delivery can repeat if the server stops at the wrong moment. Use `id` to drop duplicates.
 

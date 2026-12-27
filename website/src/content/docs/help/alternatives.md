@@ -7,13 +7,13 @@ There are good tools in this field. This page should help you pick, also when th
 
 | Tool | What it is good at | How it differs from flaketrap |
 |---|---|---|
-| [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/detection) | Detection by several kinds of monitors, quarantine | Paid, hosted |
-| [Datadog Test Optimization](https://docs.datadoghq.com/tests/flaky_management) | Test results next to your other Datadog data, early retries of new tests | Paid, hosted, needs its agent or library |
-| [Buildkite Test Engine](https://buildkite.com/docs/test-engine) | Muting and skipping tests inside Buildkite | Paid, for Buildkite users |
-| [Develocity](https://docs.gradle.com/develocity/flaky-test-detection) | Deep insight into Gradle and Maven builds | Paid, mainly for the JVM |
-| [BuildPulse](https://docs.buildpulse.io) | Flaky test history and reports | Paid, hosted |
+| [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/detection) | Detection by several kinds of monitors, quarantine | Commercial, hosted |
+| [Datadog Test Optimization](https://docs.datadoghq.com/tests/flaky_management) | Test results next to your other Datadog data, early retries of new tests | Commercial, hosted, needs its agent or library |
+| [Buildkite Test Engine](https://buildkite.com/docs/test-engine) | Muting and skipping tests inside Buildkite | Commercial, for Buildkite users |
+| [Develocity](https://docs.gradle.com/develocity/flaky-test-detection) | Deep insight into Gradle and Maven builds | Commercial, mainly for the JVM |
+| [BuildPulse](https://docs.buildpulse.io) | Flaky test history and reports | Commercial, hosted |
 | [Captain](https://github.com/rwx-research/captain) | Open source command with retries and quarantine | You edit the quarantine list by hand; detection needs its cloud |
-| [ReportPortal](https://reportportal.io), [Allure](https://allurereport.org) | Rich test reports | Reports first; they do not keep flaky tests from failing a build |
+| [ReportPortal](https://reportportal.io), [Allure](https://allurereport.org) | Rich test reports | Reports first; keeping flaky tests from failing a build is not their main job |
 
 ## Choose flaketrap when
 

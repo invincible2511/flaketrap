@@ -2,10 +2,11 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
 
+const site = 'https://invincible2511.github.io';
 const repo = 'https://github.com/invincible2511/flaketrap';
 
 export default defineConfig({
-  site: 'https://invincible2511.github.io',
+  site,
   base: '/flaketrap',
   trailingSlash: 'always',
   // Keep -- and quotes as typed; they are often part of a command.
@@ -16,6 +17,10 @@ export default defineConfig({
       description: 'Self-hosted flaky test detection and quarantine for any CI and any test runner.',
       social: [{ icon: 'github', label: 'GitHub', href: repo }],
       editLink: { baseUrl: `${repo}/edit/main/website/` },
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: `${site}/flaketrap/social.png` } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'flaketrap: find and quarantine flaky tests' } },
+      ],
       plugins: [starlightLinksValidator()],
       sidebar: [
         {

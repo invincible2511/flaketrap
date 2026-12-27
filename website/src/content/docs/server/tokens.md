@@ -3,11 +3,11 @@ title: Tokens and access
 description: Create, revoke and rotate flaketrap API tokens for CI, the web UI and admins, or put the UI behind single sign-on.
 ---
 
-Every request needs a token. There are three kinds:
+Uploading, the API and the web UI all need a token. Only `/healthz` and `/metrics` are open. There are three kinds of token:
 
 | Scope | Can do | Use it for |
 |---|---|---|
-| `ingest` | Upload runs and read the quarantine list of **one** repository | CI |
+| `ingest` | Upload runs of **one** repository, and read its run summaries and quarantine list | CI |
 | `read` | See everything | People who look at the UI, dashboards |
 | `admin` | Everything, including changing quarantine | You |
 

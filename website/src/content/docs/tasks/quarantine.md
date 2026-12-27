@@ -28,7 +28,7 @@ Copy the key from `flaketrap report` or from the web UI. If the same suite name 
 
 Start the server with `-auto-quarantine`. Every test that becomes FLAKY is quarantined for 28 days.
 
-There is a limit: at most 2% of a suite, and never more than 50 tests. Above that, nothing is added and you get a warning instead, because so many flaky tests at once usually have one common cause, such as a slow database.
+There is a limit: at most 2% of a suite, but at least one test and never more than 50. Above that, nothing is added and you get a warning instead, because so many flaky tests at once usually have one common cause, such as a slow database.
 
 Leave this off if you do not trust everyone who holds an ingest token. Uploaded results decide what counts as flaky.
 

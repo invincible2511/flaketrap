@@ -120,5 +120,6 @@ Errors are JSON, such as `{"error": "run not found"}`.
 | 403 | The token may not do this. |
 | 404 | Not found, or in a repository this token cannot see. |
 | 413 | The upload is too large. |
+| 415 | An upload must be `multipart/form-data`. |
 | 429 | Too many requests. Wait and try again. |
 | 503 | The server is busy. Wait for `Retry-After` seconds and try again. |
