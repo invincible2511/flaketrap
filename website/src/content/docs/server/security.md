@@ -44,4 +44,4 @@ Always use HTTPS. See [Deploy the server](/flaketrap/server/deploy/).
 
 ## Report a problem
 
-Please do not describe a security problem in a public issue. [Open an issue](https://github.com/invincible2511/flaketrap/issues/new) that says only that you have a security report, and the maintainer will arrange a private way to send the details.
+Please do not describe a security problem in a public issue. [Report it privately on GitHub](https://github.com/invincible2511/flaketrap/security/advisories/new) instead; only the maintainer can read it.
