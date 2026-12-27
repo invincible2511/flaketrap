@@ -19,6 +19,7 @@ export default defineConfig({
       components: {
         SocialIcons: './src/components/SocialIcons.astro',
         EditLink: './src/components/EditLink.astro',
+        SiteTitle: './src/components/SiteTitle.astro',
       },
       editLink: { baseUrl: `${repo}/edit/main/website/` },
       head: [
