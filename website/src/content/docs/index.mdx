@@ -1,0 +1,47 @@
+---
+title: Find and quarantine flaky tests
+description: flaketrap is a free, self-hosted tool that detects flaky tests from JUnit XML and stops them breaking your builds, in any CI and with any test runner.
+template: splash
+hero:
+  tagline: Free, self-hosted flaky test detection for any CI and any test runner. It reads the JUnit XML you already produce.
+  actions:
+    - text: Quick start
+      link: /flaketrap/start/quick-start/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/invincible2511/flaketrap
+      icon: external
+      variant: minimal
+---
+
+import { Image } from 'astro:assets';
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import board from '../../assets/ui-tests.png';
+
+A flaky test passes and fails on the same code. flaketrap keeps the history of every test, finds the flaky ones, and lets you quarantine them so that they stop breaking builds while somebody fixes them.
+
+<Image src={board} alt="The flaketrap web UI listing three flaky tests and one broken test with their scores and last failures" />
+
+<CardGrid>
+  <Card title="Detects, with evidence" icon="magnifier">
+    A test that failed and passed on one commit is flaky. A test that always fails is broken, and flaketrap never hides it.
+  </Card>
+  <Card title="Works with what you have" icon="puzzle">
+    Any runner that writes JUnit XML: Go, pytest, Jest, Vitest, Playwright, Cypress, Maven, Gradle, RSpec, .NET and more.
+  </Card>
+  <Card title="Runs on your own machine" icon="laptop">
+    One binary and one SQLite file. Test names and failure messages stay with you.
+  </Card>
+  <Card title="Quarantine that heals" icon="approve-check">
+    Quarantined tests keep running, so you see when they recover, and every entry expires unless you say otherwise.
+  </Card>
+</CardGrid>
+
+## Pick your setup
+
+<CardGrid>
+  <LinkCard title="GitHub Actions" href="/flaketrap/ci/github-actions/" description="A ready-made action with pull request comments." />
+  <LinkCard title="GitLab CI" href="/flaketrap/ci/gitlab-ci/" description="One extra line around your test command." />
+  <LinkCard title="Any other CI" href="/flaketrap/ci/other-ci/" description="Jenkins, TeamCity, Azure Pipelines and the rest." />
+  <LinkCard title="No server yet?" href="/flaketrap/start/without-a-server/" description="Score a folder of old reports in one command." />
+</CardGrid>

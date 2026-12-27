@@ -1,0 +1,124 @@
+---
+title: HTTP API
+description: Read flaky tests, runs and quarantine from the flaketrap server, and upload JUnit reports, with a simple JSON API.
+---
+
+The API lives under `/api/v1`. Send a [token](/flaketrap/server/tokens/) with every request:
+
+```sh
+curl -H "Authorization: Bearer $FLAKETRAP_TOKEN" \
+  'https://flaketrap.example.com/api/v1/tests?state=flaky'
+```
+
+Before version 1.0 the API may still change. The release notes say when it does.
+
+| Request | Scopes | What it does |
+|---|---|---|
+| `GET /tests` | read, admin | List tests with their state |
+| `GET /tests/{id}` | read, admin | One test with its history |
+| `GET /runs` | read, admin | List recent runs |
+| `GET /runs/{id}/summary` | ingest, read, admin | Failing tests of one run |
+| `GET /quarantine` | ingest, read, admin | List quarantined tests |
+| `POST /quarantine` | admin | Quarantine a test |
+| `DELETE /quarantine` | admin | Take a test out |
+| `POST /uploads` | ingest, admin | Upload reports |
+
+An ingest token sees only its own repository.
+
+## List tests
+
+`GET /api/v1/tests?repo=acme/api&suite=api&state=flaky,broken&limit=100`
+
+All parameters are optional. `limit` is 500 by default and 5,000 at most. The worst tests come first.
+
+```json
+{
+  "tests": [
+    {
+      "test_id": 17,
+      "repo": "acme/api",
+      "suite": "api",
+      "key": "example.com/api/store::TestLock/slow_path",
+      "classname": "example.com/api/store",
+      "name": "TestLock/slow_path",
+      "file": "store/lock_test.go",
+      "last_failure": "lock_test.go:41: timed out",
+      "state": "FLAKY",
+      "score": 0.42,
+      "rank": 1.26,
+      "runs": 6,
+      "red_runs": 3,
+      "commits": 3,
+      "mixed_commits": 3,
+      "flips": 5,
+      "last_evidence": "2026-12-23T10:05:00Z",
+      "since": "2026-12-23T10:06:00Z"
+    }
+  ]
+}
+```
+
+## One test
+
+`GET /api/v1/tests/17` returns the test with `statuses` (one per variant), `history` (up to 200 results), `samples` (recent failure messages) and `quarantine`, if it is quarantined.
+
+## Runs
+
+`GET /api/v1/runs?repo=acme/api&suite=api&limit=50` lists the newest runs first, at most 500.
+
+`GET /api/v1/runs/42/summary` returns the `run` and its `tests` that failed at least one attempt. `"pending": true` means that the run is not scored yet; ask again in a few seconds.
+
+## Quarantine
+
+`GET /api/v1/quarantine?repo=acme/api&suite=api` lists the entries. Add `format=yaml` for the committed file, or a [skip format](/flaketrap/tasks/skip-tests/) such as `format=pytest`.
+
+```sh
+curl -X POST -H "Authorization: Bearer $FLAKETRAP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"repo":"acme/api","suite":"api","key":"example.com/api/store::TestLock","mode":"mute","reason":"lock race","owner":"@storage","expires_at":"2027-01-31T00:00:00Z"}' \
+  https://flaketrap.example.com/api/v1/quarantine
+```
+
+Only `suite` and `key` are required. Without `expires_at` the entry does not expire. To take a test out:
+
+```sh
+curl -X DELETE -G -H "Authorization: Bearer $FLAKETRAP_TOKEN" \
+  --data-urlencode 'repo=acme/api' --data-urlencode 'suite=api' \
+  --data-urlencode 'key=example.com/api/store::TestLock' \
+  https://flaketrap.example.com/api/v1/quarantine
+```
+
+Both answer 204 when they worked.
+
+## Upload
+
+Use `flaketrap ingest` if you can. Otherwise send `multipart/form-data` with one `meta` field and one or more `report` files, plain or compressed with gzip:
+
+```sh
+curl -H "Authorization: Bearer $FLAKETRAP_TOKEN" \
+  -F 'meta={"repo":"acme/api","suite":"api","sha":"c0ffee1","branch":"main","run_id":"5012"}' \
+  -F 'report=@reports/unit.xml' \
+  https://flaketrap.example.com/api/v1/uploads
+```
+
+`suite` is required. `meta` can also have `variant`, `pr`, `job`, `attempt`, `started_at`, `commit_time` and `cancelled`. The answer is 202:
+
+```json
+{ "run_id": 42, "duplicate": false, "files": 1, "total": 128, "failed": 1 }
+```
+
+Sending the same upload twice changes nothing; the second answer has `"duplicate": true`.
+
+## Errors
+
+Errors are JSON, such as `{"error": "run not found"}`.
+
+| Status | Meaning |
+|---|---|
+| 400 | Something in the request is wrong. The message says what. |
+| 401 | The token is missing, wrong or revoked. |
+| 403 | The token may not do this. |
+| 404 | Not found, or in a repository this token cannot see. |
+| 413 | The upload is too large. |
+| 429 | Too many requests. Wait and try again. |
+| 503 | The server is busy. Wait for `Retry-After` seconds and try again. |

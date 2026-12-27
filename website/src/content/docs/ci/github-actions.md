@@ -1,0 +1,104 @@
+---
+title: Detect flaky tests in GitHub Actions
+description: Add flaketrap to a GitHub Actions workflow to detect flaky tests, mute quarantined ones and get a report on every pull request.
+sidebar:
+  label: GitHub Actions
+---
+
+The flaketrap action runs your test command, uploads the results, and comments on the pull request when tests fail or flake.
+
+## Before you start
+
+- A [flaketrap server](/flaketrap/start/quick-start/) that GitHub's runners can reach.
+- An ingest token for the repository, saved as the secret `FLAKETRAP_TOKEN` under **Settings > Secrets and variables > Actions**.
+
+## Add the action
+
+```yaml
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write   # for the comment
+      checks: write          # for the check run
+    steps:
+      - uses: actions/checkout@v4
+      - uses: invincible2511/flaketrap/action@v0.0.2
+        with:
+          suite: api
+          junit: reports/*.xml
+          command: go run gotest.tools/gotestsum@v1.13.0 --junitfile reports/unit.xml ./...
+          server-url: https://flaketrap.example.com
+          token: ${{ secrets.FLAKETRAP_TOKEN }}
+          check-run: true
+```
+
+Run it on pushes to `main` as well as on pull requests. Runs on `main` show flaketrap how a test behaves over time.
+
+For better supply-chain safety, pin the action to a commit SHA instead of a tag.
+
+## What you get
+
+- **The step passes** when the tests pass, or when every failing test is quarantined.
+- **A pull request comment**, one per suite, that is updated on every push.
+- **A summary** on the job page.
+- **Annotations** on the failing lines of the diff, with `check-run: true`. See [Pull request reports](/flaketrap/tasks/pull-requests/).
+
+## Upload reports from an earlier step
+
+Leave `command` out to keep your own test step:
+
+```yaml
+      - run: npm test
+      - uses: invincible2511/flaketrap/action@v0.0.2
+        if: always()
+        with:
+          suite: web
+          junit: reports/*.xml
+          server-url: https://flaketrap.example.com
+          token: ${{ secrets.FLAKETRAP_TOKEN }}
+```
+
+`if: always()` matters: without it, failed runs are never uploaded, and those are the interesting ones. In this mode quarantine cannot turn a failed test step green, because the tests ran before flaketrap.
+
+## Matrix builds
+
+Set `variant` so that each leg is scored and reported on its own:
+
+```yaml
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: invincible2511/flaketrap/action@v0.0.2
+        with:
+          suite: api
+          variant: ${{ matrix.os }}
+          junit: reports/*.xml
+          command: make test
+          server-url: https://flaketrap.example.com
+          token: ${{ secrets.FLAKETRAP_TOKEN }}
+```
+
+## Without a server
+
+Leave `server-url` and `token` out. The action then mutes the tests listed in `.flaketrap/quarantine.yaml` and posts no report. See [how to create that file](/flaketrap/start/without-a-server/).
+
+## Pull requests from forks
+
+GitHub gives these a read-only token and no secrets. The tests still run and the committed quarantine file still works, but there is no upload, comment or check run.
+
+## Re-run failed jobs
+
+When you click **Re-run failed jobs**, flaketrap sees a second attempt on the same commit. If a test failed first and passes now, that is evidence of a flake.
+
+Every input is listed in the [action reference](/flaketrap/reference/action/).

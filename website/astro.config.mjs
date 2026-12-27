@@ -1,0 +1,64 @@
+import { defineConfig } from 'astro/config';
+import starlight from '@astrojs/starlight';
+import starlightLinksValidator from 'starlight-links-validator';
+
+const repo = 'https://github.com/invincible2511/flaketrap';
+
+export default defineConfig({
+  site: 'https://invincible2511.github.io',
+  base: '/flaketrap',
+  trailingSlash: 'always',
+  // Keep -- and quotes as typed; they are often part of a command.
+  markdown: { smartypants: false },
+  integrations: [
+    starlight({
+      title: 'flaketrap',
+      description: 'Self-hosted flaky test detection and quarantine for any CI and any test runner.',
+      social: [{ icon: 'github', label: 'GitHub', href: repo }],
+      editLink: { baseUrl: `${repo}/edit/main/website/` },
+      plugins: [starlightLinksValidator()],
+      sidebar: [
+        {
+          label: 'Start here',
+          items: ['start/what-is-flaketrap', 'start/quick-start', 'start/without-a-server', 'start/install'],
+        },
+        {
+          label: 'Connect your CI',
+          items: ['ci/github-actions', 'ci/gitlab-ci', 'ci/buildkite', 'ci/circleci', 'ci/other-ci'],
+        },
+        {
+          label: 'Set up your test runner',
+          items: [
+            'runners/go',
+            'runners/pytest',
+            'runners/jest',
+            'runners/vitest',
+            'runners/playwright',
+            'runners/cypress',
+            'runners/maven',
+            'runners/gradle',
+            'runners/rspec',
+            'runners/dotnet',
+            'runners/other',
+          ],
+        },
+        {
+          label: 'Tasks',
+          items: ['tasks/quarantine', 'tasks/skip-tests', 'tasks/retries', 'tasks/notifications', 'tasks/pull-requests'],
+        },
+        {
+          label: 'Run the server',
+          items: ['server/deploy', 'server/tokens', 'server/operate', 'server/security', 'server/verify-releases'],
+        },
+        {
+          label: 'Reference',
+          items: ['reference/how-scoring-works', 'reference/cli', 'reference/action', 'reference/api'],
+        },
+        {
+          label: 'Help',
+          items: ['help/troubleshooting', 'help/faq', 'help/alternatives'],
+        },
+      ],
+    }),
+  ],
+});

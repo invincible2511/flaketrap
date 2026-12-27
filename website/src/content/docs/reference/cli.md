@@ -1,0 +1,341 @@
+---
+title: Command reference
+description: Every flaketrap command and flag, with defaults and environment variables.
+---
+
+<!-- Generated: go test ./cmd/flaketrap -run TestReferencePages -update-docs -->
+
+Every command prints this text with `-h`. Flags can be written with one or two dashes.
+
+## flaketrap run
+
+```text
+Usage: flaketrap run -suite NAME -junit GLOB [flags] -- COMMAND [ARGS...]
+
+Runs a test command and keeps its exit status, except in one case: when the
+command failed, its JUnit reports parsed, and every failing test is
+quarantined (in mute or skip mode), run exits 0. BROKEN tests are never
+muted, and a build error, a crash or a suite that failed without running
+its test cases keeps the failure. FLAKETRAP_TOKEN and GH_TOKEN are removed
+from the command's environment.
+
+The quarantine list comes from -server; if the server cannot be reached,
+or no server is set, from the committed -quarantine file. With neither,
+the original status stands. Reports are uploaded when -ingest is set.
+
+Flags:
+  -attempt number
+        CI run attempt number
+  -branch name
+        branch name
+  -cancelled
+        the run was cancelled; it is stored but not scored
+  -commit-time time
+        commit time in RFC 3339, used to order runs
+  -db path
+        SQLite database path (env FLAKETRAP_DB); ignored with -server (default "flaketrap.db")
+  -ingest
+        also store the run (in -db, or on -server)
+  -job name
+        CI job name
+  -junit glob
+        glob of the JUnit reports the command writes (required)
+  -pr number
+        pull request number; 0 for branch builds
+  -quarantine file
+        committed quarantine file used without a reachable server (default ".flaketrap/quarantine.yaml")
+  -redact regexp
+        extra regexp redacted from failure messages (repeatable)
+  -repo owner/name
+        repository owner/name
+  -run-id ID
+        CI run ID
+  -run-id-file file
+        write the stored run ID to this file
+  -server URL
+        flaketrap server URL to upload to instead of a local database (env FLAKETRAP_SERVER)
+  -sha SHA
+        commit SHA under test
+  -strip regexp
+        extra regexp removed from test names (repeatable)
+  -suite name
+        test suite name, for example api (required)
+  -time time
+        run start time in RFC 3339 (default now)
+  -token token
+        API token for -server (default env FLAKETRAP_TOKEN)
+  -variant axis
+        matrix axis such as linux or py3.12; scored separately
+```
+
+## flaketrap ingest
+
+```text
+Usage: flaketrap ingest -suite NAME [flags] FILE|DIR|GLOB...
+
+Parses JUnit XML reports from one CI run and appends them to the database,
+or uploads them to a flaketrap server with -server. Directories are
+searched for *.xml files; globs may use ** and should be quoted. On GitHub
+Actions, GitLab CI, Buildkite and CircleCI the repository, SHA, branch,
+pull or merge request, run and job are read from the environment (plus the
+attempt where the CI has one, and the commit time on GitLab); flags
+override them. Uploading the same run twice is a no-op.
+
+Flags:
+  -attempt number
+        CI run attempt number
+  -branch name
+        branch name
+  -cancelled
+        the run was cancelled; it is stored but not scored
+  -commit-time time
+        commit time in RFC 3339, used to order runs
+  -db path
+        SQLite database path (env FLAKETRAP_DB); ignored with -server (default "flaketrap.db")
+  -job name
+        CI job name
+  -pr number
+        pull request number; 0 for branch builds
+  -redact regexp
+        extra regexp redacted from failure messages (repeatable)
+  -repo owner/name
+        repository owner/name
+  -run-id ID
+        CI run ID
+  -run-id-file file
+        write the stored run ID to this file
+  -server URL
+        flaketrap server URL to upload to instead of a local database (env FLAKETRAP_SERVER)
+  -sha SHA
+        commit SHA under test
+  -strip regexp
+        extra regexp removed from test names (repeatable)
+  -suite name
+        test suite name, for example api (required)
+  -time time
+        run start time in RFC 3339 (default now)
+  -token token
+        API token for -server (default env FLAKETRAP_TOKEN)
+  -variant axis
+        matrix axis such as linux or py3.12; scored separately
+```
+
+## flaketrap report
+
+```text
+Usage: flaketrap report [flags]
+       flaketrap report -run ID [flags]
+
+Re-scores every test with results in the last 14 days, saves the new
+statuses, and lists the tests in the chosen states with their evidence:
+score, runs, red runs, mixed commits (a commit with both a failed and a
+passed attempt) and flips (pass/fail changes between runs on a protected
+branch). With -run it summarises one run instead: every test that failed
+an attempt, its state and whether it is quarantined. -format markdown is
+what the GitHub Action posts on pull requests, and -format github-check
+prints the request bodies for a GitHub check run, one per line: create it
+with the first and update it with the rest. Its annotations point at files
+tracked by git in the current directory. With -server the data
+comes from a flaketrap server, which scores in the background.
+
+Flags:
+  -base-url URL
+        public UI URL for links in markdown (env FLAKETRAP_PUBLIC_URL)
+  -db path
+        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -exit-code status
+        github-check: status of the test command after quarantine; decides whether the check passes
+  -format format
+        output format: text, json, markdown, or github-check with -run (default "text")
+  -head-sha commit
+        github-check: commit to attach the check run to (default the run's own)
+  -now time
+        evaluate as of this RFC 3339 time (default now)
+  -protected patterns
+        comma-separated protected branch patterns, for example main,release/* (default "main,master")
+  -repo owner/name
+        only this repository owner/name
+  -run ID
+        summarise this run ID
+  -run-file file
+        summarise the run whose ID is in this file (written by -run-id-file)
+  -server URL
+        flaketrap server URL (env FLAKETRAP_SERVER)
+  -state states
+        comma-separated states to list: flaky, broken, healthy, new, inactive, or all (default "flaky,broken")
+  -suite name
+        only this suite name
+  -token token
+        API token for -server (default env FLAKETRAP_TOKEN)
+  -wait duration
+        with -run and -server: how long to wait until the run is scored (default 1m0s)
+```
+
+## flaketrap quarantine
+
+```text
+Usage: flaketrap quarantine list [-suite NAME]
+       flaketrap quarantine add -suite NAME -key KEY [-mode mute|skip] [-reason TEXT] [-owner WHO] [-days N]
+       flaketrap quarantine rm -suite NAME -key KEY
+       flaketrap quarantine export -suite NAME [-format yaml|go-skip|pytest|jest|vitest|playwright|surefire|gradle|dotnet|rspec] [-o FILE]
+
+Manages quarantine in a local database, or on a server with -server (add
+and rm need an admin token). KEY is the test key that report prints.
+export -format yaml writes the file "flaketrap run" reads when the server
+is unreachable; commit it as .flaketrap/quarantine.yaml. The other formats
+print skip arguments for that runner, for tests quarantined with -mode
+skip (or every muted test with -all). BROKEN tests are never exported.
+
+Flags:
+  -all
+        export: include mute-mode tests in skip formats
+  -days days
+        quarantine for this many days; 0 means no expiry (default 28)
+  -db path
+        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -expired
+        list: include expired entries
+  -format format
+        export format (default "yaml")
+  -key key
+        test key
+  -mode mode
+        mode: mute keeps running the test, skip is for export (default "mute")
+  -o file
+        write the export to this file instead of stdout
+  -owner string
+        who will fix it, for example @team
+  -reason string
+        why the test is quarantined
+  -repo owner/name
+        repository owner/name, when a suite name exists in several
+  -server URL
+        flaketrap server URL (env FLAKETRAP_SERVER)
+  -suite name
+        suite name
+  -token token
+        API token for -server (default env FLAKETRAP_TOKEN)
+```
+
+## flaketrap analyze
+
+```text
+Usage: flaketrap analyze [flags] DIR|FILE...
+
+Scores JUnit reports across runs without a database or server.
+
+Each FILE is one run. In a DIR, every subdirectory is one run (all *.xml
+files below it) and every *.xml file directly inside is one run. A directory
+that holds a flaketrap-run.json file is a single run; that file may set
+{"sha", "branch", "pr", "time", "variant"}. Without it a run is its own
+commit on a protected branch, timed by its newest file. Runs that share a
+SHA are compared for mixed results, so set "sha" to catch retries across
+CI attempts.
+
+Flags:
+  -format format
+        output format: text or json (default "text")
+  -now time
+        evaluate as of this RFC 3339 time (default the newest run)
+  -protected patterns
+        comma-separated protected branch patterns; a run without a branch counts as main (default "main,master")
+  -redact regexp
+        extra regexp redacted from failure messages (repeatable)
+  -state states
+        comma-separated states to list: flaky, broken, healthy, new, inactive, or all (default "flaky,broken")
+  -strip regexp
+        extra regexp removed from test names (repeatable)
+  -suite name
+        suite name used in the output (default "default")
+```
+
+## flaketrap serve
+
+```text
+Usage: flaketrap serve [flags]
+
+Serves the HTTP API (/api/v1), the web UI, /healthz and /metrics, and
+re-scores uploaded runs in the background. Create tokens first with
+"flaketrap token create". Put TLS in front of it (a reverse proxy or load
+balancer); tokens travel in headers and cookies.
+
+With -slack-webhook or -webhook-url it announces tests that become FLAKY or
+BROKEN, quarantines that are about to expire, and suites with too many
+FLAKY tests to auto-quarantine.
+
+Flags:
+  -addr address
+        listen address (env FLAKETRAP_ADDR) (default ":8080")
+  -auto-quarantine
+        quarantine FLAKY tests automatically for 28 days, at most 2% of a suite or 50 tests
+  -burst int
+        request burst allowed per token (default 60)
+  -db path
+        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -full-rescore-every duration
+        how often every test is re-scored (default 1h0m0s)
+  -max-upload-mb MB
+        largest compressed upload in MB (default 50)
+  -open-ui
+        serve the UI without a token, for deployments behind an SSO proxy
+  -protected patterns
+        comma-separated protected branch patterns (default "main,master")
+  -public-url URL
+        URL of the web UI, for links in notifications (env FLAKETRAP_PUBLIC_URL)
+  -rate float
+        requests per second allowed per token (default 10)
+  -redact regexp
+        extra regexp redacted from failure messages (repeatable)
+  -remind-before duration
+        how long before a quarantine expires to announce it; 0 turns it off (default 72h0m0s)
+  -rescore-every duration
+        how often new uploads are scored (default 1m0s)
+  -retention duration
+        how long raw results are kept (default 720h0m0s)
+  -slack-webhook URL
+        Slack incoming webhook URL (default env FLAKETRAP_SLACK_WEBHOOK)
+  -strip regexp
+        extra regexp removed from test names (repeatable)
+  -webhook-secret secret
+        secret that signs webhook requests; required with -webhook-url (default env FLAKETRAP_WEBHOOK_SECRET)
+  -webhook-url URL
+        URL that receives events as signed JSON (default env FLAKETRAP_WEBHOOK_URL)
+```
+
+## flaketrap token
+
+```text
+Usage: flaketrap token create -scope ingest|read|admin [-repo OWNER/NAME] [-name NAME]
+       flaketrap token list
+       flaketrap token revoke ID
+       flaketrap token signout ID
+
+Manages API tokens in the server's database. Ingest tokens upload runs and
+read the quarantine list of one repository; read tokens see everything;
+admin tokens can also change quarantine. A new token is printed once.
+revoke disables a token and signs out every browser that used it; signout
+only does the latter.
+
+Flags:
+  -db path
+        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -name label
+        label shown in token list
+  -repo owner/name
+        repository owner/name; required for ingest tokens
+  -scope scope
+        token scope: ingest, read or admin (required)
+```
+
+## flaketrap migrate
+
+```text
+Usage: flaketrap migrate [flags]
+
+Creates the database or applies pending schema migrations. Every command
+does this on open; migrate does only that, for deploy scripts.
+
+Flags:
+  -db path
+        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+```
