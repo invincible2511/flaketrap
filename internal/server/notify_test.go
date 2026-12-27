@@ -212,6 +212,33 @@ func TestNotifyRejectedBatchDoesNotBlockOthers(t *testing.T) {
 	}
 }
 
+func TestNotifyIsolatesARejectedEvent(t *testing.T) {
+	ctx := context.Background()
+	hook := &fakeSink{name: "webhook", max: 1000, bad: "t617"}
+	e := newEnv(t, nil)
+	var events []notify.Event
+	for i := range 1000 {
+		events = append(events, notify.Event{ID: fmt.Sprint(i), Test: fmt.Sprintf("t%d", i)})
+	}
+	if err := e.srv.deliver(ctx, hook, events); !errors.Is(err, notify.ErrRejected) {
+		t.Fatalf("err = %v, want the rejection", err)
+	}
+	if len(hook.got) != 999 {
+		t.Fatalf("%d events delivered, want 999", len(hook.got))
+	}
+	hook.got = nil
+	if err := e.srv.deliver(ctx, hook, events); !errors.Is(err, notify.ErrRejected) || len(hook.got) != 0 {
+		t.Fatalf("next pass: %v, %d events repeated", err, len(hook.got))
+	}
+	before := e.srv.metrics.notifyErrors.Load()
+	if err := e.srv.deliver(ctx, &fakeSink{name: "down", max: 1000, err: notify.ErrRejected}, events); err == nil {
+		t.Fatal("no error from a sink that refuses everything")
+	}
+	if n := e.srv.metrics.notifyErrors.Load() - before; n > maxRejected {
+		t.Fatalf("%d requests to a sink that refuses everything", n)
+	}
+}
+
 func TestNotifyRecordsEarlierDeliveriesFirst(t *testing.T) {
 	ctx := context.Background()
 	slack := &fakeSink{name: "slack", max: 1000}

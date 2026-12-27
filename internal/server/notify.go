@@ -75,14 +75,26 @@ func (s *Server) deliver(ctx context.Context, sink notify.Sink, events []notify.
 	}
 	events = slices.DeleteFunc(slices.Clone(events), func(e notify.Event) bool { return sent[e.ID] })
 	var errs []error
-	for batch := range slices.Chunk(events, sink.MaxBatch()) {
+	rejected := 0
+	queue := slices.Collect(slices.Chunk(events, sink.MaxBatch()))
+	for len(queue) > 0 {
+		batch := queue[0]
+		queue = queue[1:]
 		if err := sink.Send(ctx, batch); err != nil {
 			s.metrics.notifyErrors.Add(1)
 			errs = append(errs, err)
-			if errors.Is(err, notify.ErrRejected) {
-				continue
+			if !errors.Is(err, notify.ErrRejected) {
+				break
 			}
-			break
+			// Halve the batch to deliver what surrounds the event the
+			// receiver refuses. One that refuses everything is misconfigured.
+			if rejected++; rejected == maxRejected {
+				break
+			}
+			if n := len(batch) / 2; n > 0 {
+				queue = slices.Insert(queue, 0, batch[:n], batch[n:])
+			}
+			continue
 		}
 		s.metrics.notified.Add(int64(len(batch)))
 		ids := eventIDs(batch)
@@ -95,6 +107,10 @@ func (s *Server) deliver(ctx context.Context, sink notify.Sink, events []notify.
 	}
 	return errors.Join(errs...)
 }
+
+// maxRejected bounds refused requests to one sink in a pass: enough to
+// isolate two bad events in a batch of 1000.
+const maxRejected = 20
 
 func eventIDs(events []notify.Event) []string {
 	ids := make([]string, len(events))
@@ -155,7 +171,7 @@ func (s *Server) events(ctx context.Context) ([]notify.Event, error) {
 	for _, ref := range overLimit {
 		out = append(out, notify.Event{
 			ID:   notify.EventID("cap", ref.Repo, ref.Suite, week),
-			Type: notify.AutoQuarantineCap, Repo: ref.Repo, Suite: ref.Suite, URL: s.publicURL("/"),
+			Type: notify.AutoQuarantineCap, Repo: clip(ref.Repo), Suite: clip(ref.Suite), URL: s.publicURL("/"),
 		})
 	}
 	slices.SortStableFunc(out, func(a, b notify.Event) int {
@@ -166,11 +182,15 @@ func (s *Server) events(ctx context.Context) ([]notify.Event, error) {
 
 func (s *Server) event(typ string, n store.Notice) notify.Event {
 	return notify.Event{
-		Type: typ, Repo: n.Repo, Suite: n.Suite, TestID: n.TestID, Test: n.Key, Variant: n.Variant,
-		State: string(n.State), Since: n.Since, Owner: n.Owner, Reason: n.Reason, ExpiresAt: n.ExpiresAt,
+		Type: typ, Repo: clip(n.Repo), Suite: clip(n.Suite), TestID: n.TestID, Test: clip(n.Key), Variant: clip(n.Variant),
+		State: string(n.State), Since: n.Since, Owner: clip(n.Owner), Reason: clip(n.Reason), ExpiresAt: n.ExpiresAt,
 		URL: s.publicURL(fmt.Sprintf("/tests/%d", n.TestID)),
 	}
 }
+
+// clip bounds text from reports, which has no length limit; receivers
+// identify a test by its test_id.
+func clip(v string) string { return notify.Clip(v, 1000) }
 
 func (s *Server) publicURL(path string) string {
 	if s.cfg.PublicURL == "" {

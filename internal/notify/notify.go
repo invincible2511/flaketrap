@@ -213,6 +213,7 @@ func slackText(events []Event) string {
 }
 
 func slackLine(e Event) string {
+	e.Repo, e.Suite, e.Variant, e.Owner = Clip(e.Repo, 100), Clip(e.Suite, 100), Clip(e.Variant, 100), Clip(e.Owner, 100)
 	where := "suite " + slackEscape(e.Suite)
 	if e.Repo != "" {
 		where = slackEscape(e.Repo) + " " + where
@@ -220,7 +221,7 @@ func slackLine(e Event) string {
 	if e.Variant != "" {
 		where += " (" + slackEscape(e.Variant) + ")"
 	}
-	test := "`" + strings.ReplaceAll(slackEscape(clip(e.Test, 300)), "`", "'") + "`"
+	test := "`" + strings.ReplaceAll(slackEscape(Clip(e.Test, 300)), "`", "'") + "`"
 	owner := ""
 	if e.Owner != "" {
 		owner = ", owner " + slackEscape(e.Owner)
@@ -252,7 +253,8 @@ func slackEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ").Replace(s)
 }
 
-func clip(s string, n int) string {
+// Clip cuts s to n characters and marks the cut.
+func Clip(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "..."
 	}
