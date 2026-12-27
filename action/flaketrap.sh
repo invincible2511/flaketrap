@@ -69,7 +69,8 @@ install() {
       die "build provenance of $name could not be verified"
   fi
   if [[ "$ext" == zip ]]; then
-    unzip -q -o "$tmp/$name" "$exe" -d "$bin_dir"
+    # Git Bash has no unzip, and its own tar cannot read zip files.
+    "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$tmp/$name")" -C "$(cygpath -w "$bin_dir")" "$exe"
   else
     tar -xzf "$tmp/$name" -C "$bin_dir" "$exe"
   fi
