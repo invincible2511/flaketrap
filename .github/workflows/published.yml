@@ -2,6 +2,11 @@ name: published
 
 # Uses a release the way users do, with the files from the release page.
 on:
+  # Not a job of the release workflow: the website waits for that one, and a
+  # Mac can take long to get.
+  workflow_run:
+    workflows: [release]
+    types: [completed]
   workflow_call:
   workflow_dispatch:
 
@@ -10,6 +15,7 @@ permissions:
 
 jobs:
   action:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -50,6 +56,7 @@ jobs:
           test "$(flaketrap version)" = "flaketrap $want"
 
   image:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,6 +66,7 @@ jobs:
           test "$(docker run --rm "ghcr.io/invincible2511/flaketrap:$want" version)" = "flaketrap $want"
 
   links:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
