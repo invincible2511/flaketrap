@@ -1,6 +1,6 @@
 name: published
 
-# Runs the action the way users do, with the download from the release page.
+# Uses a release the way users do, with the files from the release page.
 on:
   workflow_call:
   workflow_dispatch:
@@ -57,3 +57,16 @@ jobs:
         run: |
           want="$(sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' action.yml)"
           test "$(docker run --rm "ghcr.io/invincible2511/flaketrap:$want" version)" = "flaketrap $want"
+
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: every download link in the documentation works
+        run: |
+          links="$(grep -rhoE 'https://github\.com/invincible2511/flaketrap/releases/download/[^" )|]+' README.md website/src/content/docs | sort -u)"
+          test "$(wc -l <<<"$links")" -ge 6
+          while read -r link; do
+            echo "$link"
+            curl -fsSIL --retry 3 -o /dev/null "$link"
+          done <<<"$links"

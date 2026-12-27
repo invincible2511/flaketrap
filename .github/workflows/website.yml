@@ -6,6 +6,11 @@ on:
     paths: ["website/**", ".github/workflows/website.yml"]
   pull_request:
     paths: ["website/**", ".github/workflows/website.yml"]
+  # A release changes the download links, so its website goes live once the
+  # files are there.
+  workflow_run:
+    workflows: [release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +22,9 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):')) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     defaults:
       run:
