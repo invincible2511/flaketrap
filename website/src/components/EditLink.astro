@@ -1,0 +1,29 @@
+---
+import Default from '@astrojs/starlight/components/EditLink.astro';
+import { Icon } from '@astrojs/starlight/components';
+
+const { editUrl, entry } = Astro.locals.starlightRoute;
+const issue = new URL('https://github.com/invincible2511/flaketrap/issues/new');
+issue.searchParams.set('title', `Docs: ${entry.data.title}`);
+issue.searchParams.set('body', `Page: ${new URL(Astro.url.pathname, Astro.site)}\n\nWhat is wrong or missing?\n`);
+---
+
+<Default />
+{editUrl && (
+	<a href={issue} class="sl-flex print:hidden">
+		<Icon name="warning" size="1.2em" />
+		Report a problem with this page
+	</a>
+)}
+
+<style>
+	a {
+		gap: 0.5rem;
+		align-items: center;
+		text-decoration: none;
+		color: var(--sl-color-gray-3);
+	}
+	a:hover {
+		color: var(--sl-color-white);
+	}
+</style>
