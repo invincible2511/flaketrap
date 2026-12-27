@@ -37,7 +37,14 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 
 **v0.2**, split in two releases:
 - **v0.0.2:** CI env detection for GitLab, Buildkite and CircleCI; notifications to Slack and to a generic HMAC-signed webhook (new FLAKY or BROKEN test, quarantine expiring soon, quarantined test now BROKEN, auto-quarantine cap hit), each sent once; GitHub check runs with annotations, posted by the Action; revocable UI sessions; summaries that never wait behind a full rescore; quarantine buttons in the UI for admins. Issues are opened by the user's own automation from the webhook, so the server still holds no GitHub credentials.
-- **v0.0.3:** Postgres and multiple replicas, with an advisory lock so one replica rescores.
+- **Documentation (before v0.0.3):** a website built from `website/` and published to GitHub Pages, with a guide for each CI and test runner. The command and action references are generated from the program, and CI fails when they are out of date.
+- **v0.0.3:** Postgres and multiple replicas, in four chunks:
+  1. Postgres storage: `pgx`, its own migrations behind a lock, uploads inserted in batches, and the store and server tests run on both databases in CI. The database password never reaches logs or errors.
+  2. Replicas: which runs wait for scoring, when the last full rescore and cleanup ran, and which suites hit the auto-quarantine cap move from memory into the database. Advisory locks let one replica at a time score, notify and clean up. They need a direct connection or a pooler in session mode.
+  3. `migrate -from flaketrap.db -db postgres://...` copies everything from SQLite into an empty database and compares row counts.
+  4. Load and failure tests with published limits, a check of the published action after each release, and an `action.yml` at the repository root, which the GitHub Marketplace requires.
+
+  Splitting `results` by day waits until the load test shows a need; it only matters far above 1M rows a day.
 
 **v0.3:** `select`, history-based, plus Go change-based selection via `go list -deps -test`.
 
@@ -75,7 +82,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 - `quarantine(test_id, mode, source, reason, owner, expires_at)`
 - Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events`, `tokens`, `sessions` (one per UI sign-in) and `notifications_sent`.
 
-**Retries are attempts on one result.** Surefire `flakyFailure`/`flakyError` means passed after failing; `rerunFailure`/`rerunError` means failed every attempt [11]. Gradle `mergeReruns` [12] and Playwright `includeRetries` [13] emit the same. Jest, pytest-rerunfailures, rspec-retry, Cypress and Playwright's default reporter leave retries out of the XML, so the docs recommend `includeRetries` for Playwright and CI job reruns on the same SHA for the others. Repeated `<testcase>` elements with one identity (Gradle test-retry, `gotestsum --rerun-fails` [14]) are grouped in order. A new `ci_attempt` on the same SHA adds evidence for that commit.
+**Retries are attempts on one result.** Surefire `flakyFailure`/`flakyError` means passed after failing; `rerunFailure`/`rerunError` means failed every attempt [11]. Gradle `mergeReruns` [12] and Playwright `includeRetries` [13] emit the same. Vitest, Jest, pytest-rerunfailures, rspec-retry, Cypress and Playwright's default reporter leave retries out of the XML, so the docs recommend `includeRetries` for Playwright and CI job reruns on the same SHA for the others. Repeated `<testcase>` elements with one identity (Gradle test-retry, `gotestsum --rerun-fails` [14]) are grouped in order. A new `ci_attempt` on the same SHA adds evidence for that commit.
 
 **Identity:**
 - Key: `suite + norm(classname) + "::" + norm(name)`. The test row is unique per suite (and so per repo); the parts are hashed with a separator that cannot occur in a normalised name.
