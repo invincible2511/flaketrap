@@ -23,6 +23,12 @@ jobs:
         run: go vet ./...
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+      # Installed first: "go run" may switch to a newer Go and then check the
+      # standard library of that one.
+      - name: known vulnerabilities
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
       - name: version references agree
         run: scripts/release.sh check
       - name: shellcheck

@@ -2,6 +2,9 @@ module github.com/invincible2511/flaketrap
 
 go 1.25.0
 
+// What releases are built with: the standard library is part of the binary.
+toolchain go1.26.12
+
 require (
 	github.com/jackc/pgx/v5 v5.14.1
 	gopkg.in/yaml.v3 v3.0.1
