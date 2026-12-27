@@ -8,10 +8,12 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"path"
 	"slices"
 	"sort"
@@ -493,8 +495,10 @@ func (s *Store) Rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 	return n, s.clearPending(ctx, pending)
 }
 
-// RescoreRuns re-evaluates only the tests that have results in the given
-// runs. It is what keeps status fresh between full rescores.
+// RescoreRuns re-evaluates the tests that have results in the given runs,
+// which keeps states fresh between full rescores. It leaves out HEALTHY
+// tests without a failure: one more pass cannot change their state, and they
+// are nearly all of the results. Their run counts wait for the full rescore.
 func (s *Store) RescoreRuns(ctx context.Context, runIDs []int64, now time.Time, cfg score.Config, protected Protected) (int, error) {
 	total := 0
 	for batch := range slices.Chunk(runIDs, maxRunIDs) {
@@ -511,25 +515,34 @@ func (s *Store) RescoreRuns(ctx context.Context, runIDs []int64, now time.Time, 
 }
 
 func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, protected Protected, runIDs []int64) (int, error) {
-	// subset limits the tests to those with results in runIDs; nil means all.
+	// subset limits the tests; empty means all.
 	subset, subArgs := "", []any(nil)
 	if runIDs != nil {
-		if len(runIDs) == 0 {
-			return 0, nil
+		tests, err := s.testsToScore(ctx, runIDs)
+		if err != nil || len(tests) == 0 {
+			return 0, err
 		}
-		in, args := anyOf(s.db.postgres, runIDs)
-		subset, subArgs = ` AND r.test_id IN (SELECT test_id FROM results WHERE run_id `+in+`)`, args
+		if s.db.postgres {
+			subset, subArgs = ` AND test_id = ANY(?)`, []any{tests}
+		} else {
+			// JSON, because SQLite limits the number of arguments.
+			list, err := json.Marshal(tests)
+			if err != nil {
+				return 0, fmt.Errorf("store: rescore: %w", err)
+			}
+			subset, subArgs = ` AND test_id IN (SELECT value FROM json_each(?))`, []any{string(list)}
+		}
 	}
-	prev, err := s.loadStatuses(ctx, strings.ReplaceAll(subset, "r.test_id", "test_id"), subArgs)
+	prev, err := s.loadStatuses(ctx, subset, subArgs)
 	if err != nil {
 		return 0, err
 	}
-	args := append([]any{now.Add(-cfg.Window).UnixMilli(), now.UnixMilli()}, subArgs...)
-	rows, err := s.db.QueryContext(ctx, `SELECT r.test_id, r.variant, ru.id, ru.sha, ru.branch, ru.pr,
-			ru.started_at, ru.commit_time, r.attempts, r.failed_attempts, ru.infra_excluded, ru.cancelled
-		FROM runs ru JOIN results r ON r.run_id = ru.id
-		WHERE ru.started_at >= ? AND ru.started_at <= ?`+subset+`
-		ORDER BY r.test_id, r.variant`, args...)
+	runs, first, err := s.runsBetween(ctx, now.Add(-cfg.Window), now, protected)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT test_id, variant, run_id, attempts, failed_attempts FROM results
+		WHERE run_id >= ?`+subset+` ORDER BY test_id, variant`, append([]any{first}, subArgs...)...)
 	if err != nil {
 		return 0, fmt.Errorf("store: rescore query: %w", err)
 	}
@@ -554,35 +567,22 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 	}
 	for rows.Next() {
 		var (
-			k                        statusKey
-			runID, started           int64
-			sha, branch              string
-			pr, attempts, failed     int
-			commit                   sql.NullInt64
-			infraExcluded, cancelled bool
+			k                statusKey
+			run              int64
+			attempts, failed int
 		)
-		if err := rows.Scan(&k.testID, &k.variant, &runID, &sha, &branch, &pr, &started, &commit,
-			&attempts, &failed, &infraExcluded, &cancelled); err != nil {
+		if err := rows.Scan(&k.testID, &k.variant, &run, &attempts, &failed); err != nil {
 			return 0, fmt.Errorf("store: rescore scan: %w", err)
+		}
+		o, ok := runs[run]
+		if !ok {
+			continue
 		}
 		if !have || k != cur {
 			flush()
 			cur, have = k, true
 		}
-		o := score.Observation{
-			RunID:          strconv.FormatInt(runID, 10),
-			SHA:            sha,
-			Branch:         branch,
-			Protected:      protected(branch, pr),
-			Time:           time.UnixMilli(started).UTC(),
-			Attempts:       attempts,
-			FailedAttempts: failed,
-			InfraExcluded:  infraExcluded,
-			Cancelled:      cancelled,
-		}
-		if commit.Valid {
-			o.CommitTime = time.UnixMilli(commit.Int64).UTC()
-		}
+		o.Attempts, o.FailedAttempts = attempts, failed
 		obs = append(obs, o)
 	}
 	if err := rows.Err(); err != nil {
@@ -598,6 +598,62 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 		return 0, err
 	}
 	return len(next), nil
+}
+
+// testsToScore lists the tests in the given runs, except those that are
+// HEALTHY and have no failure.
+func (s *Store) testsToScore(ctx context.Context, runIDs []int64) ([]int64, error) {
+	if len(runIDs) == 0 {
+		return nil, nil
+	}
+	in, args := anyOf(s.db.postgres, runIDs)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT r.test_id FROM results r WHERE r.run_id `+in+` AND (
+		NOT EXISTS (SELECT 1 FROM test_status h WHERE h.test_id = r.test_id AND h.variant = r.variant AND h.state = 'HEALTHY')
+		OR EXISTS (SELECT 1 FROM results f WHERE f.test_id = r.test_id AND f.failed_attempts > 0))`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: tests to score: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: scan test to score: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// runsBetween returns what scoring needs to know about the runs that started
+// in a period, by id, and the lowest of these ids.
+func (s *Store) runsBetween(ctx context.Context, from, to time.Time, protected Protected) (map[int64]score.Observation, int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, sha, branch, pr, started_at, commit_time, infra_excluded, cancelled
+		FROM runs WHERE started_at >= ? AND started_at <= ?`, from.UnixMilli(), to.UnixMilli())
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: runs to score: %w", err)
+	}
+	defer rows.Close()
+	runs, first := map[int64]score.Observation{}, int64(math.MaxInt64)
+	for rows.Next() {
+		var (
+			o           score.Observation
+			id, started int64
+			pr          int
+			commit      sql.NullInt64
+		)
+		if err := rows.Scan(&id, &o.SHA, &o.Branch, &pr, &started, &commit, &o.InfraExcluded, &o.Cancelled); err != nil {
+			return nil, 0, fmt.Errorf("store: scan run to score: %w", err)
+		}
+		o.RunID = strconv.FormatInt(id, 10)
+		o.Protected = protected(o.Branch, pr)
+		o.Time = time.UnixMilli(started).UTC()
+		if commit.Valid {
+			o.CommitTime = time.UnixMilli(commit.Int64).UTC()
+		}
+		runs[id], first = o, min(first, id)
+	}
+	return runs, first, rows.Err()
 }
 
 func (s *Store) loadStatuses(ctx context.Context, where string, args []any) (map[statusKey]score.Status, error) {

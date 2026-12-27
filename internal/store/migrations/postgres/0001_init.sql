@@ -1,4 +1,4 @@
--- The same tables as the SQLite schema up to 0004_background. Times are Unix
+-- The same tables as the SQLite schema up to 0005_score_index. Times are Unix
 -- milliseconds (UTC). Names that lists are sorted by use the "C" collation,
 -- so the order is the same as in SQLite whatever the database's locale.
 
@@ -62,7 +62,10 @@ CREATE TABLE results (
     failure_fp      TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (run_id, test_id, variant)
 );
-CREATE INDEX results_test ON results (test_id, variant);
+-- Scoring reads results only through this index, never the table.
+CREATE INDEX results_score ON results (test_id, variant, run_id, attempts, failed_attempts);
+-- Finds the tests that failed at all, which are few.
+CREATE INDEX results_failed ON results (test_id) WHERE failed_attempts > 0;
 
 CREATE TABLE test_status (
     test_id       BIGINT NOT NULL REFERENCES tests(id),

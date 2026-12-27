@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +223,63 @@ func TestRescoreRunsTouchesOnlyThatRun(t *testing.T) {
 	}
 	if n, _ := s.RescoreRuns(ctx, nil, t0, score.DefaultConfig(), protected); n != 0 {
 		t.Fatalf("empty run list rescored %d", n)
+	}
+}
+
+// A pass over new runs may skip tests, but never one whose state changes.
+func TestRescoreRunsAgreesWithRescore(t *testing.T) {
+	ctx, cfg, protected := context.Background(), score.DefaultConfig(), ProtectedBranches([]string{"main"})
+	rnd := rand.New(rand.NewPCG(1, 2))
+	s := open(t)
+	states := func() map[string]score.State {
+		rows, err := s.Statuses(ctx, Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]score.State{}
+		for _, r := range rows {
+			got[r.Key+"/"+r.Variant] = r.State
+		}
+		return got
+	}
+	seen := map[score.State]bool{}
+	for i := range 60 {
+		var results []junit.Result
+		for name, share := range map[string]float64{"good": 0, "flaky": 0.4, "rare": 0.05, "broken": 1, "late": 0, "fixed": 1} {
+			if name == "late" && i < 30 {
+				continue
+			}
+			out, failed := junit.Passed, 0
+			if rnd.Float64() < share && (name != "fixed" || i < 10) {
+				out, failed = junit.Failed, 1
+			}
+			r := res(name, out, 1, failed, "")
+			r.Variant = []string{"", "linux"}[i%2]
+			results = append(results, r)
+		}
+		got, err := s.Ingest(ctx, run(i, fmt.Sprintf("s%d", i/3)), results)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := t0.Add(time.Duration(i) * time.Hour)
+		if _, err := s.RescoreRuns(ctx, []int64{got.RunID}, now, cfg, protected); err != nil {
+			t.Fatal(err)
+		}
+		quick := states()
+		if _, err := s.Rescore(ctx, now, cfg, protected); err != nil {
+			t.Fatal(err)
+		}
+		if full := states(); !maps.Equal(quick, full) {
+			t.Fatalf("after run %d: %v, the full rescore says %v", i, quick, full)
+		}
+		for _, st := range quick {
+			seen[st] = true
+		}
+	}
+	for _, st := range []score.State{score.New, score.Healthy, score.Flaky, score.Broken} {
+		if !seen[st] {
+			t.Errorf("no test was ever %s, so that state is not covered", st)
+		}
 	}
 }
 
