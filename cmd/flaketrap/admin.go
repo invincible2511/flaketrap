@@ -114,7 +114,7 @@ only does the latter.`)
 		}
 		id, err := strconv.ParseInt(fs.Arg(0), 10, 64)
 		if err != nil {
-			return usagef("token %s: bad ID %q", sub, fs.Arg(0))
+			return usagef("token %s: want the numeric ID that token list shows", sub)
 		}
 		if sub == "signout" {
 			if _, err := st.EndSessions(ctx, id); err != nil {

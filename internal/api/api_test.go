@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invincible2511/flaketrap/internal/store"
 )
@@ -365,5 +366,40 @@ func TestIdemKey(t *testing.T) {
 	m.Variant = "linux"
 	if a == IdemKey(m, []string{"aa", "bb"}) {
 		t.Fatal("variant did not change the key")
+	}
+}
+
+func TestUploadRetries(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		codes []int
+		calls int
+		ok    bool
+	}{
+		{"busy, then stored", []int{503, 429, 202}, 3, true},
+		{"busy for too long", []int{503, 503, 503, 202}, 3, false},
+		{"refused", []int{403, 202}, 1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			calls, sizes := 0, map[int64]bool{}
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n, _ := io.Copy(io.Discard, r.Body)
+				sizes[n] = true
+				w.WriteHeader(c.codes[calls])
+				calls++
+				_, _ = io.WriteString(w, `{"run_id":1}`)
+			}))
+			defer ts.Close()
+			f := filepath.Join(t.TempDir(), "r.xml")
+			if err := os.WriteFile(f, []byte("<testsuite/>"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			client := NewClient(ts.URL, "", "")
+			client.UploadRetries = []time.Duration{time.Millisecond, time.Millisecond}
+			_, err := client.Upload(context.Background(), UploadMeta{Suite: "s"}, []string{f})
+			if calls != c.calls || (err == nil) != c.ok || len(sizes) != 1 {
+				t.Errorf("%d calls, err %v, body sizes %v", calls, err, sizes)
+			}
+		})
 	}
 }

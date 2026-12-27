@@ -119,7 +119,8 @@ func circleci(getenv func(string) string) Meta {
 }
 
 // repoFromURL turns git@host:owner/name.git or https://host/owner/name.git
-// into owner/name. Anything else is returned unchanged.
+// into owner/name. A URL it cannot read gives "", because it may hold
+// credentials; anything else is returned unchanged.
 func repoFromURL(raw string) string {
 	s := strings.TrimSuffix(strings.TrimSpace(raw), ".git")
 	if _, rest, ok := strings.Cut(s, "@"); ok && !strings.Contains(s, "://") {
@@ -129,6 +130,9 @@ func repoFromURL(raw string) string {
 	}
 	if u, err := url.Parse(s); err == nil && u.Host != "" {
 		return strings.Trim(u.Path, "/")
+	}
+	if strings.Contains(s, "://") {
+		return ""
 	}
 	return s
 }

@@ -413,3 +413,15 @@ func TestTokenSignout(t *testing.T) {
 		t.Fatalf("unknown token: %+v", r)
 	}
 }
+
+func TestStrayTokenIsNotEchoed(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "ft.db")
+	for _, args := range [][]string{
+		{"ingest", "-db", db, "-suite", "x", filepath.Join(e2eDir, "clean.xml"), "-token=ft_s3cret"},
+		{"token", "revoke", "-db", db, "ft_s3cret"},
+	} {
+		if r := runCLI(t, nil, args...); r.code == exitOK || strings.Contains(r.stdout+r.stderr, "s3cret") {
+			t.Errorf("%v: code %d, %s", args[:2], r.code, r.stderr)
+		}
+	}
+}

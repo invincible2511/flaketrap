@@ -114,6 +114,8 @@ type Client struct {
 	Token     string
 	HTTP      *http.Client
 	UserAgent string
+	// UploadRetries are the pauses before an upload is tried again.
+	UploadRetries []time.Duration
 }
 
 // NewClient returns a client. Requests time out after 60 seconds, uploads
@@ -125,6 +127,8 @@ func NewClient(baseURL, token, userAgent string) *Client {
 		Token:     token,
 		HTTP:      &http.Client{},
 		UserAgent: userAgent,
+
+		UploadRetries: []time.Duration{2 * time.Second, 8 * time.Second},
 	}
 }
 
@@ -179,6 +183,8 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, co
 }
 
 // Upload sends report files, each gzip-compressed, with the run metadata.
+// It tries again when the server is busy or the connection fails: a lost
+// upload is lost history, and the server ignores one it already has.
 func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string) (UploadResponse, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -198,8 +204,19 @@ func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string) (U
 		return UploadResponse{}, fmt.Errorf("api: %w", err)
 	}
 	var out UploadResponse
-	err = c.do(ctx, http.MethodPost, "/api/v1/uploads", &buf, mw.FormDataContentType(), &out)
-	return out, err
+	for try := 0; ; try++ {
+		err = c.do(ctx, http.MethodPost, "/api/v1/uploads", bytes.NewReader(buf.Bytes()), mw.FormDataContentType(), &out)
+		var se *StatusError
+		final := errors.As(err, &se) && se.Code != http.StatusServiceUnavailable && se.Code != http.StatusTooManyRequests
+		if err == nil || final || try == len(c.UploadRetries) {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return out, err
+		case <-time.After(c.UploadRetries[try]):
+		}
+	}
 }
 
 func addReport(mw *multipart.Writer, path string) error {

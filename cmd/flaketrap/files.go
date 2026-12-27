@@ -27,6 +27,10 @@ func expand(patterns []string) ([]string, error) {
 		}
 	}
 	for _, pat := range patterns {
+		if strings.HasPrefix(pat, "-") {
+			// Not echoed: it can be -token=SECRET.
+			return nil, errors.New("a report path starts with -; put flags before the files, or write ./-name")
+		}
 		if !strings.ContainsAny(pat, "*?[") {
 			info, err := os.Stat(pat)
 			if err != nil {

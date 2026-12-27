@@ -13,6 +13,7 @@ const redacted = "[REDACTED]"
 
 var defaultSecrets = []string{
 	`gh[pousr]_[A-Za-z0-9]{36,}`,
+	`fts?_[0-9a-f]{64}`,
 	`github_pat_[A-Za-z0-9_]{22,}`,
 	`\b(AKIA|ASIA)[0-9A-Z]{16}\b`,
 	`(?i)aws_secret_access_key\s*[=:]\s*\S+`,

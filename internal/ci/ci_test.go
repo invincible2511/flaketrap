@@ -76,6 +76,7 @@ func TestRepoFromURL(t *testing.T) {
 		"ssh://git@github.com/o/r.git":     "o/r",
 		"git@bitbucket.org:team/repo.git":  "team/repo",
 		"o/r":                              "o/r",
+		"https://u:p%zz@host/o/r.git":      "",
 		"":                                 "",
 	} {
 		if got := repoFromURL(in); got != want {
