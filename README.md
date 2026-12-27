@@ -6,7 +6,7 @@ flaketrap reads the JUnit XML your tests already produce. It keeps per-test hist
 
 ## Status
 
-v0.0.1 is the first release. Commands, the API and the database schema may still change before 1.0.
+The current release is v0.0.1. Commands, the API and the database schema may still change before 1.0.
 
 - JUnit parsing for Go (gotestsum, go-junit-report), pytest, Jest, Vitest, Maven Surefire, Gradle, RSpec, .NET and Playwright, and for Cypress through mocha-junit-reporter. Retries are folded into one result per test.
 - A single binary with a SQLite store: `serve` (HTTP API, web UI, background scoring), `run` (quarantine wrapper), `ingest`, `report`, `quarantine`, `token`, `migrate`, `analyze` and `version`. Every command takes `-h`, and so does every subcommand (`flaketrap quarantine add -h`).
@@ -184,7 +184,7 @@ sha256sum --ignore-missing -c checksums.txt
 
 Each archive also carries a GitHub build attestation: `gh attestation verify flaketrap_0.0.1_linux_amd64.tar.gz --repo invincible2511/flaketrap`.
 
-Container images are signed too. From the next release on, their signatures live in a separate package so the image page stays tidy; v0.0.1 keeps its signature next to the image, so drop `COSIGN_REPOSITORY` for that version:
+Container images are signed too. Their signatures live in a separate package so the image page stays tidy; only v0.0.1 keeps its signature next to the image, so drop `COSIGN_REPOSITORY` for that version:
 
 ```sh
 COSIGN_REPOSITORY=ghcr.io/invincible2511/flaketrap-signatures cosign verify ghcr.io/invincible2511/flaketrap:<version> \
@@ -201,6 +201,8 @@ go test ./internal/junit -run TestGolden -update   # refresh parser golden files
 ```
 
 `testdata/README.md` explains how each JUnit fixture was produced. The `fixtures` workflow regenerates the reports of the sample projects in `fixtures/`.
+
+To release, write the upgrade notes to a file and run `scripts/release.sh X.Y.Z notes.md` on an up-to-date `main` whose CI has passed. It moves every version reference, commits, tags and pushes; the `release` workflow then publishes the binaries, the image and the release page, which opens with your notes. `-n` shows the changes without making them.
 
 ## License
 

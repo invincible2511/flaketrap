@@ -134,3 +134,4 @@ release:
     name: flaketrap
   draft: false
   prerelease: auto
+  header: "{{ .TagBody }}"
