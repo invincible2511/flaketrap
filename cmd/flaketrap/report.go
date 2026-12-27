@@ -32,7 +32,7 @@ with the first and update it with the rest. Its annotations point at files
 tracked by git in the current directory. With -server the data
 comes from a flaketrap server, which scores in the background.`)
 	var (
-		db        = fs.String("db", envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db"), "SQLite database `path` (env FLAKETRAP_DB)")
+		db        = a.dbFlag(fs, "")
 		srv       = fs.String("server", a.getenv("FLAKETRAP_SERVER"), "flaketrap server `URL` (env FLAKETRAP_SERVER)")
 		tok       = fs.String("token", "", "API `token` for -server (default env FLAKETRAP_TOKEN)")
 		runID     = fs.Int64("run", 0, "summarise this run `ID`")

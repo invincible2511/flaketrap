@@ -22,10 +22,22 @@ import (
 	"github.com/invincible2511/flaketrap/internal/store"
 )
 
-func (a *app) dbFlag(fs interface {
-	String(string, string, string) *string
-}) *string {
-	return fs.String("db", envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db"), "SQLite database `path` (env FLAKETRAP_DB)")
+// dbFlag adds -db. note, if any, ends its description.
+func (a *app) dbFlag(fs *flag.FlagSet, note string) *string {
+	db := envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db")
+	fs.Var((*dbValue)(&db), "db", "SQLite file or postgres:// URL of the `database` (env FLAKETRAP_DB)"+note)
+	return &db
+}
+
+// dbValue is a string flag that never prints a database password, which -h
+// would do for a default from the environment.
+type dbValue string
+
+func (v *dbValue) String() string { return store.Redact(string(*v)) }
+
+func (v *dbValue) Set(s string) error {
+	*v = dbValue(s)
+	return nil
 }
 
 func (a *app) migrate(ctx context.Context, args []string) error {
@@ -33,7 +45,7 @@ func (a *app) migrate(ctx context.Context, args []string) error {
 
 Creates the database or applies pending schema migrations. Every command
 does this on open; migrate does only that, for deploy scripts.`)
-	db := a.dbFlag(fs)
+	db := a.dbFlag(fs, "")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -61,7 +73,7 @@ read the quarantine list of one repository; read tokens see everything;
 admin tokens can also change quarantine. A new token is printed once.
 revoke disables a token and signs out every browser that used it; signout
 only does the latter.`)
-	db := a.dbFlag(fs)
+	db := a.dbFlag(fs, "")
 	if isHelp(sub) {
 		fs.Usage()
 		return flag.ErrHelp
@@ -177,7 +189,7 @@ is unreachable; commit it as .flaketrap/quarantine.yaml. The other formats
 print skip arguments for that runner, for tests quarantined with -mode
 skip (or every muted test with -all). BROKEN tests are never exported.`)
 	var (
-		db      = a.dbFlag(fs)
+		db      = a.dbFlag(fs, "")
 		srv     = fs.String("server", a.getenv("FLAKETRAP_SERVER"), "flaketrap server `URL` (env FLAKETRAP_SERVER)")
 		tok     = fs.String("token", "", "API `token` for -server (default env FLAKETRAP_TOKEN)")
 		repo    = fs.String("repo", "", "repository `owner/name`, when a suite name exists in several")
@@ -349,7 +361,7 @@ With -slack-webhook or -webhook-url it announces tests that become FLAKY or
 BROKEN, quarantines that are about to expire, and suites with too many
 FLAKY tests to auto-quarantine.`)
 	var (
-		db        = a.dbFlag(fs)
+		db        = a.dbFlag(fs, "")
 		addr      = fs.String("addr", envOr(a.getenv, "FLAKETRAP_ADDR", ":8080"), "listen `address` (env FLAKETRAP_ADDR)")
 		protected = fs.String("protected", "main,master", "comma-separated protected branch `patterns`")
 		every     = fs.Duration("rescore-every", time.Minute, "how often new uploads are scored")
@@ -426,7 +438,7 @@ FLAKY tests to auto-quarantine.`)
 	}()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
-	a.log.Info("serving", "addr", *addr, "db", *db)
+	a.log.Info("serving", "addr", *addr, "db", store.Redact(*db))
 	select {
 	case err := <-errc:
 		stopBG()

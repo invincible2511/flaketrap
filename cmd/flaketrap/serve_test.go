@@ -48,3 +48,20 @@ func TestSinksFromEnv(t *testing.T) {
 		t.Fatalf("unset = %v, %v", sinks, err)
 	}
 }
+
+func TestDatabasePasswordIsNeverPrinted(t *testing.T) {
+	const u = "postgres://ft:s3cret@127.0.0.1:1/ft?sslmode=disable&password=s3cret"
+	env := map[string]string{"FLAKETRAP_DB": u}
+	for _, args := range [][]string{
+		{"serve", "-h"}, {"ingest", "-h"}, {"report", "-h"}, {"quarantine", "list", "-h"}, {"token", "create", "-h"}, {"migrate", "-h"},
+		{"migrate"}, {"report"}, {"serve"}, {"migrate", "-db", "postgres://ft:s3cret/x@db/ft"}, {"migrate", "-db", "postgres://ft:%zzs3cret@db/ft"},
+	} {
+		r := runCLI(t, env, args...)
+		if out := r.stdout + r.stderr; out == "" || strings.Contains(out, "s3cret") {
+			t.Errorf("%v printed %q", args, out)
+		}
+	}
+	if r := runCLI(t, env, "migrate", "-h"); !strings.Contains(r.stderr, "postgres://ft@127.0.0.1:1/ft") {
+		t.Errorf("help does not show the database: %q", r.stderr)
+	}
+}

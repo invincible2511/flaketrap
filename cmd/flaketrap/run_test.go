@@ -15,13 +15,14 @@ import (
 	"github.com/invincible2511/flaketrap/internal/score"
 	"github.com/invincible2511/flaketrap/internal/server"
 	"github.com/invincible2511/flaketrap/internal/store"
+	"github.com/invincible2511/flaketrap/internal/testdb"
 )
 
 // TestMain lets the test binary stand in for a test command: with
 // FT_HELPER_EXIT set it writes FT_HELPER_REPORT (if set) and exits.
 func TestMain(m *testing.M) {
 	if code := os.Getenv("FT_HELPER_EXIT"); code != "" {
-		if os.Getenv("FT_HELPER_ENVCHECK") != "" && (os.Getenv("FLAKETRAP_TOKEN") != "" || os.Getenv("GH_TOKEN") != "") {
+		if os.Getenv("FT_HELPER_ENVCHECK") != "" && (os.Getenv("FLAKETRAP_TOKEN") != "" || os.Getenv("GH_TOKEN") != "" || os.Getenv("FLAKETRAP_DB") != "") {
 			os.Exit(42)
 		}
 		if p := os.Getenv("FT_HELPER_REPORT"); p != "" {
@@ -56,7 +57,7 @@ func newWrapperEnv(t *testing.T) *wrapperEnv {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(dir, "server.db"))
+	st, err := store.Open(ctx, testdb.New(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func TestRunCommandErrors(t *testing.T) {
 
 func TestLocalQuarantineAndTokenCommands(t *testing.T) {
 	dir := t.TempDir()
-	db := filepath.Join(dir, "ft.db")
+	db := testdb.New(t)
 	if r := runCLI(t, nil, "ingest", "-db", db, "-suite", "e2e", "-repo", "acme/api", "-sha", "c1", filepath.Join(e2eDir, "flaky.xml")); r.code != 0 {
 		t.Fatalf("ingest: %+v", r)
 	}
@@ -266,7 +267,7 @@ func TestLocalQuarantineAndTokenCommands(t *testing.T) {
 	if r := runCLI(t, nil, "token", "frob"); r.code != exitUsage {
 		t.Fatalf("unknown subcommand: %+v", r)
 	}
-	if r := runCLI(t, nil, "migrate", "-db", filepath.Join(dir, "new.db")); r.code != 0 {
+	if r := runCLI(t, nil, "migrate", "-db", testdb.New(t)); r.code != 0 {
 		t.Fatalf("migrate: %+v", r)
 	}
 }
@@ -275,6 +276,7 @@ func TestRunHidesTokensFromTheCommand(t *testing.T) {
 	e := newWrapperEnv(t)
 	t.Setenv("FLAKETRAP_TOKEN", "ft_secret")
 	t.Setenv("GH_TOKEN", "ghs_secret")
+	t.Setenv("FLAKETRAP_DB", "postgres://ft:s3cret@db/ft")
 	t.Setenv("FT_HELPER_ENVCHECK", "1")
 	if r := e.wrap(0, xmlAllPass, "-server", e.url); r.code != 0 {
 		t.Fatalf("command saw a token: code %d\nstderr: %s", r.code, r.stderr)
@@ -283,7 +285,7 @@ func TestRunHidesTokensFromTheCommand(t *testing.T) {
 
 func TestExportDoesNotTruncateOnBadFormat(t *testing.T) {
 	dir := t.TempDir()
-	db := filepath.Join(dir, "ft.db")
+	db := testdb.New(t)
 	out := filepath.Join(dir, "q.yaml")
 	if err := os.WriteFile(out, []byte("keep me"), 0o644); err != nil {
 		t.Fatal(err)

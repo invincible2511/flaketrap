@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/score"
@@ -87,12 +86,8 @@ func (s *Store) Sent(ctx context.Context, sink string, ids []string) (map[string
 	sent := map[string]bool{}
 	// Chunked to stay under SQLite's bound-parameter limit.
 	for chunk := range slices.Chunk(ids, 500) {
-		args := []any{sink}
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		rows, err := s.db.QueryContext(ctx, `SELECT id FROM notifications_sent WHERE sink = ? AND id IN (?`+
-			strings.Repeat(", ?", len(chunk)-1)+`)`, args...)
+		in, args := anyOf(s.db.postgres, chunk)
+		rows, err := s.db.QueryContext(ctx, `SELECT id FROM notifications_sent WHERE sink = ? AND id `+in, append([]any{sink}, args...)...)
 		if err != nil {
 			return nil, fmt.Errorf("store: sent notifications: %w", err)
 		}
@@ -114,7 +109,7 @@ func (s *Store) Sent(ctx context.Context, sink string, ids []string) (map[string
 
 // MarkSent records that ids were delivered to sink.
 func (s *Store) MarkSent(ctx context.Context, sink string, ids []string, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx *transaction) error {
 		for _, id := range ids {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO notifications_sent (sink, id, sent_at) VALUES (?, ?, ?)
 				ON CONFLICT DO NOTHING`, sink, id, now.UnixMilli()); err != nil {

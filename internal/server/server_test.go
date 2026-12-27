@@ -20,6 +20,7 @@ import (
 
 	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/store"
+	"github.com/invincible2511/flaketrap/internal/testdb"
 )
 
 var now = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -38,7 +39,7 @@ type env struct {
 func newEnv(t *testing.T, mod func(*Config)) *env {
 	t.Helper()
 	ctx := context.Background()
-	db := filepath.Join(t.TempDir(), "ft.db")
+	db := testdb.New(t)
 	st, err := store.Open(ctx, db)
 	if err != nil {
 		t.Fatal(err)

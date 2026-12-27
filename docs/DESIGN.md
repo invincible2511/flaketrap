@@ -69,7 +69,8 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 **Flow:** `flaketrap run -- <cmd>` uploads the JUnit files and fetches the quarantine list to decide the exit code. The server process holds the API, the UI (`html/template` plus `embed.FS`, no JS build) and the rescorer.
 
 **Dependencies:** the stdlib (`net/http`, `slog`, `encoding/xml`, `flag`), `modernc.org/sqlite` (pure Go, so CGO stays off), `pgx/v5` and `yaml.v3`.
-- SQL is written with `?` placeholders and rebound for Postgres.
+- SQL is written once, with `?` placeholders that are numbered for Postgres. Only uploads and status writes have a Postgres version of their own, because a round trip per row is too slow over a network. On Postgres, text is cleaned of NUL and invalid UTF-8, and names sort by byte value as in SQLite.
+- A Postgres upload only adds rows until its last step, so uploads of one suite do not wait for each other. Transactions that end in a deadlock run again.
 - On Postgres, replicas are stateless and the rescorer takes `pg_try_advisory_lock` so only one replica rescores at a time.
 
 ## 5. Data model
@@ -199,7 +200,7 @@ tests:
 - A test that fails on every attempt from some point on is BROKEN.
 - Reordering or re-uploading runs leaves every state unchanged.
 
-**Other tests:** parser fuzzing; the store suite on SQLite always and on Postgres when `FLAKETRAP_PG_URL` is set; an `httptest` end-to-end test of the wrapper's exit-code matrix.
+**Other tests:** parser fuzzing; the store suite on SQLite always and on Postgres when `FLAKETRAP_TEST_POSTGRES` is set (CI uses 15 and 18), as are the server and command tests; an `httptest` end-to-end test of the wrapper's exit-code matrix.
 
 **Layout:** `cmd/flaketrap`, `internal/{junit,identity,score,store,server,ci,quarantine,report}`, `action/`, `testdata/`, `fixtures/`.
 

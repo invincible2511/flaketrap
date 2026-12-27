@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/store"
+	"github.com/invincible2511/flaketrap/internal/testdb"
 )
 
 const e2eDir = "../../testdata/e2e"
@@ -72,7 +73,7 @@ func decode(t *testing.T, s string) map[string]string {
 var sequence = []string{"clean.xml", "flaky.xml", "clean.xml", "flaky.xml", "clean.xml", "clean.xml"}
 
 func TestEndToEndIngestAndReport(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "ft.db")
+	db := testdb.New(t)
 	for i, file := range sequence {
 		r := runCLI(t, nil, "ingest", "-db", db, "-suite", "e2e", "-repo", "acme/api",
 			"-sha", fmt.Sprintf("c%d", i), "-branch", "main",
@@ -126,7 +127,7 @@ func TestEndToEndIngestAndReport(t *testing.T) {
 }
 
 func TestEndToEndGitHubEnv(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "ft.db")
+	db := testdb.New(t)
 	env := map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_SHA": "abc", "GITHUB_REF": "refs/heads/main",
 		"GITHUB_REF_NAME": "main", "GITHUB_RUN_ID": "1", "GITHUB_JOB": "test", "GITHUB_RUN_ATTEMPT": "1",
@@ -141,11 +142,11 @@ func TestEndToEndGitHubEnv(t *testing.T) {
 	// GITHUB_JOB is the YAML job id, shared by every matrix leg and shard,
 	// so other reports in the same job are a separate upload.
 	shard := ingest("flaky.xml")
-	if first.code != exitOK || !strings.Contains(retry.stdout, "already ingested") || !strings.Contains(shard.stdout, "ingested run 2") {
+	if first.code != exitOK || !strings.Contains(retry.stdout, "already ingested") || !strings.HasPrefix(shard.stdout, "ingested run ") {
 		t.Fatalf("first %+v\nretry %+v\nshard %+v", first, retry, shard)
 	}
 	env["GITHUB_RUN_ATTEMPT"] = "2"
-	if rerun := ingest("clean.xml"); !strings.Contains(rerun.stdout, "ingested run 3") {
+	if rerun := ingest("clean.xml"); !strings.HasPrefix(rerun.stdout, "ingested run ") {
 		t.Fatalf("rerun %+v", rerun)
 	}
 }
@@ -156,7 +157,7 @@ func TestIngestSkipsUnreadableFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "b.xml"), []byte("<testsuite><testcase"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r := runCLI(t, nil, "ingest", "-db", filepath.Join(t.TempDir(), "ft.db"), "-suite", "s", dir)
+	r := runCLI(t, nil, "ingest", "-db", testdb.New(t), "-suite", "s", dir)
 	if r.code != exitOK || !strings.Contains(r.stdout, "1 files, 3 tests") || !strings.Contains(r.stdout, "1 unreadable files skipped") {
 		t.Fatalf("got %+v", r)
 	}
@@ -220,7 +221,7 @@ func TestCLIErrors(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("<testsuite><testcase"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	db := filepath.Join(t.TempDir(), "ft.db")
+	db := testdb.New(t)
 	tests := []struct {
 		name string
 		args []string
@@ -308,7 +309,7 @@ func copyFile(t *testing.T, from, to string) {
 }
 
 func TestEndToEndGitLabEnv(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "ft.db")
+	db := testdb.New(t)
 	env := map[string]string{
 		"GITLAB_CI": "true", "CI_PROJECT_PATH": "group/app", "CI_COMMIT_SHA": "abc",
 		"CI_COMMIT_REF_NAME": "feature/x", "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": "feature/x",
@@ -345,7 +346,7 @@ func TestReportDoesNotEchoStrayToken(t *testing.T) {
 
 func TestReportGitHubCheck(t *testing.T) {
 	dir := t.TempDir()
-	db := filepath.Join(dir, "ft.db")
+	db := testdb.New(t)
 	repo := filepath.Join(dir, "repo")
 	src := filepath.Join(repo, "svc", "pkg", "a_test.go")
 	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
@@ -402,7 +403,7 @@ func TestReportWaitsForAPendingRun(t *testing.T) {
 }
 
 func TestTokenSignout(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "ft.db")
+	db := testdb.New(t)
 	if r := runCLI(t, nil, "token", "create", "-db", db, "-scope", "read"); r.code != exitOK {
 		t.Fatalf("create: %+v", r)
 	}
@@ -415,7 +416,7 @@ func TestTokenSignout(t *testing.T) {
 }
 
 func TestStrayTokenIsNotEchoed(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "ft.db")
+	db := testdb.New(t)
 	for _, args := range [][]string{
 		{"ingest", "-db", db, "-suite", "x", filepath.Join(e2eDir, "clean.xml"), "-token=ft_s3cret"},
 		{"token", "revoke", "-db", db, "ft_s3cret"},

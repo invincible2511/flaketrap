@@ -32,6 +32,31 @@ jobs:
       - name: test
         run: go test -race ./...
 
+  postgres:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported version and the newest.
+        version: ["15", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.version }}
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: test
+        env:
+          FLAKETRAP_TEST_POSTGRES: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
+        run: go test -race ./internal/store ./internal/server ./cmd/flaketrap
+
   action:
     runs-on: ubuntu-latest
     permissions:

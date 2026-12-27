@@ -54,7 +54,7 @@ export default defineConfig({
         },
         {
           label: 'Run the server',
-          items: ['server/deploy', 'server/tokens', 'server/operate', 'server/security', 'server/verify-releases'],
+          items: ['server/deploy', 'server/postgres', 'server/tokens', 'server/operate', 'server/security', 'server/verify-releases'],
         },
         {
           label: 'Reference',

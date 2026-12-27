@@ -14,6 +14,7 @@ import (
 
 	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/quarantine"
+	"github.com/invincible2511/flaketrap/internal/store"
 )
 
 // exitCode makes the CLI exit with a given status without logging an
@@ -122,7 +123,11 @@ func (a *app) exec(ctx context.Context, argv []string) (int, error) {
 	// Test code and its dependencies have no business with these tokens:
 	// an ingest token could forge the history that decides quarantine.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		k, _, _ := strings.Cut(kv, "=")
+		k, v, _ := strings.Cut(kv, "=")
+		// A PostgreSQL URL usually holds a password.
+		if strings.EqualFold(k, "FLAKETRAP_DB") && store.IsPostgres(v) {
+			return true
+		}
 		return strings.EqualFold(k, "FLAKETRAP_TOKEN") || strings.EqualFold(k, "GH_TOKEN") || strings.EqualFold(k, "GITHUB_TOKEN")
 	})
 	cmd.WaitDelay = 10 * time.Second

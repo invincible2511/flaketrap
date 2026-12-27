@@ -2,26 +2,36 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
-	"path/filepath"
+	"io/fs"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/score"
+	"github.com/invincible2511/flaketrap/internal/testdb"
 )
 
 var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 func open(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "ft.db"))
+	s, err := Open(context.Background(), testdb.New(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+func (d *database) Exec(query string, args ...any) (sql.Result, error) {
+	return d.ExecContext(context.Background(), query, args...)
+}
+
+func (d *database) QueryRow(query string, args ...any) *sql.Row {
+	return d.QueryRowContext(context.Background(), query, args...)
 }
 
 func res(key string, out junit.Outcome, attempts, failed int, msg string) junit.Result {
@@ -44,13 +54,17 @@ func count(t *testing.T, s *Store, table string) int {
 }
 
 func TestMigrateIsIdempotent(t *testing.T) {
-	files, err := migrations.ReadDir("migrations")
+	db := testdb.New(t)
+	glob := "migrations/*.sql"
+	if IsPostgres(db) {
+		glob = "migrations/postgres/*.sql"
+	}
+	files, err := fs.Glob(migrations, glob)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
 	for range 2 {
-		s, err := Open(context.Background(), filepath.Join(dir, "ft.db"))
+		s, err := Open(context.Background(), db)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,10 +275,10 @@ func TestFileIsPartOfIdentityWhenClassnameIsEmpty(t *testing.T) {
 }
 
 func TestConcurrentIngest(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ft.db")
+	db := testdb.New(t)
 	var stores []*Store
 	for range 2 {
-		s, err := Open(context.Background(), path)
+		s, err := Open(context.Background(), db)
 		if err != nil {
 			t.Fatal(err)
 		}

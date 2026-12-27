@@ -31,7 +31,7 @@ type uploadFlags struct {
 
 func (a *app) addUploadFlags(fs *flag.FlagSet) *uploadFlags {
 	f := &uploadFlags{
-		db:        fs.String("db", envOr(a.getenv, "FLAKETRAP_DB", "flaketrap.db"), "SQLite database `path` (env FLAKETRAP_DB); ignored with -server"),
+		db:        a.dbFlag(fs, "; ignored with -server"),
 		server:    fs.String("server", a.getenv("FLAKETRAP_SERVER"), "flaketrap server `URL` to upload to instead of a local database (env FLAKETRAP_SERVER)"),
 		token:     fs.String("token", "", "API `token` for -server (default env FLAKETRAP_TOKEN)"),
 		suite:     fs.String("suite", "", "test suite `name`, for example api (required)"),

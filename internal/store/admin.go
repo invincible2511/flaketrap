@@ -58,7 +58,7 @@ func (s *Store) CreateToken(ctx context.Context, name, scope, repo string, now t
 		return "", Token{}, err
 	}
 	t := Token{Name: name, Scope: scope, Repo: repo, CreatedAt: now.UTC().Truncate(time.Millisecond)}
-	err = s.tx(ctx, func(tx *sql.Tx) error {
+	err = s.tx(ctx, func(tx *transaction) error {
 		var repoID any
 		if repo != "" {
 			id, err := ensureRepo(ctx, tx, repo)
@@ -122,13 +122,20 @@ func (s *Store) liveToken(ctx context.Context, now time.Time, where string, args
 	// Record use at most once a minute, and only when nobody is writing: a
 	// busy database must not turn a valid token away or slow a read down.
 	if !used.Valid || now.UnixMilli()-used.Int64 > time.Minute.Milliseconds() {
-		select {
-		case s.writer <- struct{}{}:
+		record := func() {
 			if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = ? WHERE id = ?`, now.UnixMilli(), t.ID); err == nil {
 				used = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
 			}
-			s.unlockWriter()
-		default:
+		}
+		if s.db.postgres {
+			record()
+		} else {
+			select {
+			case s.writer <- struct{}{}:
+				record()
+				s.unlockWriter()
+			default:
+			}
 		}
 	}
 	t.LastUsedAt = optTime(used)
@@ -181,12 +188,11 @@ func optTime(v sql.NullInt64) time.Time {
 	return time.UnixMilli(v.Int64).UTC()
 }
 
-func ensureRepo(ctx context.Context, tx *sql.Tx, repo string) (int64, error) {
-	var id int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO repos (name) VALUES (?)
-		ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id`, repo).Scan(&id)
+func ensureRepo(ctx context.Context, tx *transaction, repo string) (int64, error) {
+	id, err := ensureRow(ctx, tx, `SELECT id FROM repos WHERE name = ?`,
+		`INSERT INTO repos (name) VALUES (?) ON CONFLICT DO NOTHING`, repo)
 	if err != nil {
-		return 0, fmt.Errorf("upsert repo: %w", err)
+		return 0, fmt.Errorf("repository: %w", err)
 	}
 	return id, nil
 }
@@ -229,8 +235,11 @@ func (s *Store) FindTest(ctx context.Context, ref TestRef) (int64, error) {
 	return findTest(ctx, s.db, ref)
 }
 
+// queryer is a database or a transaction in it.
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 func findTest(ctx context.Context, q queryer, ref TestRef) (int64, error) {
@@ -322,37 +331,45 @@ func (s *Store) Quarantine(ctx context.Context, req QuarantineRequest, now time.
 	if req.Source == "" {
 		req.Source = SourceManual
 	}
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx *transaction) error {
 		id, err := findTest(ctx, tx, req.TestRef)
 		if err != nil {
 			return err
 		}
-		return quarantineTx(ctx, tx, id, req, now)
+		_, err = quarantineTx(ctx, tx, id, req, now)
+		return err
 	})
 }
 
 // quarantineTx keeps created_at when it updates an entry that is in force;
-// an expired entry starts over.
-func quarantineTx(ctx context.Context, tx *sql.Tx, testID int64, req QuarantineRequest, now time.Time) error {
+// an expired entry starts over. An automatic request leaves an entry that is
+// in force alone, because somebody may have added it just now; it reports
+// whether it changed anything.
+func quarantineTx(ctx context.Context, tx *transaction, testID int64, req QuarantineRequest, now time.Time) (bool, error) {
 	var expires any
 	if !req.ExpiresAt.IsZero() {
 		expires = req.ExpiresAt.UnixMilli()
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO quarantine (test_id, mode, source, reason, owner, created_at, expires_at)
+	res, err := tx.ExecContext(ctx, `INSERT INTO quarantine (test_id, mode, source, reason, owner, created_at, expires_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (test_id) DO UPDATE SET mode = excluded.mode, source = excluded.source,
 			reason = excluded.reason, owner = excluded.owner, expires_at = excluded.expires_at,
 			created_at = CASE WHEN quarantine.expires_at <= excluded.created_at
-				THEN excluded.created_at ELSE quarantine.created_at END`,
-		testID, req.Mode, req.Source, req.Reason, req.Owner, now.UnixMilli(), expires); err != nil {
-		return fmt.Errorf("store: quarantine: %w", err)
+				THEN excluded.created_at ELSE quarantine.created_at END
+		WHERE excluded.source <> 'auto' OR quarantine.expires_at <= excluded.created_at`,
+		testID, req.Mode, req.Source, req.Reason, req.Owner, now.UnixMilli(), expires)
+	if err != nil {
+		return false, fmt.Errorf("store: quarantine: %w", err)
 	}
-	return audit(ctx, tx, now, req.Actor, "quarantine", testID, fmt.Sprintf("mode=%s source=%s reason=%q", req.Mode, req.Source, req.Reason))
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	return true, audit(ctx, tx, now, req.Actor, "quarantine", testID, fmt.Sprintf("mode=%s source=%s reason=%q", req.Mode, req.Source, req.Reason))
 }
 
 // Unquarantine removes a test from quarantine.
 func (s *Store) Unquarantine(ctx context.Context, ref TestRef, actor string, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx *transaction) error {
 		id, err := findTest(ctx, tx, ref)
 		if err != nil {
 			return err
@@ -368,7 +385,7 @@ func (s *Store) Unquarantine(ctx context.Context, ref TestRef, actor string, now
 	})
 }
 
-func audit(ctx context.Context, tx *sql.Tx, now time.Time, actor, action string, testID int64, detail string) error {
+func audit(ctx context.Context, tx *transaction, now time.Time, actor, action string, testID int64, detail string) error {
 	if actor == "" {
 		actor = "unknown"
 	}
@@ -471,7 +488,8 @@ type AutoQuarantineResult struct {
 // failure that should be looked at, not hidden.
 func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, now time.Time) (AutoQuarantineResult, error) {
 	var res AutoQuarantineResult
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx *transaction) error {
+		res = AutoQuarantineResult{}
 		rows, err := tx.QueryContext(ctx, `SELECT su.id, re.name, su.name,
 				(SELECT COUNT(DISTINCT ts.test_id) FROM test_status ts JOIN tests t2 ON t2.id = ts.test_id
 					WHERE t2.suite_id = su.id AND ts.state <> 'INACTIVE'),
@@ -517,10 +535,13 @@ func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, no
 			for _, id := range candidates {
 				req := QuarantineRequest{Mode: ModeMute, Source: SourceAuto, Reason: "FLAKY", Actor: "auto",
 					ExpiresAt: now.Add(cfg.For)}
-				if err := quarantineTx(ctx, tx, id, req, now); err != nil {
+				added, err := quarantineTx(ctx, tx, id, req, now)
+				if err != nil {
 					return err
 				}
-				res.Added++
+				if added {
+					res.Added++
+				}
 			}
 		}
 		return nil
@@ -528,7 +549,7 @@ func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, no
 	return res, err
 }
 
-func flakyUnquarantined(ctx context.Context, tx *sql.Tx, suiteID int64, now time.Time) ([]int64, error) {
+func flakyUnquarantined(ctx context.Context, tx *transaction, suiteID int64, now time.Time) ([]int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ts.test_id FROM test_status ts JOIN tests t ON t.id = ts.test_id
 		WHERE t.suite_id = ? AND ts.state = 'FLAKY'
 			AND NOT EXISTS (SELECT 1 FROM test_status b WHERE b.test_id = ts.test_id AND b.state = 'BROKEN')

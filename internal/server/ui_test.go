@@ -237,13 +237,17 @@ func TestQuarantineForm(t *testing.T) {
 	if resp, _ := admin.post("/tests/999/quarantine", e.ts.URL, good); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown test: %d", resp.StatusCode)
 	}
-	db, err := sql.Open("sqlite", e.db)
+	driver, list := "sqlite", `group_concat(actor || ' ' || action, ', ')`
+	if store.IsPostgres(e.db) {
+		driver, list = "pgx", `string_agg(actor || ' ' || action, ', ')`
+	}
+	db, err := sql.Open(driver, e.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	var audit string
-	if err := db.QueryRow(`SELECT group_concat(actor || ' ' || action, ', ') FROM (SELECT * FROM audit_events ORDER BY id)`).Scan(&audit); err != nil ||
+	if err := db.QueryRow(`SELECT ` + list + ` FROM (SELECT * FROM audit_events ORDER BY id) a`).Scan(&audit); err != nil ||
 		audit != "token:3:root quarantine, token:3:root quarantine, token:3:root unquarantine" {
 		t.Fatalf("audit = %q, %v", audit, err)
 	}

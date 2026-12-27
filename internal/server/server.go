@@ -319,7 +319,7 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 
 func (s *Server) internalError(w http.ResponseWriter, err error) {
 	if store.IsBusy(err) {
-		s.log.Warn("request refused: database locked by another process", "err", err)
+		s.log.Warn("request refused: the database is not available", "err", err)
 		writeBusy(w)
 		return
 	}

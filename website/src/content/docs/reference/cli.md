@@ -32,8 +32,8 @@ Flags:
         the run was cancelled; it is stored but not scored
   -commit-time time
         commit time in RFC 3339, used to order runs
-  -db path
-        SQLite database path (env FLAKETRAP_DB); ignored with -server (default "flaketrap.db")
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB); ignored with -server (default flaketrap.db)
   -ingest
         also store the run (in -db, or on -server)
   -job name
@@ -90,8 +90,8 @@ Flags:
         the run was cancelled; it is stored but not scored
   -commit-time time
         commit time in RFC 3339, used to order runs
-  -db path
-        SQLite database path (env FLAKETRAP_DB); ignored with -server (default "flaketrap.db")
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB); ignored with -server (default flaketrap.db)
   -job name
         CI job name
   -pr number
@@ -141,8 +141,8 @@ comes from a flaketrap server, which scores in the background.
 Flags:
   -base-url URL
         public UI URL for links in markdown (env FLAKETRAP_PUBLIC_URL)
-  -db path
-        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB) (default flaketrap.db)
   -exit-code status
         github-check: status of the test command after quarantine; decides whether the check passes
   -format format
@@ -191,8 +191,8 @@ Flags:
         export: include mute-mode tests in skip formats
   -days days
         quarantine for this many days; 0 means no expiry (default 28)
-  -db path
-        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB) (default flaketrap.db)
   -expired
         list: include expired entries
   -format format
@@ -270,8 +270,8 @@ Flags:
         quarantine FLAKY tests automatically for 28 days, at most 2% of a suite or 50 tests
   -burst int
         request burst allowed per token (default 60)
-  -db path
-        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB) (default flaketrap.db)
   -full-rescore-every duration
         how often every test is re-scored (default 1h0m0s)
   -max-upload-mb MB
@@ -317,8 +317,8 @@ revoke disables a token and signs out every browser that used it; signout
 only does the latter.
 
 Flags:
-  -db path
-        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB) (default flaketrap.db)
   -name label
         label shown in token list
   -repo owner/name
@@ -336,6 +336,6 @@ Creates the database or applies pending schema migrations. Every command
 does this on open; migrate does only that, for deploy scripts.
 
 Flags:
-  -db path
-        SQLite database path (env FLAKETRAP_DB) (default "flaketrap.db")
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB) (default flaketrap.db)
 ```

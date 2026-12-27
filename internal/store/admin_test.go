@@ -324,6 +324,9 @@ func TestSessions(t *testing.T) {
 
 func TestWritersQueue(t *testing.T) {
 	s, ctx := open(t), context.Background()
+	if s.db.postgres {
+		t.Skip("PostgreSQL has many writers")
+	}
 	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	secret, tok, err := s.CreateToken(ctx, "ro", ScopeRead, "", at)
 	if err != nil {

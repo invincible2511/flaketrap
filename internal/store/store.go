@@ -1,16 +1,17 @@
-// Package store keeps run history and test status in SQLite. Ingest only
-// appends runs and results; status is derived by Rescore.
+// Package store keeps run history and test status in SQLite or PostgreSQL.
+// Ingest only appends runs and results; status is derived by Rescore.
 package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
-	"net/url"
 	"path"
 	"slices"
 	"sort"
@@ -18,47 +19,45 @@ import (
 	"strings"
 	"time"
 
-	"modernc.org/sqlite" // also registers the pure-Go "sqlite" driver
-	sqlite3 "modernc.org/sqlite/lib"
-
 	"github.com/invincible2511/flaketrap/internal/identity"
 	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/score"
 )
 
-//go:embed migrations/*.sql
+//go:embed migrations/*.sql migrations/postgres/*.sql
 var migrations embed.FS
 
 // samplesPerTest bounds failure_samples rows kept for each test.
 const samplesPerTest = 5
 
-// Store is a handle to one SQLite database. It is safe for concurrent use.
+// Store is a handle to one database. It is safe for concurrent use.
 type Store struct {
-	db *sql.DB
+	db *database
 	// writer admits one write transaction at a time. SQLite has a single
 	// writer anyway, but waiting here ends with the caller's context, while
 	// SQLite gives up after busy_timeout however short the queue is.
 	writer chan struct{}
 }
 
-// Open opens or creates the database at path and applies migrations.
-func Open(ctx context.Context, dbPath string) (*Store, error) {
-	q := url.Values{}
-	q.Add("_pragma", "foreign_keys(1)")
-	q.Add("_pragma", "journal_mode(WAL)")
-	q.Add("_pragma", "busy_timeout(5000)")
-	q.Add("_pragma", "synchronous(NORMAL)")
-	// A deferred transaction that reads before it writes gets SQLITE_BUSY
-	// at once when another writer holds the lock, without waiting for
-	// busy_timeout. Taking the write lock up front makes it wait.
-	q.Add("_txlock", "immediate")
-	db, err := sql.Open("sqlite", dbPath+"?"+q.Encode())
-	if err != nil {
-		return nil, fmt.Errorf("store: open %s: %w", dbPath, err)
+// Open opens the database and applies migrations. db is the path of a
+// SQLite file, which is created if needed, or the URL of a PostgreSQL
+// database.
+func Open(ctx context.Context, db string) (*Store, error) {
+	var (
+		conn *sql.DB
+		err  error
+	)
+	if IsPostgres(db) {
+		conn, err = openPostgres(db)
+	} else {
+		conn, err = openSQLite(db)
 	}
-	s := &Store{db: db, writer: make(chan struct{}, 1)}
+	if err != nil {
+		return nil, fmt.Errorf("store: open %s: %w", Redact(db), err)
+	}
+	s := &Store{db: &database{DB: conn, postgres: IsPostgres(db)}, writer: make(chan struct{}, 1)}
 	if err := s.Migrate(ctx); err != nil {
-		db.Close()
+		conn.Close()
 		return nil, err
 	}
 	return s, nil
@@ -67,13 +66,35 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 // Close releases the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Migrate applies pending migrations in file-name order, each in its own
-// transaction.
+// Migrate applies pending migrations in file-name order.
 func (s *Store) Migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+	if s.db.postgres {
+		// One transaction for all, behind a lock, so that servers starting
+		// together do not run the same migration twice.
+		return s.tx(ctx, func(tx *transaction) error {
+			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(?)`, migrateLock); err != nil {
+				return fmt.Errorf("store: lock for migrations: %w", err)
+			}
+			if err := checkPostgres(ctx, tx); err != nil {
+				return fmt.Errorf("store: %w", err)
+			}
+			return migrate(ctx, tx, "migrations/postgres/*.sql", func(fn func(*transaction) error) error { return fn(tx) })
+		})
+	}
+	return migrate(ctx, s.db, "migrations/*.sql", func(fn func(*transaction) error) error { return s.tx(ctx, fn) })
+}
+
+// migrateLock is the PostgreSQL advisory lock held while migrating. The
+// number only has to differ from what other programs in the database use.
+const migrateLock = 0x666c616b65 << 8
+
+// migrate applies the files matching glob that db has not seen, each in a
+// transaction that inTx provides.
+func migrate(ctx context.Context, db queryer, glob string, inTx func(func(*transaction) error) error) error {
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)`); err != nil {
 		return fmt.Errorf("store: create schema_migrations: %w", err)
 	}
-	names, err := fs.Glob(migrations, "migrations/*.sql")
+	names, err := fs.Glob(migrations, glob)
 	if err != nil {
 		return fmt.Errorf("store: list migrations: %w", err)
 	}
@@ -81,7 +102,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	for _, name := range names {
 		version := strings.TrimSuffix(path.Base(name), ".sql")
 		var n int
-		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).Scan(&n); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).Scan(&n); err != nil {
 			return fmt.Errorf("store: check migration %s: %w", version, err)
 		}
 		if n > 0 {
@@ -91,7 +112,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("store: read migration %s: %w", version, err)
 		}
-		err = s.tx(ctx, func(tx *sql.Tx) error {
+		err = inTx(func(tx *transaction) error {
 			if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 				return err
 			}
@@ -105,13 +126,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return nil
 }
 
-// IsBusy reports whether err means another process kept the database locked.
-func IsBusy(err error) bool {
-	var se *sqlite.Error
-	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY
-}
-
+// lockWriter waits for this process's turn to write to SQLite. PostgreSQL
+// has many writers, so there is nothing to wait for.
 func (s *Store) lockWriter(ctx context.Context) error {
+	if s.db.postgres {
+		return nil
+	}
 	select {
 	case s.writer <- struct{}{}:
 		return nil
@@ -120,7 +140,11 @@ func (s *Store) lockWriter(ctx context.Context) error {
 	}
 }
 
-func (s *Store) unlockWriter() { <-s.writer }
+func (s *Store) unlockWriter() {
+	if !s.db.postgres {
+		<-s.writer
+	}
+}
 
 // exec runs one write statement outside a transaction.
 func (s *Store) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
@@ -131,16 +155,31 @@ func (s *Store) exec(ctx context.Context, query string, args ...any) (sql.Result
 	return s.db.ExecContext(ctx, query, args...)
 }
 
-func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+// txAttempts bounds how often a transaction that PostgreSQL ended because of
+// another one is run again.
+const txAttempts = 3
+
+// tx runs fn in a transaction. fn may run more than once, so it must not
+// keep results of an earlier attempt.
+func (s *Store) tx(ctx context.Context, fn func(*transaction) error) error {
 	if err := s.lockWriter(ctx); err != nil {
 		return err
 	}
 	defer s.unlockWriter()
+	for attempt := 1; ; attempt++ {
+		err := s.tryTx(ctx, fn)
+		if err == nil || attempt == txAttempts || !retryable(err) {
+			return err
+		}
+	}
+}
+
+func (s *Store) tryTx(ctx context.Context, fn func(*transaction) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if err := fn(tx); err != nil {
+	if err := fn(&transaction{Tx: tx, postgres: s.db.postgres}); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -180,6 +219,9 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 	if run.Suite == "" {
 		return IngestResult{}, errors.New("store: ingest: empty suite")
 	}
+	if err := CheckNames(run.Repo, run.Suite, run.SHA, run.Variant); err != nil {
+		return IngestResult{}, fmt.Errorf("store: ingest: %w", err)
+	}
 	results = junit.Combine(results)
 	var res IngestResult
 	for _, r := range results {
@@ -195,7 +237,8 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 	started := run.StartedAt.UnixMilli()
 	now := time.Now().UnixMilli()
 
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx *transaction) error {
+		res.Duplicate = false
 		suiteID, err := ensureSuite(ctx, tx, run.Repo, run.Suite)
 		if err != nil {
 			return err
@@ -222,6 +265,9 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		if err != nil {
 			return fmt.Errorf("insert run: %w", err)
 		}
+		if tx.postgres {
+			return insertResultsPostgres(ctx, tx, suiteID, res.RunID, run, results)
+		}
 		return insertResults(ctx, tx, suiteID, res.RunID, run, results)
 	})
 	if err != nil {
@@ -230,21 +276,36 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 	return res, nil
 }
 
-func ensureSuite(ctx context.Context, tx *sql.Tx, repo, suite string) (int64, error) {
+func ensureSuite(ctx context.Context, tx *transaction, repo, suite string) (int64, error) {
 	repoID, err := ensureRepo(ctx, tx, repo)
 	if err != nil {
 		return 0, err
 	}
-	var suiteID int64
-	err = tx.QueryRowContext(ctx, `INSERT INTO suites (repo_id, name) VALUES (?, ?)
-		ON CONFLICT (repo_id, name) DO UPDATE SET name = excluded.name RETURNING id`, repoID, suite).Scan(&suiteID)
+	id, err := ensureRow(ctx, tx, `SELECT id FROM suites WHERE repo_id = ? AND name = ?`,
+		`INSERT INTO suites (repo_id, name) VALUES (?, ?) ON CONFLICT DO NOTHING`, repoID, suite)
 	if err != nil {
-		return 0, fmt.Errorf("upsert suite: %w", err)
+		return 0, fmt.Errorf("suite: %w", err)
 	}
-	return suiteID, nil
+	return id, nil
 }
 
-func insertResults(ctx context.Context, tx *sql.Tx, suiteID, runID int64, run Run, results []junit.Result) error {
+// ensureRow returns the id that find selects, inserting the row first if
+// there is none. A row that exists is not written to, because in PostgreSQL
+// that would make parallel uploads wait for each other.
+func ensureRow(ctx context.Context, tx *transaction, find, insert string, args ...any) (int64, error) {
+	var id int64
+	err := tx.QueryRowContext(ctx, find, args...).Scan(&id)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return id, err
+	}
+	if _, err := tx.ExecContext(ctx, insert, args...); err != nil {
+		return 0, err
+	}
+	err = tx.QueryRowContext(ctx, find, args...).Scan(&id)
+	return id, err
+}
+
+func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result) error {
 	upsertTest, err := tx.PrepareContext(ctx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (suite_id, key_hash) DO UPDATE SET
@@ -300,16 +361,37 @@ func insertResults(ctx context.Context, tx *sql.Tx, suiteID, runID int64, run Ru
 	return nil
 }
 
+// maxName bounds names that are part of an index. PostgreSQL refuses index
+// entries above 2.7 KB.
+const maxName = 1000
+
+// CheckNames returns an error when a repository, suite, commit or variant
+// name is too long to store.
+func CheckNames(repo, suite, sha, variant string) error {
+	for _, n := range [][2]string{{"repository", repo}, {"suite", suite}, {"commit", sha}, {"variant", variant}} {
+		if len(n[1]) > maxName {
+			return fmt.Errorf("the %s name is longer than %d bytes", n[0], maxName)
+		}
+	}
+	return nil
+}
+
 // JoinVariant combines a run-level variant (an OS from a CI matrix) with a
-// report-level one (a Playwright project).
+// report-level one (a Playwright project). A joined name that is too long
+// to index is cut and ends in a hash, so that it stays distinct.
 func JoinVariant(run, result string) string {
+	joined := run + "/" + result
 	switch {
 	case run == "":
-		return result
+		joined = result
 	case result == "":
-		return run
+		joined = run
 	}
-	return run + "/" + result
+	if len(joined) > maxName {
+		sum := sha256.Sum256([]byte(joined))
+		joined = strings.ToValidUTF8(joined[:maxName/2], "") + "~" + hex.EncodeToString(sum[:8])
+	}
+	return joined
 }
 
 // Retain deletes results and runs that started before cutoff, batch rows at
@@ -320,10 +402,14 @@ func (s *Store) Retain(ctx context.Context, cutoff time.Time, batch int) (int64,
 		batch = 10_000
 	}
 	c := cutoff.UnixMilli()
+	row := "rowid"
+	if s.db.postgres {
+		row = "ctid"
+	}
 	var total int64
 	for {
-		res, err := s.exec(ctx, `DELETE FROM results WHERE rowid IN (
-			SELECT r.rowid FROM results r JOIN runs ru ON ru.id = r.run_id
+		res, err := s.exec(ctx, `DELETE FROM results WHERE `+row+` IN (
+			SELECT r.`+row+` FROM results r JOIN runs ru ON ru.id = r.run_id
 			WHERE ru.started_at < ? LIMIT ?)`, c, batch)
 		if err != nil {
 			return total, fmt.Errorf("store: retain results: %w", err)
@@ -405,10 +491,8 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 		if len(runIDs) == 0 {
 			return 0, nil
 		}
-		subset = ` AND r.test_id IN (SELECT test_id FROM results WHERE run_id IN (?` + strings.Repeat(", ?", len(runIDs)-1) + `))`
-		for _, id := range runIDs {
-			subArgs = append(subArgs, id)
-		}
+		in, args := anyOf(s.db.postgres, runIDs)
+		subset, subArgs = ` AND r.test_id IN (SELECT test_id FROM results WHERE run_id `+in+`)`, args
 	}
 	prev, err := s.loadStatuses(ctx, strings.ReplaceAll(subset, "r.test_id", "test_id"), subArgs)
 	if err != nil {
@@ -524,16 +608,21 @@ func (s *Store) writeStatuses(ctx context.Context, next map[statusKey]score.Stat
 	return nil
 }
 
+const statusConflict = `ON CONFLICT (test_id, variant) DO UPDATE SET
+	state = excluded.state, score = excluded.score, rank = excluded.rank, runs = excluded.runs,
+	red_runs = excluded.red_runs, commits = excluded.commits, mixed_commits = excluded.mixed_commits,
+	flips = excluded.flips, last_evidence = excluded.last_evidence, since = excluded.since,
+	updated_at = excluded.updated_at`
+
 func (s *Store) writeStatusBatch(ctx context.Context, keys []statusKey, next map[statusKey]score.Status, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx *transaction) error {
+		if tx.postgres {
+			return writeStatusesPostgres(ctx, tx, keys, next, now)
+		}
 		stmt, err := tx.PrepareContext(ctx, `INSERT INTO test_status
 			(test_id, variant, state, score, rank, runs, red_runs, commits, mixed_commits, flips, last_evidence, since, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (test_id, variant) DO UPDATE SET
-				state = excluded.state, score = excluded.score, rank = excluded.rank, runs = excluded.runs,
-				red_runs = excluded.red_runs, commits = excluded.commits, mixed_commits = excluded.mixed_commits,
-				flips = excluded.flips, last_evidence = excluded.last_evidence, since = excluded.since,
-				updated_at = excluded.updated_at`)
+			`+statusConflict)
 		if err != nil {
 			return fmt.Errorf("store: prepare status upsert: %w", err)
 		}
@@ -601,10 +690,13 @@ func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
 		args = append(args, f.TestID)
 	}
 	if len(f.States) > 0 {
-		query += ` AND ts.state IN (?` + strings.Repeat(", ?", len(f.States)-1) + `)`
-		for _, st := range f.States {
-			args = append(args, string(st))
+		states := make([]string, len(f.States))
+		for i, st := range f.States {
+			states[i] = string(st)
 		}
+		in, inArgs := anyOf(s.db.postgres, states)
+		query += ` AND ts.state ` + in
+		args = append(args, inArgs...)
 	}
 	query += ` ORDER BY ts.rank DESC, ts.score DESC, su.name, t.key, ts.variant`
 	if f.Limit > 0 {

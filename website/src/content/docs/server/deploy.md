@@ -3,7 +3,7 @@ title: Deploy the server
 description: Run the flaketrap server with Docker Compose, systemd or Kubernetes, with HTTPS from Caddy or nginx.
 ---
 
-The server is one program and one SQLite file. A small machine is enough to start with.
+The server is one program and one SQLite file. A small machine is enough to start with. You can also use [PostgreSQL](/flaketrap/server/postgres/).
 
 :::note
 Run exactly one server per database file. Several servers on one database are planned for a later release.
