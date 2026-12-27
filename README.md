@@ -6,7 +6,7 @@ flaketrap reads the JUnit XML your tests already produce. It keeps per-test hist
 
 ## Status
 
-The current release is v0.0.1. Commands, the API and the database schema may still change before 1.0.
+The current release is v0.0.2. Commands, the API and the database schema may still change before 1.0.
 
 - JUnit parsing for Go (gotestsum, go-junit-report), pytest, Jest, Vitest, Maven Surefire, Gradle, RSpec, .NET and Playwright, and for Cypress through mocha-junit-reporter. Retries are folded into one result per test.
 - A single binary with a SQLite store: `serve` (HTTP API, web UI, background scoring), `run` (quarantine wrapper), `ingest`, `report`, `quarantine`, `token`, `migrate`, `analyze` and `version`. Every command takes `-h`, and so does every subcommand (`flaketrap quarantine add -h`).
@@ -17,8 +17,8 @@ The current release is v0.0.1. Commands, the API and the database schema may sti
 Install one of these ways:
 
 ```sh
-docker pull ghcr.io/invincible2511/flaketrap:0.0.1          # container image
-go install github.com/invincible2511/flaketrap/cmd/flaketrap@v0.0.1   # Go 1.25+, no C compiler
+docker pull ghcr.io/invincible2511/flaketrap:0.0.2          # container image
+go install github.com/invincible2511/flaketrap/cmd/flaketrap@v0.0.2   # Go 1.25+, no C compiler
 ```
 
 or download an archive for Linux, macOS or Windows from the [releases page](https://github.com/invincible2511/flaketrap/releases).
@@ -36,7 +36,7 @@ Each token is printed once and stored only as a SHA-256 hash; `flaketrap token l
 
 The server scores new uploads every minute and every test once an hour, deletes raw results after 30 days, and exposes `/healthz` and Prometheus `/metrics`. `-auto-quarantine` quarantines FLAKY tests for 28 days, at most 2% of a suite or 50 tests; above that it logs a warning instead, because so many flakes point to a systemic problem. Run `flaketrap serve -h` for every flag.
 
-The container image `ghcr.io/invincible2511/flaketrap` runs `serve` as a nonroot user and keeps the database in `/home/nonroot`, so mount a volume there: `docker run -v flaketrap:/home/nonroot -p 8080:8080 ghcr.io/invincible2511/flaketrap:0.0.1`. Create tokens with `docker exec <container> /flaketrap token create ...`.
+The container image `ghcr.io/invincible2511/flaketrap` runs `serve` as a nonroot user and keeps the database in `/home/nonroot`, so mount a volume there: `docker run -v flaketrap:/home/nonroot -p 8080:8080 ghcr.io/invincible2511/flaketrap:0.0.2`. Create tokens with `docker exec <container> /flaketrap token create ...`.
 
 ### Notifications
 
@@ -69,7 +69,7 @@ jobs:
       checks: write          # for check-run
     steps:
       - uses: actions/checkout@v4
-      - uses: invincible2511/flaketrap/action@v0.0.1   # pin to a commit SHA in practice
+      - uses: invincible2511/flaketrap/action@v0.0.2   # pin to a commit SHA in practice
         with:
           suite: api
           junit: reports/*.xml
@@ -95,7 +95,7 @@ With `check-run: true` it also creates a check run on the commit, named after th
 | `comment` | `true` | Comment on the pull request. |
 | `check-run` | `false` | Create a check run with annotations. Needs `checks: write`. |
 | `github-token` | `github.token` | Used for the comment, the check run and the attestation check. |
-| `version` | `0.0.1` | Release to download. |
+| `version` | `0.0.2` | Release to download. |
 | `verify-provenance` | `true` | Check the build attestation of the download. |
 | `binary` | empty | Use this binary instead of downloading one. |
 | `working-directory` | `.` | Where to run. |
@@ -182,7 +182,7 @@ cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig
 sha256sum --ignore-missing -c checksums.txt
 ```
 
-Each archive also carries a GitHub build attestation: `gh attestation verify flaketrap_0.0.1_linux_amd64.tar.gz --repo invincible2511/flaketrap`.
+Each archive also carries a GitHub build attestation: `gh attestation verify flaketrap_0.0.2_linux_amd64.tar.gz --repo invincible2511/flaketrap`.
 
 Container images are signed too. Their signatures live in a separate package so the image page stays tidy; only v0.0.1 keeps its signature next to the image, so drop `COSIGN_REPOSITORY` for that version:
 
