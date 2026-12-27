@@ -39,7 +39,7 @@ No. You can [score a folder of reports](/flaketrap/start/without-a-server/) or k
 
 ## How big can it get?
 
-The design target for one SQLite server is about 1 million test results a day, for example 5,000 tests in 200 runs. Support for PostgreSQL and several servers is planned for v0.0.3.
+One server handles 3 million test results a day, for example 5,000 tests in 600 runs. Up to about 1 million a day SQLite is enough; above that use [PostgreSQL](/flaketrap/server/postgres/), which also lets you run several servers. See [what we measured](/flaketrap/server/operate/#how-much-one-server-can-take).
 
 ## Can it choose which tests to run?
 

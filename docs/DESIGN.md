@@ -44,7 +44,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
   3. `migrate -from flaketrap.db -db postgres://...` copies everything from SQLite into an empty database and compares row counts.
   4. Load and failure tests with published limits, a check of the published action after each release, and an `action.yml` at the repository root, which the GitHub Marketplace requires.
 
-  Splitting `results` by day waits until the load test shows a need; it only matters far above 1M rows a day.
+  Splitting `results` by day is not needed up to the 3M rows a day of the load test; it only matters far above that.
 
 **v0.3:** `select`, history-based, plus Go change-based selection via `go list -deps -test`.
 
@@ -62,7 +62,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 
 **Capacity:**
 - Reference load: 5k tests x 200 runs/day = 1M rows/day, about 60 MB/day (1.8 GB at 30-day retention).
-- One upload is one 5k-row transaction, about 0.15 s in SQLite WAL, so one writer tops out near 400 uploads/min.
+- One upload is one 5k-row transaction. With two weeks of history SQLite takes about 0.5 to 1.6 s for it, so one writer tops out between about 40 and 130 uploads/min. Postgres takes 400 to 600. The website's page on operating a server has the measurements.
 - At 25x (25M rows/day): Postgres, day partitions, 7-day raw retention, about 10 GB.
 - No per-test state in memory, avoiding the failure in [1].
 

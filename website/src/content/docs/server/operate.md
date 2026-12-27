@@ -63,3 +63,26 @@ Results of single runs are deleted after 30 days. Change this with `-retention`,
 | Requests per token | 10 per second, bursts of 60 (`-rate`, `-burst`) |
 | Uploads read at the same time | 2; others wait up to a minute, then get a 503 and the CLI tries again |
 | Failure message | 4 KB |
+| Repository, suite, branch, commit, variant and job names | 1,000 bytes each |
+
+## How much one server can take
+
+One server on a small machine handles 3 million test results a day on either database. That is 600 runs of 5,000 tests.
+
+We measured this on a GitHub-hosted Linux runner. The database held 14 days of results, which is what scoring reads, and PostgreSQL 18 ran on the same machine with its default settings.
+
+| | SQLite, 1M a day | SQLite, 3M a day | PostgreSQL, 1M a day | PostgreSQL, 3M a day |
+|---|---|---|---|---|
+| Uploads of 5,000 tests, 4 at a time | 45 a minute | 58 a minute | 570 a minute | 426 a minute |
+| One such upload, median | 5.1 s | 3.8 s | 0.4 s | 0.5 s |
+| Scoring every test, once an hour | 21 s | 43 s | 9 s | 35 s |
+| List of flaky and broken tests | 2 ms | 2 ms | 2 ms | 2 ms |
+| Memory of flaketrap | 60 MB | 61 MB | 46 MB | 45 MB |
+| Database | 0.9 GB | 2.8 GB | 3.0 GB | 8.8 GB |
+
+These are single measurements, meant to show the order of magnitude. SQLite varies most: over several runs it took between about 40 and 130 uploads a minute, with no clear difference between the two sizes. With the default retention of 30 days the database is about twice as large.
+
+- Up to about 1 million results a day, SQLite is enough.
+- Above that, or when many jobs finish at the same moment, use [PostgreSQL](/flaketrap/server/postgres/).
+
+To measure your own machine, run `go run ./scripts/loadtest -h` in a copy of the [repository](https://github.com/invincible2511/flaketrap).
