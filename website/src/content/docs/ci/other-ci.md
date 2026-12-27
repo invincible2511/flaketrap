@@ -12,7 +12,7 @@ export FLAKETRAP_SERVER=https://flaketrap.example.com
 export FLAKETRAP_TOKEN=ft_...          # from your CI's secret store
 
 flaketrap run -suite api -junit 'reports/*.xml' -ingest \
-  -repo acme/api -sha "$SHA" -branch "$BRANCH" -pr "$PR_NUMBER" \
+  -repo acme/api -sha "$SHA" -branch "$BRANCH" -pr "${PR_NUMBER:-0}" \
   -run-id "$BUILD_ID" -job "$JOB_NAME" \
   -- make test
 ```
@@ -22,7 +22,7 @@ flaketrap run -suite api -junit 'reports/*.xml' -ingest \
 | `-sha` | **Most important.** Lets flaketrap see that one commit both failed and passed. |
 | `-branch` | Runs on `main` and `master` also count pass and fail flips. |
 | `-repo` | Needed when one server holds several repositories. |
-| `-pr` | Marks pull request runs. Use `0` for branch builds. |
+| `-pr` | Marks pull request runs. Use `0` for branch builds; an empty value is an error. |
 | `-run-id`, `-job`, `-attempt` | Tell builds apart, so that a rerun is not taken for a repeated upload. |
 | `-commit-time` | Orders runs when builds finish out of order. |
 
@@ -62,4 +62,4 @@ If you cannot change how the tests start, upload the reports afterwards:
 flaketrap ingest -suite api -repo acme/api -sha "$SHA" -branch "$BRANCH" 'reports/*.xml'
 ```
 
-Make sure this step also runs when the tests failed. Detection works the same, but quarantine cannot turn the failed step green.
+Make sure this step also runs when the tests failed, and that your CI ignores its result: it fails when the server cannot be reached. Detection works the same, but quarantine cannot turn the failed step green.

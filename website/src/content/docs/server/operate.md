@@ -17,9 +17,12 @@ With Docker, stop the server for a moment:
 
 ```sh
 docker stop flaketrap
-docker run --rm -v flaketrap:/data -v "$PWD":/backup alpine tar -czf /backup/flaketrap.tgz -C /data .
+docker run --rm --volumes-from flaketrap -v "$PWD":/backup alpine \
+  tar -czf /backup/flaketrap.tgz -C /home/nonroot .
 docker start flaketrap
 ```
+
+`flaketrap` is the name of the container. Docker Compose chooses another one, so look it up first with `docker compose ps -a`.
 
 ## Upgrade
 

@@ -34,6 +34,7 @@ A test that fails and then passes is evidence of a flake, even though the build 
 This works too, but pipe carefully: `-set-exit-code` keeps the failure status.
 
 ```sh
+mkdir -p reports
 go test -v ./... 2>&1 | go-junit-report -set-exit-code > reports/unit.xml
 ```
 
@@ -61,4 +62,4 @@ This needs Go 1.20 or later. See [Skip tests](/flaketrap/tasks/skip-tests/).
 
 ## Compile errors
 
-A package that does not build is reported as a failure of the whole package. flaketrap never mutes that.
+A package that does not build is reported as one failed entry, `<package>::TestMain`. The build stays red, unless somebody quarantines that entry itself, so do not do that.

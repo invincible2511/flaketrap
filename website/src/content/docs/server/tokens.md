@@ -21,7 +21,13 @@ flaketrap token create -scope read -name "team"
 flaketrap token create -scope admin -name "alex"
 ```
 
-With Docker, put `docker exec flaketrap /flaketrap` in front instead of `flaketrap`.
+Without `-db` this uses `flaketrap.db` in the current folder. Name the server's database if it is somewhere else. For the [systemd setup](/flaketrap/server/deploy/#systemd), start the service once, then:
+
+```sh
+sudo flaketrap token create -db /var/lib/flaketrap/flaketrap.db -scope admin
+```
+
+With Docker, use `docker exec flaketrap /flaketrap` instead of `flaketrap`; the database is found by itself.
 
 A token is shown once. The database keeps only a hash of it, so nobody can look it up later.
 

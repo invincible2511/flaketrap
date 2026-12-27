@@ -5,7 +5,7 @@ sidebar:
   label: GitHub Actions
 ---
 
-The flaketrap action runs your test command, uploads the results, and comments on the pull request when tests fail or flake.
+The flaketrap action runs your test command, uploads the results, and keeps a report in a comment on the pull request.
 
 ## Before you start
 
@@ -47,7 +47,7 @@ For better supply-chain safety, pin the action to a commit SHA instead of a tag.
 ## What you get
 
 - **The step passes** when the tests pass, or when every failing test is quarantined.
-- **A pull request comment**, one per suite, that is updated on every push.
+- **A pull request comment**, one per suite and variant, that is updated on every push.
 - **A summary** on the job page.
 - **Annotations** on the failing lines of the diff, with `check-run: true`. See [Pull request reports](/flaketrap/tasks/pull-requests/).
 
@@ -96,6 +96,12 @@ Leave `server-url` and `token` out. The action then mutes the tests listed in `.
 ## Pull requests from forks
 
 GitHub gives these a read-only token and no secrets. The tests still run and the committed quarantine file still works, but there is no upload, comment or check run.
+
+This holds when the action has a `command`. An upload-only step fails without the token, so skip it for forks:
+
+```yaml
+        if: always() && github.event.pull_request.head.repo.fork != true
+```
 
 ## Re-run failed jobs
 

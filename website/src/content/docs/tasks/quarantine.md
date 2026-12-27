@@ -47,12 +47,12 @@ Entries expire after 28 days, so that quarantine does not become a place where t
 These always keep the failure:
 
 - **A BROKEN test.** It fails every time, so muting it would hide a real bug.
-- **A build error or crash** without a failing test.
+- **A build error or crash** without a failing test. See the [limits of this](/flaketrap/help/faq/#can-quarantine-hide-a-real-bug).
 - **A failing test that is not quarantined.**
 
 ## When the server is down
 
-`flaketrap run` then uses the file `.flaketrap/quarantine.yaml` from your repository. Without it, the failure stands. Refresh the file from time to time:
+`flaketrap run` then uses the file `.flaketrap/quarantine.yaml` from your repository. Without it, the failure stands. The file does not know which tests became BROKEN since you exported it, so refresh it from time to time:
 
 ```sh
 flaketrap quarantine export -suite api -o .flaketrap/quarantine.yaml

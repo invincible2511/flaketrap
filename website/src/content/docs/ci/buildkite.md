@@ -24,7 +24,7 @@ steps:
     command: flaketrap run -suite api -junit 'reports/*.xml' -ingest -- make test
     retry:
       automatic:
-        - exit_status: 1
+        - exit_status: "*"
           limit: 1
 ```
 

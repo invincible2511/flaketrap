@@ -13,22 +13,24 @@ If a test had more runs than that, its **name probably changes** between runs, s
 flaketrap analyze -state all reports/unit.xml
 ```
 
-Random ids, dates and temporary paths in names are common causes. Fix the name in the test, or remove the changing part with a pattern. With a server, set it there:
+Random ids, dates and temporary paths in names are common causes. Fix the name in the test, or remove the changing part with a pattern. Give the **same** pattern to the server and to `flaketrap run`:
 
 ```sh
 flaketrap serve -strip ' at 0x[0-9a-f]+'
+flaketrap run -strip ' at 0x[0-9a-f]+' ...
 ```
 
-Without a server, pass `-strip` to `ingest`, `run` and `analyze`.
+If only the server has it, the names no longer match and quarantine stops working. The GitHub Action has no input for this yet; fix the name in the test there. Without a server, pass `-strip` to `ingest`, `run` and `analyze`.
 
 ## A test that I know is flaky is not found
 
 Check these in order:
 
-1. **Do failed runs upload their results?** An upload step after a failed test step is skipped by default in most CIs. `flaketrap run -ingest` always uploads.
-2. **Does your runner hide retries?** Many do. See [Make retries visible](/flaketrap/tasks/retries/).
-3. **Is the commit known?** Look at the run in the web UI. Without a commit, flaketrap cannot see that the same code failed and passed.
-4. **Is your main branch protected?** If it is not called `main` or `master`, start the server with `-protected 'develop,release/*'`.
+1. **Is there enough evidence?** A test must fail and pass on the same commit, on at least 2 commits. Without that, it needs at least 3 changes between pass and fail over at least 20 runs on your main branch.
+2. **Do failed runs upload their results?** An upload step after a failed test step is skipped by default in most CIs. `flaketrap run -ingest` always uploads.
+3. **Does your runner hide retries?** Many do. See [Make retries visible](/flaketrap/tasks/retries/).
+4. **Is the commit known?** Look at the run in the web UI. Without a commit, flaketrap cannot see that the same code failed and passed.
+5. **Is your main branch protected?** If it is not called `main` or `master`, start the server with `-protected 'develop,release/*'`.
 
 ## The build fails although the test is quarantined
 
@@ -53,11 +55,13 @@ Check these in order:
 
 ## 413 when uploading
 
-A proxy in front of the server is probably limiting the size. For nginx, set `client_max_body_size 50m`.
+If the answer is an HTML page, a proxy in front of the server limits the size. For nginx, set `client_max_body_size 50m`.
 
-## "suite exists in several repositories"
+The server itself refuses more than 50 MB compressed (change this with `-max-upload-mb`), 500 MB unpacked or 200,000 tests in one upload. Split larger reports into several suites.
 
-Add `-repo owner/name` to the command.
+## "exists in 2 repositories; pass repo"
+
+The same suite name is used in several repositories. Add `-repo owner/name` to the command.
 
 ## Still stuck?
 

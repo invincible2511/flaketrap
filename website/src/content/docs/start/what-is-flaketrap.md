@@ -16,8 +16,8 @@ flaketrap finds **flaky tests**: tests that pass and fail on the same code. It w
 
 | State | Meaning |
 |---|---|
-| **FLAKY** | It failed and passed on the same commit, or it keeps flipping between pass and fail on your main branch. |
-| **BROKEN** | It fails every time. This is a real bug, so flaketrap never mutes it, even when it is quarantined. |
+| **FLAKY** | It both failed and passed on the same commit, and that happened on at least 2 commits. Or it keeps flipping between pass and fail on your main branch. |
+| **BROKEN** | It fails every time. This is a real bug, so the server never mutes it, even when it is quarantined. |
 | **HEALTHY** | No recent sign of flakiness. |
 | **NEW** | Fewer than 5 runs, so it is too early to say. |
 | **INACTIVE** | No runs in the last 14 days. It was deleted, renamed or skipped. |

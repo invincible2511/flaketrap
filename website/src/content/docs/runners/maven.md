@@ -11,7 +11,7 @@ Surefire writes JUnit XML by default, so there is nothing to configure:
 flaketrap run -suite unit -junit 'target/surefire-reports/TEST-*.xml' -ingest -- mvn -B test
 ```
 
-For a multi-module build use `-junit '**/target/surefire-reports/TEST-*.xml'`. For Failsafe integration tests use `target/failsafe-reports/TEST-*.xml` and another suite name.
+For a multi-module build use `-junit '**/target/surefire-reports/TEST-*.xml'`. For Failsafe integration tests run `mvn -B verify`, and use `target/failsafe-reports/TEST-*.xml` and another suite name.
 
 ## Find flakes faster with reruns
 
