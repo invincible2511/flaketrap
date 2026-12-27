@@ -1,0 +1,64 @@
+---
+title: Download and install flaketrap
+description: Download flaketrap for Windows, macOS or Linux, or install it with Go or as a Docker image.
+---
+
+import { Card, CardGrid, LinkButton } from '@astrojs/starlight/components';
+
+flaketrap is one program with no dependencies. The server and the command-line tool are the same file, about 6 MB to download.
+
+## Download
+
+<CardGrid>
+  <Card title="Windows" icon="seti:windows">
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.2/flaketrap_0.0.2_windows_amd64.zip" icon="download">Intel or AMD</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.2/flaketrap_0.0.2_windows_arm64.zip" icon="download" variant="secondary">ARM</LinkButton>
+  </Card>
+  <Card title="macOS" icon="apple">
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.2/flaketrap_0.0.2_darwin_arm64.tar.gz" icon="download">Apple silicon</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.2/flaketrap_0.0.2_darwin_amd64.tar.gz" icon="download" variant="secondary">Intel</LinkButton>
+  </Card>
+  <Card title="Linux" icon="linux">
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.2/flaketrap_0.0.2_linux_amd64.tar.gz" icon="download">x86-64</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.2/flaketrap_0.0.2_linux_arm64.tar.gz" icon="download" variant="secondary">ARM64</LinkButton>
+  </Card>
+  <Card title="Docker" icon="seti:docker">
+    <LinkButton href="#docker" icon="right-arrow">Use the image</LinkButton>
+  </Card>
+</CardGrid>
+
+Unpack the file and put `flaketrap` (`flaketrap.exe` on Windows) in a folder on your `PATH`. Older versions and release notes are on the [releases page](https://github.com/invincible2511/flaketrap/releases).
+
+## Linux and macOS in the terminal
+
+```sh
+curl -fsSL https://github.com/invincible2511/flaketrap/releases/download/v0.0.2/flaketrap_0.0.2_linux_amd64.tar.gz | tar -xz flaketrap
+sudo mv flaketrap /usr/local/bin/
+flaketrap version
+```
+
+Replace `linux_amd64` with `linux_arm64`, `darwin_arm64` (Apple silicon) or `darwin_amd64` (Intel Mac) when needed.
+
+## With Go
+
+Go 1.25 or later. No C compiler is needed.
+
+```sh
+go install github.com/invincible2511/flaketrap/cmd/flaketrap@v0.0.2
+```
+
+## Docker
+
+```sh
+docker pull ghcr.io/invincible2511/flaketrap:0.0.2
+```
+
+The image runs the server by default. See [Deploy the server](/flaketrap/server/deploy/).
+
+## GitHub Actions
+
+You do not need to install anything. [The action](/flaketrap/ci/github-actions/) downloads and checks the program for you.
+
+## Check what you downloaded
+
+Every release is signed. See [Verify a release](/flaketrap/server/verify-releases/).

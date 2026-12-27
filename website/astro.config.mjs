@@ -16,7 +16,10 @@ export default defineConfig({
       title: 'flaketrap',
       logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg', alt: '' },
       description: 'Self-hosted flaky test detection and quarantine for any CI and any test runner.',
-      social: [{ icon: 'github', label: 'GitHub', href: repo }],
+      components: {
+        SocialIcons: './src/components/SocialIcons.astro',
+        EditLink: './src/components/EditLink.astro',
+      },
       editLink: { baseUrl: `${repo}/edit/main/website/` },
       head: [
         { tag: 'meta', attrs: { property: 'og:image', content: `${site}/flaketrap/social.png` } },
@@ -26,7 +29,7 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start here',
-          items: ['start/what-is-flaketrap', 'start/quick-start', 'start/without-a-server', 'start/install'],
+          items: ['start/what-is-flaketrap', 'start/quick-start', 'start/without-a-server', { label: 'Download and install', slug: 'start/install' }],
         },
         {
           label: 'Connect your CI',
