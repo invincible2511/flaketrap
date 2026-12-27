@@ -70,7 +70,6 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		s.metrics.uploadsDuplicate.Add(1)
 	} else {
 		s.metrics.uploadsOK.Add(1)
-		s.markDirty(res.RunID)
 	}
 	if res.InfraExcluded {
 		s.log.Warn("upload marked as infrastructure failure", "run", res.RunID)
@@ -247,6 +246,13 @@ func (s *Server) runSummary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad run id")
 		return
 	}
+	// Asked before reading the summary, which would otherwise be out of date
+	// if the run was scored in between.
+	pending, err := s.st.AnyPending(r.Context(), id)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
 	sum, err := s.st.RunSummary(r.Context(), id, s.cfg.Now())
 	if err == nil && !principalFrom(r.Context()).canRead(sum.Run.Repo) {
 		// Not 403: do not reveal that another repository's run exists.
@@ -260,8 +266,8 @@ func (s *Server) runSummary(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	if s.anyPending(id) {
-		pending := !s.settle(r.Context(), summaryWait, id)
+	if pending {
+		pending = !s.settle(r.Context(), summaryWait, id)
 		if sum, err = s.st.RunSummary(r.Context(), id, s.cfg.Now()); err != nil {
 			s.internalError(w, err)
 			return
@@ -320,7 +326,12 @@ func (s *Server) listQuarantine(w http.ResponseWriter, r *http.Request) {
 	// The run wrapper asks right after uploading; decide on states that
 	// include that upload. When scoring takes too long, the last states beat
 	// a client timeout, which would fail the build.
-	if !s.settle(r.Context(), quarantineWait, s.pendingRuns()...) {
+	pending, err := s.st.PendingRuns(r.Context())
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	if !s.settle(r.Context(), quarantineWait, pending...) {
 		s.log.Warn("quarantine list served with the states of the last pass; scoring is still running")
 	}
 	entries, err := s.st.QuarantineList(r.Context(), store.QuarantineFilter{Repo: repo, Suite: suite}, s.cfg.Now())

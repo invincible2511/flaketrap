@@ -123,7 +123,10 @@ comes from a flaketrap server, which scores in the background.`)
 	defer st.Close()
 	prot := store.ProtectedBranches(splitList(*protected))
 	if *runID != 0 {
-		if _, err := st.RescoreRuns(ctx, []int64{*runID}, now, score.DefaultConfig(), prot); err != nil {
+		if err := st.WithLock(ctx, store.LockScore, func(st *store.Store) error {
+			_, err := st.RescoreRuns(ctx, []int64{*runID}, now, score.DefaultConfig(), prot)
+			return err
+		}); err != nil {
 			return err
 		}
 		sum, err := st.RunSummary(ctx, *runID, now)
@@ -132,11 +135,13 @@ comes from a flaketrap server, which scores in the background.`)
 		}
 		return report.WriteRun(a.stdout, *format, sum, opt)
 	}
-	n, err := st.Rescore(ctx, now, score.DefaultConfig(), prot)
-	if err != nil {
+	if err := st.WithLock(ctx, store.LockScore, func(st *store.Store) error {
+		n, err := st.Rescore(ctx, now, score.DefaultConfig(), prot)
+		a.log.Debug("rescored", "statuses", n)
+		return err
+	}); err != nil {
 		return err
 	}
-	a.log.Debug("rescored", "statuses", n)
 	rows, err := st.Statuses(ctx, store.Filter{Repo: *repo, Suite: *suite, States: want})
 	if err != nil {
 		return err

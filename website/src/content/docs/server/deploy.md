@@ -6,7 +6,7 @@ description: Run the flaketrap server with Docker Compose, systemd or Kubernetes
 The server is one program and one SQLite file. A small machine is enough to start with. You can also use [PostgreSQL](/flaketrap/server/postgres/).
 
 :::note
-Run exactly one server per database file. Several servers on one database are planned for a later release.
+Run exactly one server per SQLite file. To run several servers, [use PostgreSQL](/flaketrap/server/postgres/#run-several-servers).
 :::
 
 ## Docker Compose with HTTPS
@@ -77,7 +77,7 @@ To add Slack or webhook secrets, put them in a file that only root can read and 
 
 Use a `Deployment` with:
 
-- `replicas: 1` and `strategy: { type: Recreate }`, because only one server may use the database,
+- `replicas: 1` and `strategy: { type: Recreate }`, because only one server may use a SQLite file,
 - a `PersistentVolumeClaim` mounted at `/home/nonroot`,
 - `securityContext: { runAsNonRoot: true, fsGroup: 65532 }`,
 - a probe on `/healthz`, port 8080.

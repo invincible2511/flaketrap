@@ -490,6 +490,9 @@ func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, no
 	var res AutoQuarantineResult
 	err := s.tx(ctx, func(tx *transaction) error {
 		res = AutoQuarantineResult{}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM over_limit_suites`); err != nil {
+			return fmt.Errorf("store: auto-quarantine: %w", err)
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT su.id, re.name, su.name,
 				(SELECT COUNT(DISTINCT ts.test_id) FROM test_status ts JOIN tests t2 ON t2.id = ts.test_id
 					WHERE t2.suite_id = su.id AND ts.state <> 'INACTIVE'),
@@ -530,6 +533,9 @@ func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, no
 			limit := min(max(1, int(float64(su.active)*cfg.MaxShare)), cfg.MaxTests)
 			if su.autoQ+len(candidates) > limit {
 				res.OverLimit = append(res.OverLimit, su.ref)
+				if _, err := tx.ExecContext(ctx, `INSERT INTO over_limit_suites (suite_id) VALUES (?)`, su.id); err != nil {
+					return fmt.Errorf("store: auto-quarantine: %w", err)
+				}
 				continue
 			}
 			for _, id := range candidates {

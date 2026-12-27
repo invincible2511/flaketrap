@@ -37,6 +37,9 @@ type Store struct {
 	// writer anyway, but waiting here ends with the caller's context, while
 	// SQLite gives up after busy_timeout however short the queue is.
 	writer chan struct{}
+	locks  [lockCount]chan struct{} // SQLite only
+	// conn is the connection that holds the lock of WithLock; writes use it.
+	conn *sql.Conn
 }
 
 // Open opens the database and applies migrations. db is the path of a
@@ -56,6 +59,9 @@ func Open(ctx context.Context, db string) (*Store, error) {
 		return nil, fmt.Errorf("store: open %s: %w", Redact(db), err)
 	}
 	s := &Store{db: &database{DB: conn, postgres: IsPostgres(db)}, writer: make(chan struct{}, 1)}
+	for i := range s.locks {
+		s.locks[i] = make(chan struct{}, 1)
+	}
 	if err := s.Migrate(ctx); err != nil {
 		conn.Close()
 		return nil, err
@@ -152,6 +158,10 @@ func (s *Store) exec(ctx context.Context, query string, args ...any) (sql.Result
 		return nil, err
 	}
 	defer s.unlockWriter()
+	if s.conn != nil {
+		query, args = adapt(s.db.postgres, query, args)
+		return s.conn.ExecContext(ctx, query, args...)
+	}
 	return s.db.ExecContext(ctx, query, args...)
 }
 
@@ -175,7 +185,11 @@ func (s *Store) tx(ctx context.Context, fn func(*transaction) error) error {
 }
 
 func (s *Store) tryTx(ctx context.Context, fn func(*transaction) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	begin := s.db.BeginTx
+	if s.conn != nil {
+		begin = s.conn.BeginTx
+	}
+	tx, err := begin(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -211,7 +225,8 @@ type IngestResult struct {
 	InfraExcluded bool
 }
 
-// Ingest appends one run and its results in a single transaction.
+// Ingest appends one run and its results in a single transaction. The run is
+// pending until a rescore covers it.
 func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (IngestResult, error) {
 	if run.IdemKey == "" {
 		return IngestResult{}, errors.New("store: ingest: empty idempotency key")
@@ -264,6 +279,9 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		}
 		if err != nil {
 			return fmt.Errorf("insert run: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pending_runs (run_id) VALUES (?)`, res.RunID); err != nil {
+			return fmt.Errorf("insert pending run: %w", err)
 		}
 		if tx.postgres {
 			return insertResultsPostgres(ctx, tx, suiteID, res.RunID, run, results)
@@ -462,21 +480,29 @@ type statusKey struct {
 // test so memory does not grow with history. It returns the number of
 // statuses written.
 func (s *Store) Rescore(ctx context.Context, now time.Time, cfg score.Config, protected Protected) (int, error) {
-	return s.rescore(ctx, now, cfg, protected, nil)
+	// Listed first: a run uploaded from here on may be missing from what the
+	// rescore reads.
+	pending, err := s.PendingRuns(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.rescore(ctx, now, cfg, protected, nil)
+	if err != nil {
+		return n, err
+	}
+	return n, s.clearPending(ctx, pending)
 }
-
-// maxRescoreRuns bounds the run ids bound into one query.
-const maxRescoreRuns = 500
 
 // RescoreRuns re-evaluates only the tests that have results in the given
 // runs. It is what keeps status fresh between full rescores.
 func (s *Store) RescoreRuns(ctx context.Context, runIDs []int64, now time.Time, cfg score.Config, protected Protected) (int, error) {
 	total := 0
-	for len(runIDs) > 0 {
-		batch := runIDs[:min(len(runIDs), maxRescoreRuns)]
-		runIDs = runIDs[len(batch):]
+	for batch := range slices.Chunk(runIDs, maxRunIDs) {
 		n, err := s.rescore(ctx, now, cfg, protected, batch)
 		if err != nil {
+			return total, err
+		}
+		if err := s.clearPending(ctx, batch); err != nil {
 			return total, err
 		}
 		total += n

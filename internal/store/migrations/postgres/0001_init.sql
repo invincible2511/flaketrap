@@ -1,4 +1,4 @@
--- The same tables as the SQLite schema up to 0003_sessions. Times are Unix
+-- The same tables as the SQLite schema up to 0004_background. Times are Unix
 -- milliseconds (UTC). Names that lists are sorted by use the "C" collation,
 -- so the order is the same as in SQLite whatever the database's locale.
 
@@ -143,3 +143,20 @@ CREATE TABLE sessions (
 );
 CREATE INDEX sessions_token ON sessions (token_id);
 CREATE INDEX sessions_expires_at ON sessions (expires_at);
+
+-- Uploaded runs whose tests have not been scored yet.
+CREATE TABLE pending_runs (
+    run_id BIGINT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE
+);
+
+-- When background work that covers the whole database last ran.
+CREATE TABLE background_jobs (
+    name    TEXT PRIMARY KEY,
+    last_at BIGINT NOT NULL
+);
+
+-- Suites that the last auto-quarantine pass left alone because they have too
+-- many flaky tests.
+CREATE TABLE over_limit_suites (
+    suite_id BIGINT PRIMARY KEY REFERENCES suites(id)
+);

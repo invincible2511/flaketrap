@@ -42,25 +42,29 @@ func (s *Server) notifyLoop(ctx context.Context, scored <-chan struct{}) {
 
 // notifyPending sends every event that a sink has not received yet. One
 // failing sink does not hold back the others; what it missed is retried on
-// the next pass.
+// the next pass. It does nothing while another server is sending.
 func (s *Server) notifyPending(ctx context.Context) error {
 	if len(s.cfg.Sinks) == 0 {
 		return nil
 	}
-	events, err := s.events(ctx)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, sink := range s.cfg.Sinks {
-		if err := s.deliver(ctx, sink, events); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", sink.Name(), err))
+	_, err := s.st.TryLock(ctx, store.LockNotify, func(st *store.Store) error {
+		events, err := s.events(ctx)
+		if err != nil {
+			return err
 		}
-	}
-	return errors.Join(errs...)
+		var errs []error
+		for _, sink := range s.cfg.Sinks {
+			if err := s.deliver(ctx, st, sink, events); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", sink.Name(), err))
+			}
+		}
+		return errors.Join(errs...)
+	})
+	return err
 }
 
-func (s *Server) deliver(ctx context.Context, sink notify.Sink, events []notify.Event) error {
+// deliver sends the events that sink has not received. st holds LockNotify.
+func (s *Server) deliver(ctx context.Context, st *store.Store, sink notify.Sink, events []notify.Event) error {
 	// Send nothing more until earlier deliveries are on record; otherwise a
 	// full disk would repeat the same message on every pass.
 	if ids := s.unrecorded[sink.Name()]; len(ids) > 0 {
@@ -80,6 +84,11 @@ func (s *Server) deliver(ctx context.Context, sink notify.Sink, events []notify.
 	for len(queue) > 0 {
 		batch := queue[0]
 		queue = queue[1:]
+		// Without the lock another server may be sending the same events.
+		if err := st.Held(ctx); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		if err := sink.Send(ctx, batch); err != nil {
 			s.metrics.notifyErrors.Add(1)
 			errs = append(errs, err)
@@ -165,9 +174,12 @@ func (s *Server) events(ctx context.Context) ([]notify.Event, error) {
 	// One announcement per suite and calendar week. The Unix epoch was a
 	// Thursday, so three days are added to start weeks on Monday.
 	week := strconv.FormatInt((now.Unix()/86400+3)/7, 10)
-	s.mu.Lock()
-	overLimit := s.overLimit
-	s.mu.Unlock()
+	var overLimit []store.SuiteRef
+	if s.cfg.AutoQuarantine {
+		if overLimit, err = s.st.OverLimitSuites(ctx); err != nil {
+			return nil, err
+		}
+	}
 	for _, ref := range overLimit {
 		out = append(out, notify.Event{
 			ID:   notify.EventID("cap", ref.Repo, ref.Suite, week),

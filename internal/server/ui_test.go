@@ -277,7 +277,7 @@ func TestSummaryDoesNotWaitForAFullRescore(t *testing.T) {
 	b := e.browser()
 	b.login(e.read)
 
-	e.srv.scoreMu.Lock() // a full rescore is running
+	release := e.hold(store.LockScore) // a full rescore is running
 	start := time.Now()
 	sum, err := e.client(e.ingest).RunSummary(ctx, run)
 	if err != nil || !sum.Pending || len(sum.Tests) != 1 || sum.Tests[0].State != "" {
@@ -289,14 +289,13 @@ func TestSummaryDoesNotWaitForAFullRescore(t *testing.T) {
 	if d := time.Since(start); d > 2*summaryWait+3*time.Second {
 		t.Errorf("two reads took %v", d)
 	}
-	e.srv.scoreMu.Unlock()
+	release()
 
 	if sum, err = e.client(e.ingest).RunSummary(ctx, run); err != nil || sum.Pending || sum.Tests[0].State != "NEW" {
 		t.Errorf("summary after the rescore = %+v, %v", sum, err)
 	}
 	// A scored run needs no lock at all.
-	e.srv.scoreMu.Lock()
-	defer e.srv.scoreMu.Unlock()
+	defer e.hold(store.LockScore)()
 	start = time.Now()
 	if sum, err = e.client(e.ingest).RunSummary(ctx, run); err != nil || sum.Pending || time.Since(start) > summaryWait {
 		t.Errorf("scored run: %+v, %v after %v", sum, err, time.Since(start))
@@ -311,7 +310,7 @@ func TestFailedRescoreKeepsRunsPending(t *testing.T) {
 	if err := e.srv.scorePending(ctx); err == nil {
 		t.Fatal("rescore with a cancelled context succeeded")
 	}
-	if ids := e.srv.pendingRuns(); len(ids) != 1 || ids[0] != run {
+	if ids := e.pending(); len(ids) != 1 || ids[0] != run {
 		t.Fatalf("pending = %v", ids)
 	}
 }
@@ -319,7 +318,7 @@ func TestFailedRescoreKeepsRunsPending(t *testing.T) {
 func TestScoringOutlivesTheRequest(t *testing.T) {
 	e := newEnv(t, nil)
 	run := e.uploadOne()
-	e.srv.scoreMu.Lock()
+	release := e.hold(store.LockScore)
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(50*time.Millisecond, cancel)
 	if e.srv.settle(ctx, time.Minute, run) {
@@ -329,39 +328,37 @@ func TestScoringOutlivesTheRequest(t *testing.T) {
 	if e.srv.scoreSoon() != first {
 		t.Error("waiting requests start passes of their own")
 	}
-	e.srv.scoreMu.Unlock()
+	release()
 	select {
 	case <-first:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the pass did not finish")
 	}
-	if e.srv.anyPending(run) {
+	if len(e.pending()) != 0 {
 		t.Fatal("a cancelled request undid the scoring")
 	}
 }
 
-func TestRunsStayPendingUntilAFullRescoreSucceeds(t *testing.T) {
+func TestPendingRunsSurviveARestart(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.RescoreEvery = 20 * time.Millisecond })
-	run := e.uploadOne()
-	clear(e.srv.dirty) // as after a restart
+	e.uploadOne()
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	e.srv.Run(cancelled)
-	if !e.srv.anyPending(run) {
-		t.Fatal("not pending although the first rescore failed")
+	if len(e.pending()) != 1 {
+		t.Fatal("not pending although nothing scored it")
 	}
-
-	e = newEnv(t, func(c *Config) { c.RescoreEvery = 20 * time.Millisecond })
-	run = e.uploadOne()
-	clear(e.srv.dirty)
-	e.srv.setStarting(true)
+	srv, err := New(e.srv.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); e.srv.Run(ctx) }()
+	go func() { defer close(done); srv.Run(ctx) }()
 	defer func() { stop(); <-done }()
-	for start := time.Now(); e.srv.anyPending(run); time.Sleep(10 * time.Millisecond) {
+	for start := time.Now(); len(e.pending()) != 0; time.Sleep(10 * time.Millisecond) {
 		if time.Since(start) > 10*time.Second {
-			t.Fatal("still pending after a rescore")
+			t.Fatal("still pending after a restart")
 		}
 	}
 }

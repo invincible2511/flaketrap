@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -122,18 +121,8 @@ type Server struct {
 	ui      *ui
 
 	mu sync.Mutex
-	// dirty holds uploaded runs until a pass that scored them has finished.
-	dirty map[int64]bool
-	// starting is set until the first full rescore succeeds: runs uploaded
-	// before a restart are not in dirty.
-	starting bool
 	// pass closes when the pass requested by scoreSoon ends.
 	pass chan struct{}
-	// overLimit is what the last auto-quarantine pass refused.
-	overLimit []store.SuiteRef
-	// scoreMu serialises rescoring, which writes test_status. A full
-	// rescore can hold it for a long time, so requests wait through settle.
-	scoreMu sync.Mutex
 	// bg ends when Run returns.
 	bg     context.Context
 	stopBG context.CancelFunc
@@ -166,7 +155,6 @@ func New(cfg Config) (*Server, error) {
 		log:     cfg.Log,
 		limiter: newLimiter(cfg.RatePerSecond, cfg.Burst),
 		ui:      u,
-		dirty:   map[int64]bool{},
 
 		unrecorded: map[string][]string{},
 	}, nil
@@ -344,25 +332,6 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "ok")
 }
 
-func (s *Server) markDirty(runID int64) {
-	s.mu.Lock()
-	s.dirty[runID] = true
-	s.mu.Unlock()
-}
-
-func (s *Server) pendingRuns() []int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Sorted(maps.Keys(s.dirty))
-}
-
-// anyPending reports whether a pass still has to score one of ids.
-func (s *Server) anyPending(ids ...int64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.starting || slices.ContainsFunc(ids, func(id int64) bool { return s.dirty[id] })
-}
-
 // Requests wait this long for runs to be scored before they answer with the
 // states of the last pass.
 const (
@@ -370,31 +339,44 @@ const (
 	quarantineWait = 20 * time.Second
 )
 
+// settlePoll is how often a waiting request looks whether another server has
+// scored its runs.
+const settlePoll = 250 * time.Millisecond
+
 // settle has ids scored now, so a request right after an upload sees current
 // states. It waits at most wait and reports whether they are scored.
 func (s *Server) settle(ctx context.Context, wait time.Duration, ids ...int64) bool {
 	timeout := time.NewTimer(wait)
 	defer timeout.Stop()
-	for s.anyPending(ids...) {
-		select {
-		case <-s.scoreSoon():
-			// Usually done. If not, the runs came in after the pass began,
-			// or it failed; do not spin on that.
-			if !s.anyPending(ids...) {
-				return true
+	for first := true; ; first = false {
+		pending, err := s.st.AnyPending(ctx, ids...)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.log.Warn("cannot tell which runs are scored", "err", err)
 			}
+			return false
+		}
+		if !pending {
+			return true
+		}
+		if !first {
+			// The runs came in after the pass began, or it failed; do not
+			// spin on that.
 			select {
 			case <-time.After(50 * time.Millisecond):
 			case <-timeout.C:
 				return false
 			}
+		}
+		select {
+		case <-s.scoreSoon():
+		case <-time.After(settlePoll):
 		case <-timeout.C:
 			return false
 		case <-ctx.Done():
 			return false
 		}
 	}
-	return true
 }
 
 // scoreSoon starts a pass in the background unless a requested one is still
@@ -423,70 +405,96 @@ func (s *Server) scoreSoon() <-chan struct{} {
 
 // scorePending scores every run waiting for the rescorer.
 func (s *Server) scorePending(ctx context.Context) error {
-	s.scoreMu.Lock()
-	defer s.scoreMu.Unlock()
-	return s.rescoreLocked(ctx, s.pendingRuns())
-}
-
-// rescoreLocked scores the tests of ids, which stay pending if it fails.
-// The caller holds scoreMu.
-func (s *Server) rescoreLocked(ctx context.Context, ids []int64) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	start := time.Now()
-	_, err := s.st.RescoreRuns(ctx, ids, s.cfg.Now(), s.cfg.Score, s.cfg.Protected)
-	s.metrics.observeRescore(time.Since(start), err)
-	if err != nil {
+	if ids, err := s.st.PendingRuns(ctx); err != nil || len(ids) == 0 {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, id := range ids {
-		delete(s.dirty, id)
-	}
-	return nil
+	return s.st.WithLock(ctx, store.LockScore, func(st *store.Store) error {
+		ids, err := st.PendingRuns(ctx)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		start := time.Now()
+		_, err = st.RescoreRuns(ctx, ids, s.cfg.Now(), s.cfg.Score, s.cfg.Protected)
+		s.metrics.observeRescore(time.Since(start), err)
+		return err
+	})
 }
 
-func (s *Server) fullRescore(ctx context.Context) error {
-	s.scoreMu.Lock()
-	defer s.scoreMu.Unlock()
-	start := time.Now()
-	now := s.cfg.Now()
-	n, err := s.st.Rescore(ctx, now, s.cfg.Score, s.cfg.Protected)
-	s.metrics.observeRescore(time.Since(start), err)
+// due reports whether job has to run: every so often, and once after each
+// start, because a server may start with other settings.
+func (s *Server) due(ctx context.Context, job store.Job, started time.Time, every time.Duration) (bool, error) {
+	last, err := s.st.LastRun(ctx, job)
 	if err != nil {
-		return err
+		return false, err
 	}
-	s.log.Info("full rescore", "statuses", n, "took", time.Since(start).Round(time.Millisecond))
-	if !s.cfg.AutoQuarantine {
-		return nil
-	}
-	res, err := s.st.AutoQuarantine(ctx, s.cfg.AutoConfig, now)
-	if err != nil {
-		return err
-	}
-	if res.Added > 0 {
-		s.log.Info("auto-quarantined flaky tests", "added", res.Added)
-	}
-	for _, suite := range res.OverLimit {
-		s.log.Warn("too many flaky tests to auto-quarantine; look for a systemic failure", "suite", suite.String())
-	}
-	s.mu.Lock()
-	s.overLimit = res.OverLimit
-	s.mu.Unlock()
-	return nil
+	since := time.Since(last)
+	// A time in the future comes from a clock that was wrong.
+	return last.Before(started) || since >= every || since < -time.Minute, nil
 }
 
-func (s *Server) setStarting(v bool) {
-	s.mu.Lock()
-	s.starting = v
-	s.mu.Unlock()
+// fullRescore scores every test, unless a server did so after started and
+// less than FullRescoreEvery ago.
+func (s *Server) fullRescore(ctx context.Context, started time.Time) error {
+	if due, err := s.due(ctx, store.JobFullRescore, started, s.cfg.FullRescoreEvery); err != nil || !due {
+		return err
+	}
+	return s.st.WithLock(ctx, store.LockScore, func(st *store.Store) error {
+		// Another server may have done it while this one waited.
+		if due, err := s.due(ctx, store.JobFullRescore, started, s.cfg.FullRescoreEvery); err != nil || !due {
+			return err
+		}
+		start := time.Now()
+		now := s.cfg.Now()
+		n, err := st.Rescore(ctx, now, s.cfg.Score, s.cfg.Protected)
+		s.metrics.observeRescore(time.Since(start), err)
+		if err != nil {
+			return err
+		}
+		s.log.Info("full rescore", "statuses", n, "took", time.Since(start).Round(time.Millisecond))
+		if s.cfg.AutoQuarantine {
+			res, err := st.AutoQuarantine(ctx, s.cfg.AutoConfig, now)
+			if err != nil {
+				return err
+			}
+			if res.Added > 0 {
+				s.log.Info("auto-quarantined flaky tests", "added", res.Added)
+			}
+			for _, suite := range res.OverLimit {
+				s.log.Warn("too many flaky tests to auto-quarantine; look for a systemic failure", "suite", suite.String())
+			}
+		}
+		return st.SetLastRun(ctx, store.JobFullRescore, start)
+	})
+}
+
+// cleanup deletes what is past its retention once a day, on one server.
+func (s *Server) cleanup(ctx context.Context, started time.Time) error {
+	_, err := s.st.TryLock(ctx, store.LockCleanup, func(st *store.Store) error {
+		if due, err := s.due(ctx, store.JobCleanup, started, 24*time.Hour); err != nil || !due {
+			return err
+		}
+		start := time.Now()
+		n, err := st.Retain(ctx, s.cfg.Now().Add(-s.cfg.Retention), 0)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			s.log.Info("deleted old results", "results", n)
+		}
+		if _, err := st.PruneSent(ctx, s.cfg.Now().Add(-sentKeep)); err != nil {
+			return err
+		}
+		if err := st.PruneSessions(ctx, s.cfg.Now()); err != nil {
+			return err
+		}
+		return st.SetLastRun(ctx, store.JobCleanup, start)
+	})
+	return err
 }
 
 // Run does the background work until ctx is cancelled: scoring new
 // uploads, periodic full rescores with auto-quarantine, notifications, and
-// daily retention.
+// daily retention. Servers that share a database divide it among them.
 func (s *Server) Run(ctx context.Context) {
 	scored := make(chan struct{}, 1)
 	var wg sync.WaitGroup
@@ -494,43 +502,32 @@ func (s *Server) Run(ctx context.Context) {
 		wg.Wait()
 		// The caller closes the store next, so let a requested pass end.
 		s.stopBG()
-		s.scoreMu.Lock()
-		defer s.scoreMu.Unlock()
+		s.mu.Lock()
+		pass := s.pass
+		s.mu.Unlock()
+		if pass != nil {
+			<-pass
+		}
 	}()
 	if len(s.cfg.Sinks) > 0 {
 		wg.Go(func() { s.notifyLoop(ctx, scored) })
 	}
-	s.setStarting(true)
-	var lastFull, lastRetain time.Time
-	full := func() {
-		start := time.Now()
-		if err := s.fullRescore(ctx); err != nil {
-			if ctx.Err() == nil {
-				s.log.Error("full rescore failed; will retry", "err", err)
-			}
-			return
+	try := func(what string, err error) {
+		if err != nil && ctx.Err() == nil {
+			s.log.Error(what+" failed; will retry", "err", err)
 		}
-		lastFull = start
-		s.setStarting(false)
 	}
-	full()
+	// Truncated to what the database stores.
+	started := time.Now().Truncate(time.Millisecond)
+	var cleaned time.Time
 	tick := time.NewTicker(s.cfg.RescoreEvery)
 	defer tick.Stop()
 	for {
-		if time.Since(lastRetain) >= 24*time.Hour {
-			lastRetain = time.Now()
-			n, err := s.st.Retain(ctx, s.cfg.Now().Add(-s.cfg.Retention), 0)
-			if err != nil && ctx.Err() == nil {
-				s.log.Error("retention failed", "err", err)
-			} else if n > 0 {
-				s.log.Info("deleted old results", "results", n)
-			}
-			if _, err := s.st.PruneSent(ctx, s.cfg.Now().Add(-sentKeep)); err != nil && ctx.Err() == nil {
-				s.log.Error("pruning sent notifications failed", "err", err)
-			}
-			if err := s.st.PruneSessions(ctx, s.cfg.Now()); err != nil && ctx.Err() == nil {
-				s.log.Error("pruning sessions failed", "err", err)
-			}
+		try("rescore", s.scorePending(ctx))
+		try("full rescore", s.fullRescore(ctx, started))
+		if time.Since(cleaned) >= time.Hour {
+			cleaned = time.Now()
+			try("cleanup", s.cleanup(ctx, started))
 		}
 		select {
 		case scored <- struct{}{}:
@@ -540,12 +537,6 @@ func (s *Server) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-		}
-		if err := s.scorePending(ctx); err != nil && ctx.Err() == nil {
-			s.log.Error("rescore failed", "err", err)
-		}
-		if time.Since(lastFull) >= s.cfg.FullRescoreEvery {
-			full()
 		}
 	}
 }
@@ -614,6 +605,10 @@ func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log.Error("metrics: state counts", "err", err)
 	}
+	pending, err := s.st.PendingRuns(r.Context())
+	if err != nil {
+		s.log.Error("metrics: pending runs", "err", err)
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	m := &s.metrics
 	p := func(format string, args ...any) { fmt.Fprintf(w, format+"\n", args...) }
@@ -644,6 +639,9 @@ func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	p("# TYPE flaketrap_notifications_total counter")
 	p("flaketrap_notifications_total %d", m.notified.Load())
 	p("flaketrap_notification_errors_total %d", m.notifyErrors.Load())
+	p("# HELP flaketrap_pending_runs Uploaded runs waiting to be scored.")
+	p("# TYPE flaketrap_pending_runs gauge")
+	p("flaketrap_pending_runs %d", len(pending))
 	p("# HELP flaketrap_tests Test statuses by state.")
 	p("# TYPE flaketrap_tests gauge")
 	for _, st := range []score.State{score.Flaky, score.Broken, score.Healthy, score.New, score.Inactive} {

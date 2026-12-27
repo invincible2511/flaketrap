@@ -42,6 +42,7 @@ Versions before 1.0 may still change commands and the API. The notes say when th
 | Metric | Watch for |
 |---|---|
 | `flaketrap_uploads_total{result="rejected"}` | Uploads that failed, for example broken reports |
+| `flaketrap_pending_runs` | Uploads waiting to be scored. Should fall back to 0 within a minute or two |
 | `flaketrap_rescore_errors_total` | Scoring problems. Should stay 0 |
 | `flaketrap_rescore_last_seconds` | How long scoring takes |
 | `flaketrap_notification_errors_total` | Slack or webhook deliveries that failed |

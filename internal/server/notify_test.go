@@ -158,7 +158,7 @@ func TestNotifyAutoQuarantine(t *testing.T) {
 			})
 			uploadStates(t, e)
 			for range 2 {
-				if err := e.srv.fullRescore(ctx); err != nil {
+				if err := e.srv.fullRescore(ctx, time.Now()); err != nil {
 					t.Fatal(err)
 				}
 				if err := e.srv.notifyPending(ctx); err != nil {
@@ -185,7 +185,7 @@ func TestNotifyAfterAnExpiredQuarantine(t *testing.T) {
 		ExpiresAt: now.Add(-month)}, now.Add(-2*month)); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.srv.fullRescore(ctx); err != nil {
+	if err := e.srv.fullRescore(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.srv.notifyPending(ctx); err != nil {
@@ -220,18 +220,18 @@ func TestNotifyIsolatesARejectedEvent(t *testing.T) {
 	for i := range 1000 {
 		events = append(events, notify.Event{ID: fmt.Sprint(i), Test: fmt.Sprintf("t%d", i)})
 	}
-	if err := e.srv.deliver(ctx, hook, events); !errors.Is(err, notify.ErrRejected) {
+	if err := e.srv.deliver(ctx, e.st, hook, events); !errors.Is(err, notify.ErrRejected) {
 		t.Fatalf("err = %v, want the rejection", err)
 	}
 	if len(hook.got) != 999 {
 		t.Fatalf("%d events delivered, want 999", len(hook.got))
 	}
 	hook.got = nil
-	if err := e.srv.deliver(ctx, hook, events); !errors.Is(err, notify.ErrRejected) || len(hook.got) != 0 {
+	if err := e.srv.deliver(ctx, e.st, hook, events); !errors.Is(err, notify.ErrRejected) || len(hook.got) != 0 {
 		t.Fatalf("next pass: %v, %d events repeated", err, len(hook.got))
 	}
 	before := e.srv.metrics.notifyErrors.Load()
-	if err := e.srv.deliver(ctx, &fakeSink{name: "down", max: 1000, err: notify.ErrRejected}, events); err == nil {
+	if err := e.srv.deliver(ctx, e.st, &fakeSink{name: "down", max: 1000, err: notify.ErrRejected}, events); err == nil {
 		t.Fatal("no error from a sink that refuses everything")
 	}
 	if n := e.srv.metrics.notifyErrors.Load() - before; n > maxRejected {
@@ -290,7 +290,9 @@ func TestSlowSinkDoesNotBlockScoring(t *testing.T) {
 		t.Fatal("nothing sent")
 	}
 	before := e.srv.metrics.rescores.Load()
-	e.srv.markDirty(1)
+	if _, err := e.client(e.ingest).Upload(ctx, api.UploadMeta{Suite: "api", RunID: "late"}, []string{writeReport(t, reportXML)}); err != nil {
+		t.Fatal(err)
+	}
 	for deadline := time.Now().Add(20 * time.Second); e.srv.metrics.rescores.Load() == before; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("scoring waits for the receiver")

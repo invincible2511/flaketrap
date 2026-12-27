@@ -40,7 +40,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 - **Documentation (before v0.0.3):** a website built from `website/` and published to GitHub Pages, with a guide for each CI and test runner. The command and action references are generated from the program, and CI fails when they are out of date.
 - **v0.0.3:** Postgres and multiple replicas, in four chunks:
   1. Postgres storage: `pgx`, its own migrations behind a lock, uploads inserted in batches, and the store and server tests run on both databases in CI. The database password never reaches logs or errors.
-  2. Replicas: which runs wait for scoring, when the last full rescore and cleanup ran, and which suites hit the auto-quarantine cap move from memory into the database. Advisory locks let one replica at a time score, notify and clean up. They need a direct connection or a pooler in session mode.
+  2. Replicas: which runs wait for scoring, when the last full rescore and cleanup ran, and which suites hit the auto-quarantine cap are in the database instead of memory. Advisory locks let one replica at a time score, notify and clean up. They need a direct connection or a pooler in session mode.
   3. `migrate -from flaketrap.db -db postgres://...` copies everything from SQLite into an empty database and compares row counts.
   4. Load and failure tests with published limits, a check of the published action after each release, and an `action.yml` at the repository root, which the GitHub Marketplace requires.
 
@@ -71,7 +71,10 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 **Dependencies:** the stdlib (`net/http`, `slog`, `encoding/xml`, `flag`), `modernc.org/sqlite` (pure Go, so CGO stays off), `pgx/v5` and `yaml.v3`.
 - SQL is written once, with `?` placeholders that are numbered for Postgres. Only uploads and status writes have a Postgres version of their own, because a round trip per row is too slow over a network. On Postgres, text is cleaned of NUL and invalid UTF-8, and names sort by byte value as in SQLite.
 - A Postgres upload only adds rows until its last step, so uploads of one suite do not wait for each other. Transactions that end in a deadlock run again.
-- On Postgres, replicas are stateless and the rescorer takes `pg_try_advisory_lock` so only one replica rescores at a time.
+- An upload and its row in `pending_runs` commit together, so a restart or another replica never loses track of what to score.
+- On Postgres, replicas share the background work through session advisory locks: one each for scoring, notifying and cleaning up. The keys include the installation's tables, so two installations in one database do not block each other.
+- A pass writes over the connection that holds its lock. A replica that loses the connection therefore cannot overwrite what the next holder writes.
+- Each start of a server causes one full rescore, because its settings may have changed. Rate and upload limits stay per replica.
 
 ## 5. Data model
 
@@ -81,7 +84,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 - `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp)`
 - `test_status(test_id, variant, state, score, mixed_commits, flips, since)`
 - `quarantine(test_id, mode, source, reason, owner, expires_at)`
-- Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events`, `tokens`, `sessions` (one per UI sign-in) and `notifications_sent`.
+- Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events`, `tokens`, `sessions` (one per UI sign-in), `notifications_sent`, `pending_runs`, `background_jobs` and `over_limit_suites`.
 
 **Retries are attempts on one result.** Surefire `flakyFailure`/`flakyError` means passed after failing; `rerunFailure`/`rerunError` means failed every attempt [11]. Gradle `mergeReruns` [12] and Playwright `includeRetries` [13] emit the same. Vitest, Jest, pytest-rerunfailures, rspec-retry, Cypress and Playwright's default reporter leave retries out of the XML, so the docs recommend `includeRetries` for Playwright and CI job reruns on the same SHA for the others. Repeated `<testcase>` elements with one identity (Gradle test-retry, `gotestsum --rerun-fails` [14]) are grouped in order. A new `ci_attempt` on the same SHA adds evidence for that commit.
 

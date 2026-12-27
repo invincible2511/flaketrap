@@ -62,6 +62,34 @@ func newEnv(t *testing.T, mod func(*Config)) *env {
 	return e
 }
 
+func (e *env) pending() []int64 {
+	e.t.Helper()
+	ids, err := e.st.PendingRuns(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return ids
+}
+
+// hold takes l as another server would and returns a function that releases it.
+func (e *env) hold(l store.Lock) (release func()) {
+	e.t.Helper()
+	held, done, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		ended <- e.st.WithLock(context.Background(), l, func(*store.Store) error {
+			close(held)
+			<-done
+			return nil
+		})
+	}()
+	select {
+	case <-held:
+	case err := <-ended:
+		e.t.Fatalf("lock: %v", err)
+	}
+	return func() { close(done); <-ended }
+}
+
 func (e *env) client(token string) *api.Client {
 	return api.NewClient(e.ts.URL, token, "test")
 }
@@ -300,20 +328,20 @@ func TestBackgroundRescore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids := e.srv.pendingRuns(); len(ids) != 1 || ids[0] != res.RunID {
+	if ids := e.pending(); len(ids) != 1 || ids[0] != res.RunID {
 		t.Fatalf("pending = %v", ids)
 	}
 	if err := e.srv.scorePending(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if ids := e.srv.pendingRuns(); len(ids) != 0 {
+	if ids := e.pending(); len(ids) != 0 {
 		t.Fatalf("still pending after scoring: %v", ids)
 	}
 	tests, err := e.client(e.read).Tests(ctx, "", "api", nil)
 	if err != nil || len(tests) != 2 {
 		t.Fatalf("tests = %+v, %v", tests, err)
 	}
-	if err := e.srv.fullRescore(ctx); err != nil {
+	if err := e.srv.fullRescore(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
