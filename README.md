@@ -41,7 +41,7 @@ docker exec flaketrap /flaketrap token create -scope ingest -repo acme/api    # 
 and run your tests through the action:
 
 ```yaml
-- uses: invincible2511/flaketrap/action@v0.0.2   # pin to a commit SHA in practice
+- uses: invincible2511/flaketrap@v0.0.2   # pin to a commit SHA in practice
   with:
     suite: api
     junit: reports/*.xml

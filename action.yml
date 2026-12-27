@@ -1,0 +1,127 @@
+name: flaketrap
+description: Run tests with flaky-test quarantine, store the results, and report flaky tests on the pull request.
+author: Ajinkya Ashokrao Pawar
+branding:
+  icon: shield
+  color: orange
+
+inputs:
+  suite:
+    description: Test suite name, for example api.
+    required: true
+  junit:
+    description: Glob of the JUnit XML reports the tests write, for example reports/**/*.xml.
+    required: true
+  command:
+    description: Test command to run through "flaketrap run". Leave empty to only upload reports written by an earlier step.
+    required: false
+    default: ""
+  server-url:
+    description: URL of your flaketrap server. Without it the action uses the committed quarantine file and posts no report.
+    required: false
+    default: ""
+  token:
+    description: flaketrap ingest token for this repository. Pass it from a secret.
+    required: false
+    default: ""
+  variant:
+    description: Matrix axis such as linux or py3.12; scored separately.
+    required: false
+    default: ""
+  quarantine-file:
+    description: Committed quarantine file used when the server cannot be reached.
+    required: false
+    default: .flaketrap/quarantine.yaml
+  public-url:
+    description: Public URL of the flaketrap UI, for links in the report. Defaults to server-url.
+    required: false
+    default: ""
+  comment:
+    description: Post or update a comment on the pull request. Needs pull-requests write permission.
+    required: false
+    default: "true"
+  check-run:
+    description: Create a check run on the commit, with annotations on the failing tests. Needs checks write permission.
+    required: false
+    default: "false"
+  github-token:
+    description: Token used for the pull request comment and the check run.
+    required: false
+    default: ${{ github.token }}
+  version:
+    description: flaketrap release to download, without the leading v.
+    required: false
+    default: "0.0.2"
+  verify-provenance:
+    description: Check the downloaded release against its GitHub build attestation.
+    required: false
+    default: "true"
+  binary:
+    description: Path to an existing flaketrap binary; skips the download.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory to run in.
+    required: false
+    default: "."
+
+outputs:
+  exit-code:
+    description: Exit status of the test command after quarantine, or of the upload.
+    value: ${{ steps.run.outputs.exit-code }}
+  run-id:
+    description: ID of the stored run, when a server is used.
+    value: ${{ steps.run.outputs.run-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install flaketrap
+      shell: bash
+      env:
+        FT_VERSION: ${{ inputs.version }}
+        FT_BINARY: ${{ inputs.binary }}
+        FT_VERIFY_PROVENANCE: ${{ inputs.verify-provenance }}
+        FT_GH_TOKEN: ${{ inputs.github-token }}
+      run: '"$GITHUB_ACTION_PATH/action/flaketrap.sh" install'
+
+    - name: Run tests
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        FT_SUITE: ${{ inputs.suite }}
+        FT_JUNIT: ${{ inputs.junit }}
+        FT_COMMAND: ${{ inputs.command }}
+        FT_VARIANT: ${{ inputs.variant }}
+        FT_QUARANTINE: ${{ inputs.quarantine-file }}
+        FLAKETRAP_SERVER: ${{ inputs.server-url }}
+        FLAKETRAP_TOKEN: ${{ inputs.token }}
+      run: '"$GITHUB_ACTION_PATH/action/flaketrap.sh" run'
+
+    - name: Report
+      if: always() && steps.run.outputs.run-id != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        FT_RUN_ID: ${{ steps.run.outputs.run-id }}
+        FT_COMMENT: ${{ inputs.comment }}
+        FT_PR: ${{ github.event.pull_request.number }}
+        FT_CHECK_RUN: ${{ inputs.check-run }}
+        # github.sha is a temporary merge commit on pull requests; checks on
+        # it are not shown there.
+        FT_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        FT_COMMAND: ${{ inputs.command }}
+        FT_EXIT: ${{ steps.run.outputs.exit-code }}
+        FLAKETRAP_SERVER: ${{ inputs.server-url }}
+        FLAKETRAP_TOKEN: ${{ inputs.token }}
+        FLAKETRAP_PUBLIC_URL: ${{ inputs.public-url || inputs.server-url }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: '"$GITHUB_ACTION_PATH/action/flaketrap.sh" report'
+
+    - name: Exit with the test status
+      if: always()
+      shell: bash
+      env:
+        FT_EXIT: ${{ steps.run.outputs.exit-code }}
+      run: exit "${FT_EXIT:-1}"

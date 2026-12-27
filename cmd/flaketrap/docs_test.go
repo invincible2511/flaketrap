@@ -71,8 +71,24 @@ Every command prints this text with ` + "`-h`" + `. Flags can be written with on
 	return b.String()
 }
 
+// TestActionsMatch keeps the action at the repository root and the one at its
+// first path, which old workflows still name, the same.
+func TestActionsMatch(t *testing.T) {
+	root, err := os.ReadFile(filepath.Join("..", "..", "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(filepath.Join("..", "..", "action", "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.ReplaceAll(string(old), "$GITHUB_ACTION_PATH/", "$GITHUB_ACTION_PATH/action/"); string(root) != want {
+		t.Error("action.yml and action/action.yml differ in more than the path of flaketrap.sh")
+	}
+}
+
 func actionPage(t *testing.T) string {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "action", "action.yml"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "action.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}

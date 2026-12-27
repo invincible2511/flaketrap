@@ -1,0 +1,59 @@
+name: published
+
+# Runs the action the way users do, with the download from the release page.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: quarantine one test
+        shell: bash
+        run: |
+          mkdir -p .flaketrap
+          printf 'version: 1\nsuite: ci\ntests:\n  - key: pkg::TestFlaky\n    mode: mute\n' >.flaketrap/quarantine.yaml
+      - name: run the action
+        id: root
+        uses: ./
+        with:
+          suite: ci
+          junit: out/*.xml
+          command: |
+            mkdir -p out
+            echo '<testsuite><testcase classname="pkg" name="TestOK"/><testcase classname="pkg" name="TestFlaky"><failure>race</failure></testcase></testsuite>' >out/r.xml
+            exit 1
+      - name: run it by its old path
+        id: old
+        uses: ./action
+        with:
+          suite: ci
+          junit: out/*.xml
+          command: |
+            echo '<testsuite><testcase classname="pkg" name="TestOK"/></testsuite>' >out/r.xml
+      - name: the quarantined failure was muted by the released version
+        shell: bash
+        env:
+          CODES: ${{ steps.root.outputs.exit-code }} ${{ steps.old.outputs.exit-code }}
+        run: |
+          test "$CODES" = "0 0"
+          want="$(sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' action.yml)"
+          test "$(flaketrap version)" = "flaketrap $want"
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the container image is the released version
+        run: |
+          want="$(sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' action.yml)"
+          test "$(docker run --rm "ghcr.io/invincible2511/flaketrap:$want" version)" = "flaketrap $want"

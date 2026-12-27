@@ -20,7 +20,7 @@ go test ./...
 - For anything larger than a small fix, open an issue first so that we agree on the approach. [docs/DESIGN.md](docs/DESIGN.md) explains the decisions made so far.
 - Add a test that fails without your change.
 - Support for a new test runner needs a real report from that runner. [testdata/README.md](testdata/README.md) explains how the existing ones were made.
-- If you change a flag, a help text or `action/action.yml`, refresh the reference pages: `go test ./cmd/flaketrap -run TestReferencePages -update-docs`.
+- If you change a flag, a help text or `action.yml`, refresh the reference pages: `go test ./cmd/flaketrap -run TestReferencePages -update-docs`.
 - Commit messages look like `fix(junit): keep the file of a nested suite`, with a body that says why.
 
 ## Change the documentation

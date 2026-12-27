@@ -85,7 +85,7 @@ jobs:
           "$ft" quarantine add -server http://127.0.0.1:8080 -token "$admin" -suite ci -key pkg::TestFlaky -reason "ci self-test"
       - name: run the action
         id: ft
-        uses: ./action
+        uses: ./
         with:
           binary: ${{ runner.temp }}/flaketrap
           server-url: http://127.0.0.1:8080

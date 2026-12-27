@@ -11,17 +11,19 @@ semver='[0-9]+\.[0-9]+\.[0-9]+'
 # What precedes a version in the README and the website that has to be the
 # newest one.
 # shellcheck disable=SC2016 # the backticks are markdown
-before='(flaketrap(@v|:|_)|flaketrap/action@v|flaketrap/releases/download/v|current release is v|`version` \| `)'
+before='(flaketrap(@v|:|_)|flaketrap/releases/download/v|current release is v|`version` \| `)'
 
 die() { echo "release: $*" >&2; exit 1; }
 
 docs() { git ls-files README.md 'website/src/content/docs/*.md' 'website/src/content/docs/*.mdx'; }
 
-action_version() { sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' action/action.yml; }
+action_version() { sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' "${1:-action.yml}"; }
 
 check() {
-  local want=${1:-$(action_version)} found
-  [ "$(action_version)" = "$want" ] || die "action/action.yml installs $(action_version), want $want"
+  local want=${1:-$(action_version)} found file
+  for file in action.yml action/action.yml; do
+    [ "$(action_version $file)" = "$want" ] || die "$file installs $(action_version $file), want $want"
+  done
   found=$(docs | xargs grep -HoE "$before$semver") || die "no version found in the documentation"
   if grep -vE "[^0-9.]${want//./\\.}\$" <<<"$found" >&2; then
     die "the documentation does not name $want in the places above"
@@ -61,7 +63,7 @@ undo() {
 trap undo EXIT
 
 docs | xargs sed -i -E "s#$before$semver#\\1$version#g"
-sed -i -E "/^  version:/,/default:/s/default: \"$semver\"/default: \"$version\"/" action/action.yml
+sed -i -E "/^  version:/,/default:/s/default: \"$semver\"/default: \"$version\"/" action.yml action/action.yml
 check "$version"
 git --no-pager diff
 if [ -n "$dry" ]; then

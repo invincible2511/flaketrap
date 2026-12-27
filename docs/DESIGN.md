@@ -205,7 +205,7 @@ tests:
 
 **Other tests:** parser fuzzing; the store suite on SQLite always and on Postgres when `FLAKETRAP_TEST_POSTGRES` is set (CI uses 15 and 18), as are the server and command tests; an `httptest` end-to-end test of the wrapper's exit-code matrix.
 
-**Layout:** `cmd/flaketrap`, `internal/{junit,identity,score,store,server,ci,quarantine,report}`, `action/`, `testdata/`, `fixtures/`.
+**Layout:** `cmd/flaketrap`, `internal/{junit,identity,score,store,server,ci,quarantine,report}`, `action.yml`, `action/`, `testdata/`, `fixtures/`.
 
 ## 9. Release
 
