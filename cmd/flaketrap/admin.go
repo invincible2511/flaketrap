@@ -42,19 +42,46 @@ func (v *dbValue) Set(s string) error {
 
 func (a *app) migrate(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("migrate", `migrate [flags]
+       flaketrap migrate -from flaketrap.db -db postgres://...
 
 Creates the database or applies pending schema migrations. Every command
-does this on open; migrate does only that, for deploy scripts.`)
+does this on open; migrate does only that, for deploy scripts.
+
+With -from it also copies a SQLite file into an empty PostgreSQL database:
+results, test states, quarantine, tokens and sign-ins. Stop the server
+first, or uploads it accepts during the copy are missing afterwards. The
+data in the file stays as it is.`)
 	db := a.dbFlag(fs, "")
+	from := fs.String("from", "", "SQLite `file` to copy into the PostgreSQL database -db")
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	if *from != "" {
+		return a.copyDatabase(ctx, *from, *db)
 	}
 	st, err := store.Open(ctx, *db)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	fmt.Fprintf(a.stdout, "database %s is up to date\n", *db)
+	fmt.Fprintf(a.stdout, "database %s is up to date\n", store.Redact(*db))
+	return nil
+}
+
+func (a *app) copyDatabase(ctx context.Context, from, to string) error {
+	if store.IsPostgres(from) {
+		return usagef("migrate: -from takes a SQLite file")
+	}
+	if !store.IsPostgres(to) {
+		return usagef("migrate: -from needs a postgres:// URL in -db or FLAKETRAP_DB")
+	}
+	err := store.Copy(ctx, from, to, func(table string, rows int64) {
+		fmt.Fprintf(a.stderr, "%-20s %d rows\n", table, rows)
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.stdout, "copied %s to %s; start the server with the new -db\n", from, store.Redact(to))
 	return nil
 }
 

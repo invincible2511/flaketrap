@@ -331,11 +331,19 @@ Flags:
 
 ```text
 Usage: flaketrap migrate [flags]
+       flaketrap migrate -from flaketrap.db -db postgres://...
 
 Creates the database or applies pending schema migrations. Every command
 does this on open; migrate does only that, for deploy scripts.
 
+With -from it also copies a SQLite file into an empty PostgreSQL database:
+results, test states, quarantine, tokens and sign-ins. Stop the server
+first, or uploads it accepts during the copy are missing afterwards. The
+data in the file stays as it is.
+
 Flags:
   -db database
         SQLite file or postgres:// URL of the database (env FLAKETRAP_DB) (default flaketrap.db)
+  -from file
+        SQLite file to copy into the PostgreSQL database -db
 ```

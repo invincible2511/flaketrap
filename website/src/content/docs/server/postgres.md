@@ -33,6 +33,23 @@ flaketrap serve
 - `sslmode=verify-full` checks the server's certificate. Add `&sslrootcert=/path/ca.pem` if a private authority signed it.
 - flaketrap never prints the password in logs, errors or help texts.
 
+## Move from SQLite
+
+`flaketrap migrate -from` copies everything into an empty PostgreSQL database: results, test states, quarantine, tokens and sign-ins. CI jobs and people keep their tokens.
+
+1. Install the version you want to use from now on, and [back up](/flaketrap/server/operate/#back-up) the SQLite file.
+2. Stop the server. While it is down, uploads fail and CI jobs go by the [committed quarantine file](/flaketrap/tasks/quarantine/), if there is one.
+3. Copy:
+
+   ```sh
+   export FLAKETRAP_DB='postgres://flaketrap:change-me@db.example.com:5432/flaketrap?sslmode=verify-full'
+   flaketrap migrate -from flaketrap.db
+   ```
+
+4. Start the server with the new `FLAKETRAP_DB`.
+
+The copy compares the number of rows in every table and either finishes completely or changes nothing, so you can run it again after an error. In our test a million results took about 20 seconds. It refuses a database that already has data. The data in the SQLite file stays as it is; keep the file until you are happy with the new setup.
+
 ## Connections
 
 One server uses up to 10 connections. With PgBouncer or another pooler, use session mode, or connect to PostgreSQL directly. In transaction mode the locks that several servers rely on do not work.

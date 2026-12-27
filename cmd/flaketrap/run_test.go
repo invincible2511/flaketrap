@@ -272,6 +272,31 @@ func TestLocalQuarantineAndTokenCommands(t *testing.T) {
 	}
 }
 
+func TestMigrateFromSQLite(t *testing.T) {
+	from := filepath.Join(t.TempDir(), "ft.db")
+	if r := runCLI(t, nil, "token", "create", "-db", from, "-scope", "read"); r.code != 0 {
+		t.Fatalf("token create: %+v", r)
+	}
+	for _, args := range [][]string{
+		{"migrate", "-from", from},
+		{"migrate", "-from", "postgres://h/d", "-db", "postgres://h/e"},
+	} {
+		if r := runCLI(t, nil, args...); r.code != exitUsage {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	to := testdb.Postgres(t)
+	for _, args := range [][]string{{"migrate"}, {"migrate", "-from", from}} {
+		r := runCLI(t, map[string]string{"FLAKETRAP_DB": to}, args...)
+		if r.code != 0 || !strings.Contains(r.stdout, store.Redact(to)) || strings.Contains(r.stdout+r.stderr, "search_path") {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	if r := runCLI(t, nil, "token", "list", "-db", to); !strings.Contains(r.stdout, "read") {
+		t.Errorf("the token was not copied: %+v", r)
+	}
+}
+
 func TestRunHidesTokensFromTheCommand(t *testing.T) {
 	e := newWrapperEnv(t)
 	t.Setenv("FLAKETRAP_TOKEN", "ft_secret")
