@@ -8,20 +8,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 semver='[0-9]+\.[0-9]+\.[0-9]+'
-# What precedes a version in the README that has to be the newest one.
+# What precedes a version in the README and the website that has to be the
+# newest one.
 # shellcheck disable=SC2016 # the backticks are markdown
-before='(flaketrap(@v|:|_)|flaketrap/action@v|current release is v|`version` \| `)'
+before='(flaketrap(@v|:|_)|flaketrap/action@v|flaketrap/releases/download/v|current release is v|`version` \| `)'
 
 die() { echo "release: $*" >&2; exit 1; }
+
+docs() { git ls-files README.md 'website/src/content/docs/*.md' 'website/src/content/docs/*.mdx'; }
 
 action_version() { sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' action/action.yml; }
 
 check() {
   local want=${1:-$(action_version)} found
   [ "$(action_version)" = "$want" ] || die "action/action.yml installs $(action_version), want $want"
-  found=$(grep -oE "$before$semver" README.md) || die "no version found in README.md"
+  found=$(docs | xargs grep -HoE "$before$semver") || die "no version found in the documentation"
   if grep -vE "[^0-9.]${want//./\\.}\$" <<<"$found" >&2; then
-    die "README.md does not name $want in the places above"
+    die "the documentation does not name $want in the places above"
   fi
 }
 
@@ -57,7 +60,7 @@ undo() {
 }
 trap undo EXIT
 
-sed -i -E "s#$before$semver#\\1$version#g" README.md
+docs | xargs sed -i -E "s#$before$semver#\\1$version#g"
 sed -i -E "/^  version:/,/default:/s/default: \"$semver\"/default: \"$version\"/" action/action.yml
 check "$version"
 git --no-pager diff
@@ -72,7 +75,7 @@ email=$(git for-each-ref --format='%(taggeremail:trim)' "refs/tags/$last")
 [ -n "$name" ] && [ -n "$email" ] || die "$last is not an annotated tag"
 export GIT_AUTHOR_NAME=$name GIT_AUTHOR_EMAIL=$email GIT_COMMITTER_NAME=$name GIT_COMMITTER_EMAIL=$email
 
-git commit --quiet -m "chore(release): $tag" -- README.md action/action.yml
+git commit --quiet -m "chore(release): $tag" -a
 # Keep lines that start with #; they are headings here.
 { printf 'flaketrap %s\n\n' "$tag"; cat "$notes"; } | git tag -a "$tag" --cleanup=whitespace -F -
 git push --atomic origin main "refs/tags/$tag"
