@@ -321,3 +321,53 @@ func TestSessions(t *testing.T) {
 		t.Fatalf("%d sessions after pruning", n)
 	}
 }
+
+func TestWritersQueue(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	secret, tok, err := s.CreateToken(ctx, "ro", ScopeRead, "", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.lockWriter(ctx); err != nil { // a long write is running
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyToken(ctx, secret, at); err != nil {
+		t.Errorf("reading a token waits for the writer: %v", err)
+	}
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := s.CreateSession(short, tok.ID, at, at.Add(time.Hour)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a write ignores its deadline: %v", err)
+	}
+	done := make(chan error)
+	go func() { _, err := s.CreateSession(ctx, tok.ID, at, at.Add(time.Hour)); done <- err }()
+	time.Sleep(50 * time.Millisecond)
+	s.unlockWriter()
+	if err := <-done; err != nil {
+		t.Errorf("the queued write failed: %v", err)
+	}
+}
+
+func TestSummaryLimitsMessages(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	var results []junit.Result
+	for i := range summaryMessages + 20 {
+		name := fmt.Sprintf("T%04d", i)
+		results = append(results, junit.Result{Key: "p::" + name, Classname: "p", Name: name, Outcome: junit.Failed, Attempts: 1, FailedAttempts: 1, Message: "boom"})
+	}
+	res, err := s.Ingest(ctx, Run{Suite: "api", IdemKey: "k", StartedAt: at}, results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := s.RunSummary(ctx, res.RunID, at)
+	if err != nil || len(sum.Tests) != summaryMessages+20 {
+		t.Fatalf("%d tests, %v", len(sum.Tests), err)
+	}
+	for i, tt := range sum.Tests {
+		if (tt.Message != "") != (i < summaryMessages) {
+			t.Fatalf("test %d has message %q", i, tt.Message)
+		}
+	}
+}

@@ -9,14 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // registers the pure-Go "sqlite" driver
+	"modernc.org/sqlite" // also registers the pure-Go "sqlite" driver
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/invincible2511/flaketrap/internal/identity"
 	"github.com/invincible2511/flaketrap/internal/junit"
@@ -32,6 +35,10 @@ const samplesPerTest = 5
 // Store is a handle to one SQLite database. It is safe for concurrent use.
 type Store struct {
 	db *sql.DB
+	// writer admits one write transaction at a time. SQLite has a single
+	// writer anyway, but waiting here ends with the caller's context, while
+	// SQLite gives up after busy_timeout however short the queue is.
+	writer chan struct{}
 }
 
 // Open opens or creates the database at path and applies migrations.
@@ -49,7 +56,7 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", dbPath, err)
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, writer: make(chan struct{}, 1)}
 	if err := s.Migrate(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -98,7 +105,37 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return nil
 }
 
+// IsBusy reports whether err means another process kept the database locked.
+func IsBusy(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
+func (s *Store) lockWriter(ctx context.Context) error {
+	select {
+	case s.writer <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Store) unlockWriter() { <-s.writer }
+
+// exec runs one write statement outside a transaction.
+func (s *Store) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if err := s.lockWriter(ctx); err != nil {
+		return nil, err
+	}
+	defer s.unlockWriter()
+	return s.db.ExecContext(ctx, query, args...)
+}
+
 func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	if err := s.lockWriter(ctx); err != nil {
+		return err
+	}
+	defer s.unlockWriter()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -285,7 +322,7 @@ func (s *Store) Retain(ctx context.Context, cutoff time.Time, batch int) (int64,
 	c := cutoff.UnixMilli()
 	var total int64
 	for {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM results WHERE rowid IN (
+		res, err := s.exec(ctx, `DELETE FROM results WHERE rowid IN (
 			SELECT r.rowid FROM results r JOIN runs ru ON ru.id = r.run_id
 			WHERE ru.started_at < ? LIMIT ?)`, c, batch)
 		if err != nil {
@@ -298,7 +335,7 @@ func (s *Store) Retain(ctx context.Context, cutoff time.Time, batch int) (int64,
 		}
 	}
 	for {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM runs WHERE id IN (
+		res, err := s.exec(ctx, `DELETE FROM runs WHERE id IN (
 			SELECT id FROM runs WHERE started_at < ? LIMIT ?)`, c, batch)
 		if err != nil {
 			return total, fmt.Errorf("store: retain runs: %w", err)
@@ -474,7 +511,20 @@ func (s *Store) loadStatuses(ctx context.Context, where string, args []any) (map
 	return out, rows.Err()
 }
 
+// statusBatch bounds one write transaction, so uploads get their turn during
+// a large rescore.
+const statusBatch = 5000
+
 func (s *Store) writeStatuses(ctx context.Context, next map[statusKey]score.Status, now time.Time) error {
+	for keys := range slices.Chunk(slices.Collect(maps.Keys(next)), statusBatch) {
+		if err := s.writeStatusBatch(ctx, keys, next, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) writeStatusBatch(ctx context.Context, keys []statusKey, next map[statusKey]score.Status, now time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		stmt, err := tx.PrepareContext(ctx, `INSERT INTO test_status
 			(test_id, variant, state, score, rank, runs, red_runs, commits, mixed_commits, flips, last_evidence, since, updated_at)
@@ -488,7 +538,8 @@ func (s *Store) writeStatuses(ctx context.Context, next map[statusKey]score.Stat
 			return fmt.Errorf("store: prepare status upsert: %w", err)
 		}
 		defer stmt.Close()
-		for k, st := range next {
+		for _, k := range keys {
+			st := next[k]
 			var last any
 			if !st.LastEvidence.IsZero() {
 				last = st.LastEvidence.UnixMilli()

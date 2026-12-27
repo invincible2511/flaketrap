@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/junit"
@@ -24,9 +25,38 @@ import (
 
 const maxMetaBytes = 64 << 10
 
+// maxParallelUploads and uploadWait bound the memory that parsing uploads
+// uses together. Clients retry a 503.
+const (
+	maxParallelUploads = 2
+	uploadWait         = time.Minute
+)
+
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	// Read the body before taking a slot, or a stalled client would hold it.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes))
+	if err != nil {
+		s.metrics.uploadsFailed.Add(1)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("upload exceeds %d bytes", s.cfg.MaxUploadBytes))
+			return
+		}
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("read upload: %v", err))
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	select {
+	case s.uploads <- struct{}{}:
+		defer func() { <-s.uploads }()
+	case <-time.After(uploadWait):
+		writeBusy(w)
+		return
+	case <-r.Context().Done():
+		return
+	}
 	p := principalFrom(r.Context())
-	res, code, err := s.ingestUpload(w, r, p)
+	res, code, err := s.ingestUpload(r, p)
 	if err != nil {
 		s.metrics.uploadsFailed.Add(1)
 		if code == http.StatusInternalServerError {
@@ -48,35 +78,30 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, res)
 }
 
-func (s *Server) ingestUpload(w http.ResponseWriter, r *http.Request, p principal) (api.UploadResponse, int, error) {
+func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse, int, error) {
 	var out api.UploadResponse
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "multipart/form-data" {
 		return out, http.StatusUnsupportedMediaType, errors.New("want multipart/form-data")
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return out, http.StatusBadRequest, fmt.Errorf("read multipart: %w", err)
 	}
 
 	var (
-		meta       api.UploadMeta
-		haveMeta   bool
-		results    []junit.Result
-		sums       []string
-		firstErr   error
-		budget     = s.cfg.MaxDecompressedBytes
-		casesLeft  = junit.DefaultLimits.MaxCases
-		maxPayload *http.MaxBytesError
+		meta      api.UploadMeta
+		haveMeta  bool
+		results   []junit.Result
+		sums      []string
+		firstErr  error
+		budget    = s.cfg.MaxDecompressedBytes
+		casesLeft = junit.DefaultLimits.MaxCases
 	)
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
 			break
-		}
-		if errors.As(err, &maxPayload) {
-			return out, http.StatusRequestEntityTooLarge, fmt.Errorf("upload exceeds %d bytes", s.cfg.MaxUploadBytes)
 		}
 		if err != nil {
 			return out, http.StatusBadRequest, fmt.Errorf("read multipart: %w", err)
@@ -93,9 +118,6 @@ func (s *Server) ingestUpload(w http.ResponseWriter, r *http.Request, p principa
 			haveMeta = true
 		case api.FieldReport:
 			raw, err := io.ReadAll(part)
-			if errors.As(err, &maxPayload) {
-				return out, http.StatusRequestEntityTooLarge, fmt.Errorf("upload exceeds %d bytes", s.cfg.MaxUploadBytes)
-			}
 			if err != nil {
 				return out, http.StatusBadRequest, fmt.Errorf("read report: %w", err)
 			}
@@ -235,12 +257,8 @@ func (s *Server) runSummary(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	if s.isPending(id) {
-		pending, err := s.freshen(r.Context(), id)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
+	if s.anyPending(id) {
+		pending := !s.settle(r.Context(), summaryWait, id)
 		if sum, err = s.st.RunSummary(r.Context(), id, s.cfg.Now()); err != nil {
 			s.internalError(w, err)
 			return
@@ -297,13 +315,10 @@ func (s *Server) listQuarantine(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The run wrapper asks right after uploading; decide on states that
-	// include that upload. Behind a long full rescore, the last states beat
+	// include that upload. When scoring takes too long, the last states beat
 	// a client timeout, which would fail the build.
-	if scored, err := s.tryScore(r.Context(), quarantineWait, s.pendingRuns); err != nil {
-		s.internalError(w, err)
-		return
-	} else if !scored {
-		s.log.Warn("quarantine list served with the states of the last pass; a rescore is still running")
+	if !s.settle(r.Context(), quarantineWait, s.pendingRuns()...) {
+		s.log.Warn("quarantine list served with the states of the last pass; scoring is still running")
 	}
 	entries, err := s.st.QuarantineList(r.Context(), store.QuarantineFilter{Repo: repo, Suite: suite}, s.cfg.Now())
 	if err != nil {

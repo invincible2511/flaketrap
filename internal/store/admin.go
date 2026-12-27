@@ -119,11 +119,16 @@ func (s *Store) liveToken(ctx context.Context, now time.Time, where string, args
 	}
 	t.Repo = repo.String
 	t.CreatedAt = time.UnixMilli(created).UTC()
-	// Record use at most once a minute so reads do not queue on the writer.
-	// It is best effort: a busy database must not turn a valid token away.
+	// Record use at most once a minute, and only when nobody is writing: a
+	// busy database must not turn a valid token away or slow a read down.
 	if !used.Valid || now.UnixMilli()-used.Int64 > time.Minute.Milliseconds() {
-		if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = ? WHERE id = ?`, now.UnixMilli(), t.ID); err == nil {
-			used = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
+		select {
+		case s.writer <- struct{}{}:
+			if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = ? WHERE id = ?`, now.UnixMilli(), t.ID); err == nil {
+				used = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
+			}
+			s.unlockWriter()
+		default:
 		}
 	}
 	t.LastUsedAt = optTime(used)
@@ -159,7 +164,7 @@ func (s *Store) Tokens(ctx context.Context) ([]Token, error) {
 
 // RevokeToken disables a token. Revoking twice is not an error.
 func (s *Store) RevokeToken(ctx context.Context, id int64, now time.Time) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`, now.UnixMilli(), id)
+	res, err := s.exec(ctx, `UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`, now.UnixMilli(), id)
 	if err != nil {
 		return fmt.Errorf("store: revoke token: %w", err)
 	}

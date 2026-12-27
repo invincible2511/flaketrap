@@ -93,6 +93,12 @@ func TestSessionEnds(t *testing.T) {
 		t.Fatalf("an API token works as a session: %v %v", resp, err)
 	}
 
+	req, _ = http.NewRequest("GET", e.ts.URL+"/login", nil)
+	req.AddCookie(&http.Cookie{Name: oldCookie, Value: e.read})
+	if resp, err := http.DefaultTransport.RoundTrip(req); err != nil || len(resp.Cookies()) != 1 || resp.Cookies()[0].Name != oldCookie || resp.Cookies()[0].MaxAge >= 0 {
+		t.Fatalf("the v0.0.1 cookie is not removed: %v %v", resp, err)
+	}
+
 	// Another browser with the same token survives a sign-out here.
 	other := e.browser()
 	other.login(e.read)
@@ -132,7 +138,7 @@ func TestLoginWorksInBrowsersOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if c := resp.Cookies(); len(c) != 2 || c[0].Name != cookieName || c[0].SameSite != http.SameSiteLaxMode || !c[0].HttpOnly {
+	if c := resp.Cookies(); len(c) != 1 || c[0].Name != cookieName || c[0].SameSite != http.SameSiteLaxMode || !c[0].HttpOnly {
 		t.Fatalf("cookies = %v", c)
 	}
 }
@@ -303,5 +309,101 @@ func TestFailedRescoreKeepsRunsPending(t *testing.T) {
 	}
 	if ids := e.srv.pendingRuns(); len(ids) != 1 || ids[0] != run {
 		t.Fatalf("pending = %v", ids)
+	}
+}
+
+func TestScoringOutlivesTheRequest(t *testing.T) {
+	e := newEnv(t, nil)
+	run := e.uploadOne()
+	e.srv.scoreMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if e.srv.settle(ctx, time.Minute, run) {
+		t.Error("settled while another pass held the lock")
+	}
+	first := e.srv.scoreSoon()
+	if e.srv.scoreSoon() != first {
+		t.Error("waiting requests start passes of their own")
+	}
+	e.srv.scoreMu.Unlock()
+	select {
+	case <-first:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass did not finish")
+	}
+	if e.srv.anyPending(run) {
+		t.Fatal("a cancelled request undid the scoring")
+	}
+}
+
+func TestRunsStayPendingUntilAFullRescoreSucceeds(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.RescoreEvery = 20 * time.Millisecond })
+	run := e.uploadOne()
+	clear(e.srv.dirty) // as after a restart
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.srv.Run(cancelled)
+	if !e.srv.anyPending(run) {
+		t.Fatal("not pending although the first rescore failed")
+	}
+
+	e = newEnv(t, func(c *Config) { c.RescoreEvery = 20 * time.Millisecond })
+	run = e.uploadOne()
+	clear(e.srv.dirty)
+	e.srv.setStarting(true)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); e.srv.Run(ctx) }()
+	defer func() { stop(); <-done }()
+	for start := time.Now(); e.srv.anyPending(run); time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("still pending after a rescore")
+		}
+	}
+}
+
+func TestStalledUploadsHoldNoSlot(t *testing.T) {
+	e := newEnv(t, nil)
+	for range maxParallelUploads {
+		pr, pw := io.Pipe()
+		defer pw.Close()
+		req, err := http.NewRequest(http.MethodPost, e.ts.URL+"/api/v1/uploads", pr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+e.ingest)
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+		go func() {
+			if res, err := http.DefaultClient.Do(req); err == nil {
+				res.Body.Close()
+			}
+		}()
+		if _, err := pw.Write([]byte("--x\r\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := len(e.srv.uploads); n != 0 {
+		t.Fatalf("stalled uploads hold %d slots", n)
+	}
+}
+
+func TestUploadsWaitForASlot(t *testing.T) {
+	e := newEnv(t, nil)
+	for range maxParallelUploads {
+		e.srv.uploads <- struct{}{}
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); e.uploadOne() }()
+	select {
+	case <-done:
+		t.Fatal("upload did not wait")
+	case <-time.After(200 * time.Millisecond):
+	}
+	<-e.srv.uploads
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("upload did not get the free slot")
 	}
 }

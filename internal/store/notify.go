@@ -128,7 +128,7 @@ func (s *Store) MarkSent(ctx context.Context, sink string, ids []string, now tim
 // PruneSent forgets deliveries older than cutoff. Events are only raised for
 // recent changes, so an old record can no longer stop a repeat.
 func (s *Store) PruneSent(ctx context.Context, cutoff time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM notifications_sent WHERE sent_at < ?`, cutoff.UnixMilli())
+	res, err := s.exec(ctx, `DELETE FROM notifications_sent WHERE sent_at < ?`, cutoff.UnixMilli())
 	if err != nil {
 		return 0, fmt.Errorf("store: prune notifications: %w", err)
 	}

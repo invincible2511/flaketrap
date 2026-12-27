@@ -118,6 +118,11 @@ type RunSummary struct {
 	Pending bool `json:"pending,omitempty"`
 }
 
+// summaryMessages is how many tests of a summary carry their failure
+// message. A run that broke every test would otherwise make a response of
+// hundreds of megabytes.
+const summaryMessages = 500
+
 // RunSummary returns one run and its failing or retried tests, failures
 // first.
 func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (RunSummary, error) {
@@ -135,13 +140,14 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 			COALESCE((SELECT q.mode FROM quarantine q WHERE q.test_id = t.id
 				AND (q.expires_at IS NULL OR q.expires_at > ?)), ''),
 			`+brokenSQL+`,
-			COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id AND fs.run_id = r.run_id
-				ORDER BY fs.id DESC LIMIT 1), '')
+			CASE WHEN ROW_NUMBER() OVER (ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant) <= ?
+				THEN COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id AND fs.run_id = r.run_id
+					ORDER BY fs.id DESC LIMIT 1), '') ELSE '' END
 		FROM results r
 		JOIN tests t ON t.id = r.test_id
 		LEFT JOIN test_status ts ON ts.test_id = r.test_id AND ts.variant = r.variant
 		WHERE r.run_id = ? AND r.failed_attempts > 0
-		ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant`, now.UnixMilli(), runID)
+		ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant`, now.UnixMilli(), summaryMessages, runID)
 	if err != nil {
 		return sum, fmt.Errorf("store: run %d tests: %w", runID, err)
 	}

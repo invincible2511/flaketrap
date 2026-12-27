@@ -26,6 +26,7 @@
   </tbody>
 </table>
 </div>
+{{if .More}}<p class="empty">{{.More}} more tests are not shown.</p>{{end}}
 {{else}}
 <p class="empty">No test failed an attempt in this run.</p>
 {{end}}

@@ -27,8 +27,7 @@ var assets embed.FS
 
 const (
 	cookieName = "flaketrap_session"
-	// oldCookie held the API token itself in v0.0.1; signing in or out
-	// removes it.
+	// oldCookie held the API token itself in v0.0.1; any response removes it.
 	oldCookie  = "flaketrap_token"
 	sessionFor = 30 * 24 * time.Hour
 )
@@ -209,7 +208,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setCookie(w, r, cookieName, session, int(sessionFor.Seconds()))
-	setCookie(w, r, oldCookie, "", -1)
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
@@ -225,7 +223,6 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	setCookie(w, r, cookieName, "", -1)
-	setCookie(w, r, oldCookie, "", -1)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -414,17 +411,20 @@ func (s *Server) afterForm(w http.ResponseWriter, r *http.Request, id int64, err
 	http.Redirect(w, r, fmt.Sprintf("/tests/%d", id), http.StatusSeeOther)
 }
 
+const maxRunRows = 1000
+
+type runData struct {
+	store.RunSummary
+	More int // tests left out of the page
+}
+
 func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	pending, err := s.freshen(r.Context(), id)
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
+	pending := !s.settle(r.Context(), summaryWait, id)
 	sum, err := s.st.RunSummary(r.Context(), id, s.cfg.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
@@ -435,5 +435,7 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum.Pending = pending
-	s.render(w, r, http.StatusOK, "run", pageData{Title: fmt.Sprintf("Run %d", id), Data: sum})
+	d := runData{RunSummary: sum, More: max(0, len(sum.Tests)-maxRunRows)}
+	d.Tests = sum.Tests[:len(sum.Tests)-d.More]
+	s.render(w, r, http.StatusOK, "run", pageData{Title: fmt.Sprintf("Run %d", id), Data: d})
 }

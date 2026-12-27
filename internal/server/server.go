@@ -124,15 +124,22 @@ type Server struct {
 	mu sync.Mutex
 	// dirty holds uploaded runs until a pass that scored them has finished.
 	dirty map[int64]bool
-	// starting is set until the first full rescore ends: runs uploaded
+	// starting is set until the first full rescore succeeds: runs uploaded
 	// before a restart are not in dirty.
 	starting bool
+	// pass closes when the pass requested by scoreSoon ends.
+	pass chan struct{}
 	// overLimit is what the last auto-quarantine pass refused.
 	overLimit []store.SuiteRef
 	// scoreMu serialises rescoring, which writes test_status. A full
-	// rescore can hold it for a long time, so requests take it only through
-	// tryScore.
+	// rescore can hold it for a long time, so requests wait through settle.
 	scoreMu sync.Mutex
+	// bg ends when Run returns.
+	bg     context.Context
+	stopBG context.CancelFunc
+	// uploads bounds how many uploads are parsed at once; one of the largest
+	// allowed size needs about a gigabyte.
+	uploads chan struct{}
 	// unrecorded holds, per sink, events that were delivered but could not
 	// be recorded as sent. Only notifyPending uses it.
 	unrecorded map[string][]string
@@ -148,7 +155,12 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	bg, stopBG := context.WithCancel(context.Background())
 	return &Server{
+		bg:      bg,
+		stopBG:  stopBG,
+		uploads: make(chan struct{}, maxParallelUploads),
+
 		cfg:     cfg,
 		st:      cfg.Store,
 		log:     cfg.Log,
@@ -228,6 +240,9 @@ func (s *Server) common(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
+		if _, err := r.Cookie(oldCookie); err == nil {
+			setCookie(w, r, oldCookie, "", -1)
+		}
 		// Not no-referrer: over plain HTTP that makes browsers send
 		// "Origin: null" with our own forms, which sameOrigin refuses.
 		h.Set("Referrer-Policy", "same-origin")
@@ -303,8 +318,18 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 }
 
 func (s *Server) internalError(w http.ResponseWriter, err error) {
+	if store.IsBusy(err) {
+		s.log.Warn("request refused: database locked by another process", "err", err)
+		writeBusy(w)
+		return
+	}
 	s.log.Error("request failed", "err", err)
 	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+func writeBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	writeError(w, http.StatusServiceUnavailable, "server is busy; try again")
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
@@ -331,51 +356,69 @@ func (s *Server) pendingRuns() []int64 {
 	return slices.Sorted(maps.Keys(s.dirty))
 }
 
-func (s *Server) isPending(runID int64) bool {
+// anyPending reports whether a pass still has to score one of ids.
+func (s *Server) anyPending(ids ...int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.dirty[runID] || s.starting
+	return s.starting || slices.ContainsFunc(ids, func(id int64) bool { return s.dirty[id] })
 }
 
-// Requests wait this long for a running pass before they answer with the
-// states of the last one.
+// Requests wait this long for runs to be scored before they answer with the
+// states of the last pass.
 const (
 	summaryWait    = 2 * time.Second
 	quarantineWait = 20 * time.Second
 )
 
-// freshen scores runID now if it waits for the rescorer, so a summary read
-// right after an upload shows current states. It reports whether the run is
-// still pending because another pass is running.
-func (s *Server) freshen(ctx context.Context, runID int64) (pending bool, err error) {
-	if !s.isPending(runID) {
-		return false, nil
-	}
-	_, err = s.tryScore(ctx, summaryWait, func() []int64 {
-		if slices.Contains(s.pendingRuns(), runID) {
-			return []int64{runID}
+// settle has ids scored now, so a request right after an upload sees current
+// states. It waits at most wait and reports whether they are scored.
+func (s *Server) settle(ctx context.Context, wait time.Duration, ids ...int64) bool {
+	timeout := time.NewTimer(wait)
+	defer timeout.Stop()
+	for s.anyPending(ids...) {
+		select {
+		case <-s.scoreSoon():
+			// Usually done. If not, the runs came in after the pass began,
+			// or it failed; do not spin on that.
+			if !s.anyPending(ids...) {
+				return true
+			}
+			select {
+			case <-time.After(50 * time.Millisecond):
+			case <-timeout.C:
+				return false
+			}
+		case <-timeout.C:
+			return false
+		case <-ctx.Done():
+			return false
 		}
-		return nil
-	})
-	return s.isPending(runID), err
+	}
+	return true
 }
 
-// tryScore scores the runs ids returns, unless another pass runs for longer
-// than wait. It reports whether it got its turn.
-func (s *Server) tryScore(ctx context.Context, wait time.Duration, ids func() []int64) (bool, error) {
-	deadline := time.Now().Add(wait)
-	for !s.scoreMu.TryLock() {
-		if time.Now().After(deadline) {
-			return false, nil
-		}
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
+// scoreSoon starts a pass in the background unless a requested one is still
+// running, and returns a channel that closes when it ends. The pass does not
+// use a request's context: a client that gives up must not undo the work
+// others wait for.
+func (s *Server) scoreSoon() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pass != nil {
+		return s.pass
 	}
-	defer s.scoreMu.Unlock()
-	return true, s.rescoreLocked(ctx, ids())
+	done := make(chan struct{})
+	s.pass = done
+	go func() {
+		if err := s.scorePending(s.bg); err != nil && s.bg.Err() == nil {
+			s.log.Error("rescore failed", "err", err)
+		}
+		s.mu.Lock()
+		s.pass = nil
+		s.mu.Unlock()
+		close(done)
+	}()
+	return done
 }
 
 // scorePending scores every run waiting for the rescorer.
@@ -447,18 +490,32 @@ func (s *Server) setStarting(v bool) {
 func (s *Server) Run(ctx context.Context) {
 	scored := make(chan struct{}, 1)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() {
+		wg.Wait()
+		// The caller closes the store next, so let a requested pass end.
+		s.stopBG()
+		s.scoreMu.Lock()
+		defer s.scoreMu.Unlock()
+	}()
 	if len(s.cfg.Sinks) > 0 {
 		wg.Go(func() { s.notifyLoop(ctx, scored) })
 	}
 	s.setStarting(true)
-	if err := s.fullRescore(ctx); err != nil && ctx.Err() == nil {
-		s.log.Error("full rescore failed", "err", err)
+	var lastFull, lastRetain time.Time
+	full := func() {
+		start := time.Now()
+		if err := s.fullRescore(ctx); err != nil {
+			if ctx.Err() == nil {
+				s.log.Error("full rescore failed; will retry", "err", err)
+			}
+			return
+		}
+		lastFull = start
+		s.setStarting(false)
 	}
-	s.setStarting(false)
+	full()
 	tick := time.NewTicker(s.cfg.RescoreEvery)
 	defer tick.Stop()
-	lastFull, lastRetain := time.Now(), time.Time{}
 	for {
 		if time.Since(lastRetain) >= 24*time.Hour {
 			lastRetain = time.Now()
@@ -488,10 +545,7 @@ func (s *Server) Run(ctx context.Context) {
 			s.log.Error("rescore failed", "err", err)
 		}
 		if time.Since(lastFull) >= s.cfg.FullRescoreEvery {
-			lastFull = time.Now()
-			if err := s.fullRescore(ctx); err != nil && ctx.Err() == nil {
-				s.log.Error("full rescore failed", "err", err)
-			}
+			full()
 		}
 	}
 }

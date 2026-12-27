@@ -18,7 +18,7 @@ func (s *Store) CreateSession(ctx context.Context, tokenID int64, now, expires t
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, token_id, created_at, expires_at) VALUES (?, ?, ?, ?)`,
+	if _, err := s.exec(ctx, `INSERT INTO sessions (hash, token_id, created_at, expires_at) VALUES (?, ?, ?, ?)`,
 		hashToken(secret), tokenID, now.UnixMilli(), expires.UnixMilli()); err != nil {
 		return "", fmt.Errorf("store: create session: %w", err)
 	}
@@ -38,7 +38,7 @@ func (s *Store) VerifySession(ctx context.Context, secret string, now time.Time)
 // EndSession signs one browser out. Ending an unknown session is not an
 // error.
 func (s *Store) EndSession(ctx context.Context, secret string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE hash = ?`, hashToken(secret)); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM sessions WHERE hash = ?`, hashToken(secret)); err != nil {
 		return fmt.Errorf("store: end session: %w", err)
 	}
 	return nil
@@ -54,7 +54,7 @@ func (s *Store) EndSessions(ctx context.Context, tokenID int64) (int64, error) {
 	if n == 0 {
 		return 0, ErrNotFound
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_id = ?`, tokenID)
+	res, err := s.exec(ctx, `DELETE FROM sessions WHERE token_id = ?`, tokenID)
 	if err != nil {
 		return 0, fmt.Errorf("store: end sessions: %w", err)
 	}
@@ -63,7 +63,7 @@ func (s *Store) EndSessions(ctx context.Context, tokenID int64) (int64, error) {
 
 // PruneSessions deletes expired sessions.
 func (s *Store) PruneSessions(ctx context.Context, now time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now.UnixMilli()); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now.UnixMilli()); err != nil {
 		return fmt.Errorf("store: prune sessions: %w", err)
 	}
 	return nil
