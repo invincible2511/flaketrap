@@ -52,9 +52,12 @@ func Open(ctx context.Context, db string) (*Store, error) {
 		conn *sql.DB
 		err  error
 	)
-	if IsPostgres(db) {
+	switch {
+	case misspelled(db):
+		err = errors.New("write a PostgreSQL connection as a URL, postgres://user:password@host/database")
+	case IsPostgres(db):
 		conn, err = openPostgres(db)
-	} else {
+	default:
 		conn, err = openSQLite(db)
 	}
 	if err != nil {
@@ -236,7 +239,7 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 	if run.Suite == "" {
 		return IngestResult{}, errors.New("store: ingest: empty suite")
 	}
-	if err := CheckNames(run.Repo, run.Suite, run.SHA, run.Variant); err != nil {
+	if err := CheckNames(run); err != nil {
 		return IngestResult{}, fmt.Errorf("store: ingest: %w", err)
 	}
 	results = junit.Combine(results)
@@ -381,14 +384,16 @@ func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 	return nil
 }
 
-// maxName bounds names that are part of an index. PostgreSQL refuses index
-// entries above 2.7 KB.
+// maxName bounds names. PostgreSQL refuses index entries above 2.7 KB, and
+// scoring holds the branches of all recent runs in memory.
 const maxName = 1000
 
-// CheckNames returns an error when a repository, suite, commit or variant
-// name is too long to store.
-func CheckNames(repo, suite, sha, variant string) error {
-	for _, n := range [][2]string{{"repository", repo}, {"suite", suite}, {"commit", sha}, {"variant", variant}} {
+// CheckNames returns an error when a name in run is too long to store.
+func CheckNames(run Run) error {
+	for _, n := range [][2]string{
+		{"repository", run.Repo}, {"suite", run.Suite}, {"commit", run.SHA}, {"variant", run.Variant},
+		{"branch", run.Branch}, {"CI run", run.CIRunID}, {"CI job", run.CIJob},
+	} {
 		if len(n[1]) > maxName {
 			return fmt.Errorf("the %s name is longer than %d bytes", n[0], maxName)
 		}
@@ -514,6 +519,11 @@ func (s *Store) RescoreRuns(ctx context.Context, runIDs []int64, now time.Time, 
 	return total, nil
 }
 
+// clockSkew is how far the clock of the machine that stored a run may be
+// ahead of the one that scores it. Without it the run would count as scored
+// although its results were left out.
+const clockSkew = 5 * time.Minute
+
 func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, protected Protected, runIDs []int64) (int, error) {
 	// subset limits the tests; empty means all.
 	subset, subArgs := "", []any(nil)
@@ -537,7 +547,7 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 	if err != nil {
 		return 0, err
 	}
-	runs, first, err := s.runsBetween(ctx, now.Add(-cfg.Window), now, protected)
+	runs, first, err := s.runsBetween(ctx, now.Add(-cfg.Window), now.Add(clockSkew), protected, runIDs)
 	if err != nil {
 		return 0, err
 	}
@@ -626,10 +636,17 @@ func (s *Store) testsToScore(ctx context.Context, runIDs []int64) ([]int64, erro
 }
 
 // runsBetween returns what scoring needs to know about the runs that started
-// in a period, by id, and the lowest of these ids.
-func (s *Store) runsBetween(ctx context.Context, from, to time.Time, protected Protected) (map[int64]score.Observation, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, sha, branch, pr, started_at, commit_time, infra_excluded, cancelled
-		FROM runs WHERE started_at >= ? AND started_at <= ?`, from.UnixMilli(), to.UnixMilli())
+// in a period, by id, and the lowest of these ids. Unless suitesOf is empty,
+// it leaves out suites that none of these runs belongs to.
+func (s *Store) runsBetween(ctx context.Context, from, to time.Time, protected Protected, suitesOf []int64) (map[int64]score.Observation, int64, error) {
+	where, args := "", []any{maxName, from.UnixMilli(), to.UnixMilli()}
+	if len(suitesOf) > 0 {
+		in, ids := anyOf(s.db.postgres, suitesOf)
+		where, args = ` AND suite_id IN (SELECT suite_id FROM runs WHERE id `+in+`)`, append(args, ids...)
+	}
+	// Older versions stored branches of any length.
+	rows, err := s.db.QueryContext(ctx, `SELECT id, sha, substr(branch, 1, ?), pr, started_at, commit_time, infra_excluded, cancelled
+		FROM runs WHERE started_at >= ? AND started_at <= ?`+where, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: runs to score: %w", err)
 	}

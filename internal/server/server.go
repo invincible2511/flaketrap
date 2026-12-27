@@ -427,9 +427,15 @@ func (s *Server) due(ctx context.Context, job store.Job, started time.Time, ever
 	if err != nil {
 		return false, err
 	}
-	since := time.Since(last)
+	now, err := s.st.Now(ctx)
+	if err != nil {
+		return false, err
+	}
+	since := now.Sub(last)
+	// This server's own clock only measures how long ago it started.
+	begun := now.Add(-time.Since(started)).Truncate(time.Millisecond)
 	// A time in the future comes from a clock that was wrong.
-	return last.Before(started) || since >= every || since < -time.Minute, nil
+	return last.Before(begun) || since >= every || since < -time.Minute, nil
 }
 
 // fullRescore scores every test, unless a server did so after started and
@@ -441,6 +447,10 @@ func (s *Server) fullRescore(ctx context.Context, started time.Time) error {
 	return s.st.WithLock(ctx, store.LockScore, func(st *store.Store) error {
 		// Another server may have done it while this one waited.
 		if due, err := s.due(ctx, store.JobFullRescore, started, s.cfg.FullRescoreEvery); err != nil || !due {
+			return err
+		}
+		at, err := st.Now(ctx)
+		if err != nil {
 			return err
 		}
 		start := time.Now()
@@ -463,7 +473,7 @@ func (s *Server) fullRescore(ctx context.Context, started time.Time) error {
 				s.log.Warn("too many flaky tests to auto-quarantine; look for a systemic failure", "suite", suite.String())
 			}
 		}
-		return st.SetLastRun(ctx, store.JobFullRescore, start)
+		return st.SetLastRun(ctx, store.JobFullRescore, at)
 	})
 }
 
@@ -473,7 +483,10 @@ func (s *Server) cleanup(ctx context.Context, started time.Time) error {
 		if due, err := s.due(ctx, store.JobCleanup, started, 24*time.Hour); err != nil || !due {
 			return err
 		}
-		start := time.Now()
+		at, err := st.Now(ctx)
+		if err != nil {
+			return err
+		}
 		n, err := st.Retain(ctx, s.cfg.Now().Add(-s.cfg.Retention), 0)
 		if err != nil {
 			return err
@@ -487,7 +500,7 @@ func (s *Server) cleanup(ctx context.Context, started time.Time) error {
 		if err := st.PruneSessions(ctx, s.cfg.Now()); err != nil {
 			return err
 		}
-		return st.SetLastRun(ctx, store.JobCleanup, start)
+		return st.SetLastRun(ctx, store.JobCleanup, at)
 	})
 	return err
 }
@@ -517,8 +530,7 @@ func (s *Server) Run(ctx context.Context) {
 			s.log.Error(what+" failed; will retry", "err", err)
 		}
 	}
-	// Truncated to what the database stores.
-	started := time.Now().Truncate(time.Millisecond)
+	started := time.Now()
 	var cleaned time.Time
 	tick := time.NewTicker(s.cfg.RescoreEvery)
 	defer tick.Stop()

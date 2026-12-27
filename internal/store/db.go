@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -23,14 +26,35 @@ func IsPostgres(db string) bool {
 	return strings.HasPrefix(db, "postgres://") || strings.HasPrefix(db, "postgresql://")
 }
 
+// misspelled reports whether db is meant for PostgreSQL but not a URL that
+// this package takes. As a file name it would end up in logs, password
+// included.
+func misspelled(db string) bool {
+	l := strings.ToLower(db)
+	return !IsPostgres(db) && (strings.HasPrefix(l, "postgres:") || strings.HasPrefix(l, "postgresql:") ||
+		strings.Contains(l, "password=") || strings.Contains(l, "host="))
+}
+
+// ambiguous reports whether a PostgreSQL URL has an "@" after the host. It
+// then is probably part of a password with an unescaped "/", "?" or "#", of
+// which a parser takes a piece for the database name.
+func ambiguous(dsn string) bool {
+	_, rest, _ := strings.Cut(dsn, "://")
+	i := strings.IndexAny(rest, "/?#")
+	return i >= 0 && strings.Contains(rest[i:], "@")
+}
+
 // Redact returns a -db value that is safe to log: a PostgreSQL URL without
 // its password and parameters.
 func Redact(db string) string {
+	if misspelled(db) {
+		return "(not a postgres:// URL)"
+	}
 	if !IsPostgres(db) {
 		return db
 	}
 	u, err := url.Parse(db)
-	if err != nil {
+	if err != nil || ambiguous(db) {
 		return "postgres://(not a valid URL)"
 	}
 	safe := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}
@@ -178,10 +202,10 @@ func openSQLite(path string) (*sql.DB, error) {
 
 func openPostgres(dsn string) (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil {
+	if err != nil || ambiguous(dsn) {
 		// Not wrapped: the parser quotes the part it stumbled over, which
 		// can be a piece of the password.
-		return nil, errors.New("the PostgreSQL URL is not valid; special characters in the password must be percent-encoded")
+		return nil, errors.New("the PostgreSQL URL is not valid; special characters such as @, / and # must be percent-encoded in the password and parameters")
 	}
 	if cfg.ConnectTimeout == 0 {
 		cfg.ConnectTimeout = 10 * time.Second
@@ -189,7 +213,10 @@ func openPostgres(dsn string) (*sql.DB, error) {
 	if cfg.RuntimeParams["application_name"] == "" {
 		cfg.RuntimeParams["application_name"] = "flaketrap"
 	}
-	db := stdlib.OpenDB(*cfg)
+	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, keepalives)
+		return err
+	}))
 	db.SetMaxOpenConns(maxPostgresConns)
 	db.SetMaxIdleConns(maxPostgresConns)
 	db.SetConnMaxIdleTime(5 * time.Minute)
@@ -197,6 +224,13 @@ func openPostgres(dsn string) (*sql.DB, error) {
 	db.SetConnMaxLifetime(30 * time.Minute)
 	return db, nil
 }
+
+// keepalives makes PostgreSQL notice within a minute that the machine at the
+// other end is gone, and release its locks. Its default is two hours. They
+// are set after connecting because PgBouncer refuses them as parameters.
+const keepalives = `SELECT set_config('tcp_keepalives_idle', '30', false),
+	set_config('tcp_keepalives_interval', '10', false),
+	set_config('tcp_keepalives_count', '3', false)`
 
 // maxPostgresConns bounds the connections of one process; PostgreSQL allows
 // 100 in all by default.
@@ -242,7 +276,9 @@ func retryable(err error) bool {
 
 // IsBusy reports whether err means that the database cannot answer right
 // now, so that trying again later makes sense: another process kept SQLite
-// locked, or PostgreSQL is restarting, unreachable or out of connections.
+// locked, or PostgreSQL is restarting, unreachable or out of connections. A
+// transaction that lost its connection may have been committed, so what is
+// tried again has to be safe to repeat.
 func IsBusy(err error) bool {
 	var se *sqlite.Error
 	if errors.As(err, &se) {
@@ -261,5 +297,13 @@ func IsBusy(err error) bool {
 		// Connection exceptions and insufficient resources.
 		return strings.HasPrefix(pe.Code, "08") || strings.HasPrefix(pe.Code, "53")
 	}
-	return pgconn.SafeToRetry(err)
+	if pgconn.SafeToRetry(err) {
+		return true
+	}
+	// Giving up on a query closes its connection too.
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var ne *net.OpError
+	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &ne)
 }

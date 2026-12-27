@@ -164,7 +164,10 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 	if meta.Suite == "" {
 		return out, http.StatusBadRequest, errors.New("meta: suite is required")
 	}
-	if err := store.CheckNames(meta.Repo, meta.Suite, meta.SHA, meta.Variant); err != nil {
+	if err := store.CheckNames(store.Run{
+		Repo: meta.Repo, Suite: meta.Suite, SHA: meta.SHA, Variant: meta.Variant,
+		Branch: meta.Branch, CIRunID: meta.RunID, CIJob: meta.Job,
+	}); err != nil {
 		return out, http.StatusBadRequest, fmt.Errorf("meta: %w", err)
 	}
 	if out.Files == 0 {

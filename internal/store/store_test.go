@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io/fs"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -122,6 +123,9 @@ func TestIngestValidates(t *testing.T) {
 	}
 	if _, err := s.Ingest(context.Background(), Run{IdemKey: "k"}, nil); err == nil {
 		t.Error("want error for empty suite")
+	}
+	if _, err := s.Ingest(context.Background(), Run{Suite: "api", IdemKey: "k", Branch: strings.Repeat("b", maxName+1)}, nil); err == nil {
+		t.Error("want error for an endless branch name")
 	}
 }
 

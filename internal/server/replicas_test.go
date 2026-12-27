@@ -86,7 +86,7 @@ func TestReplicasShareTheWork(t *testing.T) {
 		t.Errorf("%d passes over the same runs, want 1", n)
 	}
 
-	started := time.Now().Truncate(time.Millisecond)
+	started := time.Now()
 	both(t, a, b, func(e *env) error { return e.srv.fullRescore(ctx, started) })
 	if n := a.srv.metrics.rescores.Load() + b.srv.metrics.rescores.Load(); n != 2 {
 		t.Errorf("%d full rescores, want 1", n-1)

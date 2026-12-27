@@ -2,10 +2,16 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,6 +28,10 @@ func TestRedact(t *testing.T) {
 		"postgresql://h/d":       "postgresql://h/d",
 		"postgres://u:pw/x@h/d":  "postgres://(not a valid URL)",
 		"postgres://u:%zzpw@h/d": "postgres://(not a valid URL)",
+		"postgres://u:12/pw@h/d": "postgres://(not a valid URL)",
+		"postgres://u:12#pw@h/d": "postgres://(not a valid URL)",
+		"POSTGRES://u:pw@h/d":    "(not a postgres:// URL)",
+		"host=h password=pw":     "(not a postgres:// URL)",
 	} {
 		if got := Redact(in); got != want {
 			t.Errorf("Redact(%q) = %q, want %q", in, got, want)
@@ -47,10 +57,67 @@ func TestStorable(t *testing.T) {
 	}
 }
 
+func TestOpenRefusesOtherConnectionStrings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, db := range []string{
+		"host=127.0.0.1 port=1 user=u password=s3cret",
+		"Postgres://u:s3cret@127.0.0.1:1/d",
+		"postgres://127.0.0.1:1/s3cret@db.invalid/d",
+	} {
+		s, err := Open(context.Background(), db)
+		if err == nil {
+			s.Close()
+			t.Errorf("%s was opened", db)
+		} else if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("the error shows the password: %v", err)
+		}
+	}
+	if files, _ := os.ReadDir("."); len(files) != 0 {
+		t.Errorf("created %v", files)
+	}
+}
+
 func TestUnreachablePostgresIsBusy(t *testing.T) {
 	_, err := Open(context.Background(), "postgres://u:s3cret@127.0.0.1:1/d?sslmode=disable")
 	if !IsBusy(err) || strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestALostConnectionIsBusy(t *testing.T) {
+	for _, err := range []error{
+		driver.ErrBadConn,
+		io.ErrUnexpectedEOF,
+		&net.OpError{Op: "read", Err: syscall.ECONNRESET},
+	} {
+		if !IsBusy(fmt.Errorf("store: insert run: %w", err)) {
+			t.Errorf("%v is not worth another try", err)
+		}
+	}
+	for _, err := range []error{
+		sql.ErrNoRows,
+		errors.Join(context.Canceled, &net.OpError{Op: "read", Err: syscall.ECONNRESET}),
+	} {
+		if IsBusy(err) {
+			t.Errorf("%v counts as busy", err)
+		}
+	}
+}
+
+// Otherwise a machine that disappears keeps its locks for hours.
+func TestPostgresChecksThatTheServerIsAlive(t *testing.T) {
+	s, err := Open(context.Background(), testdb.Postgres(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var idle, interval, count int
+	if err := s.db.QueryRow(`SELECT current_setting('tcp_keepalives_idle')::int, current_setting('tcp_keepalives_interval')::int,
+		current_setting('tcp_keepalives_count')::int`).Scan(&idle, &interval, &count); err != nil {
+		t.Fatal(err)
+	}
+	if after := idle + interval*count; idle == 0 || after > 60 {
+		t.Errorf("noticed after %d s (idle %d, interval %d, count %d)", after, idle, interval, count)
 	}
 }
 

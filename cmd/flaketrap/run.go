@@ -125,7 +125,7 @@ func (a *app) exec(ctx context.Context, argv []string) (int, error) {
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		k, v, _ := strings.Cut(kv, "=")
 		// A PostgreSQL URL usually holds a password.
-		if strings.EqualFold(k, "FLAKETRAP_DB") && store.IsPostgres(v) {
+		if strings.EqualFold(k, "FLAKETRAP_DB") && store.Redact(v) != v {
 			return true
 		}
 		return strings.EqualFold(k, "FLAKETRAP_TOKEN") || strings.EqualFold(k, "GH_TOKEN") || strings.EqualFold(k, "GITHUB_TOKEN")

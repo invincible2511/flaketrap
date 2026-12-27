@@ -179,6 +179,19 @@ const (
 	JobCleanup     Job = "cleanup"
 )
 
+// Now returns the time that LastRun and SetLastRun go by. On PostgreSQL it is
+// that of the database, because the clocks of the servers can differ.
+func (s *Store) Now(ctx context.Context) (time.Time, error) {
+	if !s.db.postgres {
+		return time.Now().Truncate(time.Millisecond), nil
+	}
+	var ms int64
+	if err := s.db.QueryRowContext(ctx, `SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint`).Scan(&ms); err != nil {
+		return time.Time{}, fmt.Errorf("store: time: %w", err)
+	}
+	return time.UnixMilli(ms), nil
+}
+
 // LastRun returns when job last ran on any server; zero if it never did.
 func (s *Store) LastRun(ctx context.Context, job Job) (time.Time, error) {
 	var at int64

@@ -226,6 +226,22 @@ func TestRescoreRunsTouchesOnlyThatRun(t *testing.T) {
 	}
 }
 
+// The run can come from a machine whose clock is ahead.
+func TestRescoreRunsCountsARunFromAFastClock(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	got, err := s.Ingest(ctx, run(1, "s1"), []junit.Result{res("a", junit.Failed, 1, 1, "x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := run(1, "s1").StartedAt.Add(-2 * time.Second)
+	if _, err := s.RescoreRuns(ctx, []int64{got.RunID}, now, score.DefaultConfig(), ProtectedBranches(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.Statuses(ctx, Filter{}); err != nil || len(rows) != 1 || rows[0].Runs != 1 {
+		t.Errorf("statuses = %+v, %v; want the run counted", rows, err)
+	}
+}
+
 // A pass over new runs may skip tests, but never one whose state changes.
 func TestRescoreRunsAgreesWithRescore(t *testing.T) {
 	ctx, cfg, protected := context.Background(), score.DefaultConfig(), ProtectedBranches([]string{"main"})
