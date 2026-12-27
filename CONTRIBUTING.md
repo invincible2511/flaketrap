@@ -6,7 +6,7 @@ Bug reports, JUnit files that flaketrap reads wrongly, and corrections to the do
 
 [Open an issue](https://github.com/invincible2511/flaketrap/issues/new/choose). For a wrong result, attach the JUnit XML if you can, with private names removed.
 
-Do not describe a security problem in a public issue. See [Report a problem](https://invincible2511.github.io/flaketrap/server/security/#report-a-problem).
+Do not describe a security problem in a public issue. See [SECURITY.md](SECURITY.md).
 
 ## Change the code
 
