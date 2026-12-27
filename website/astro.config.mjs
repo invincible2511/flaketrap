@@ -14,6 +14,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'flaketrap',
+      logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg', alt: '' },
       description: 'Self-hosted flaky test detection and quarantine for any CI and any test runner.',
       social: [{ icon: 'github', label: 'GitHub', href: repo }],
       editLink: { baseUrl: `${repo}/edit/main/website/` },

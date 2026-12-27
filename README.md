@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/src/assets/logo-dark.svg">
+  <img src="website/src/assets/logo-light.svg" alt="" width="72" height="72">
+</picture>
+
 # flaketrap
 
 Self-hosted flaky test detection and quarantine for any CI and any test runner.
