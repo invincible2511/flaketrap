@@ -1,0 +1,15 @@
+name: Idea or missing support
+description: A test runner, CI system or feature you would like to see
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: For a test runner, please attach one of its JUnit reports.

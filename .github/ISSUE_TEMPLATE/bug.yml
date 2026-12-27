@@ -1,0 +1,30 @@
+name: Something is wrong
+description: A crash, a wrong result, or a command that does not do what it says
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Please remove tokens and private names from any output.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: The command or workflow, and a JUnit report if the result is wrong.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of flaketrap version
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: CI and test runner
+      placeholder: GitHub Actions, pytest 8
