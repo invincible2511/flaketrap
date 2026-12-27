@@ -164,3 +164,12 @@ func TestMarkerCannotCloseComment(t *testing.T) {
 		t.Fatalf("marker = %q", m)
 	}
 }
+
+func TestCodeIsNotMarkdown(t *testing.T) {
+	got := code("[a](http://x.example) ![i](x) `c` *b* _u_ ~~s~~ $m$ www.x.example a|b \\ <b>&\"'")
+	for _, raw := range []string{"[", "]", "`", "*", "_", "~", "$", "://", "www.", "|", `\`, "<b>", `"`, "'"} {
+		if strings.Contains(strings.TrimSuffix(strings.TrimPrefix(got, "<code>"), "</code>"), raw) {
+			t.Errorf("%q is not encoded in %s", raw, got)
+		}
+	}
+}

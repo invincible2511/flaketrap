@@ -3,7 +3,6 @@ package report
 import (
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"strings"
 
@@ -28,15 +27,21 @@ func attrSafe(s string) string {
 	}, s)
 }
 
-// code renders s as inline code in a markdown table cell. Escaping to HTML
-// keeps failure text from adding markup, links or @-mentions to a pull
-// request comment.
+// markup encodes HTML and markdown punctuation as character references,
+// which markdown shows as text. Markdown inside an HTML tag such as <code>
+// is still parsed, so HTML escaping alone would let a test name become a
+// link or an image in the bot's comment.
+var markup = strings.NewReplacer(
+	"&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;", "|", "&#124;",
+	`\`, "&#92;", "`", "&#96;", "*", "&#42;", "_", "&#95;", "[", "&#91;", "]", "&#93;", "~", "&#126;", "$", "&#36;",
+	"://", "&#58;//", "www.", "www&#46;")
+
+// code renders s as inline code in a markdown table cell.
 func code(s string) string {
 	if s == "" {
 		return ""
 	}
-	s = strings.ReplaceAll(html.EscapeString(s), "|", "&#124;")
-	return "<code>" + s + "</code>"
+	return "<code>" + markup.Replace(s) + "</code>"
 }
 
 func writeMarkdown(w io.Writer, rows []store.TestStatus) error {

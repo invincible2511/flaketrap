@@ -208,7 +208,7 @@ var dependency = regexp.MustCompile(`/(site-packages|dist-packages|node_modules|
 func (l *locator) find(t store.RunTest) (string, int, bool) {
 	own, _ := l.resolve(t.File, t.Key)
 	file, line, best := own, 1, -1
-	for _, m := range sourceRef.FindAllStringSubmatch(t.Message, -1) {
+	for _, m := range sourceRef.FindAllStringSubmatch(t.Message, 50) {
 		n, _ := strconv.Atoi(m[2])
 		f, sure := l.resolve(m[1], t.Key)
 		if f == "" || n == 0 || own != "" && f != own {
