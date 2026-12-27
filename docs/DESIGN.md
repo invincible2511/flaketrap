@@ -177,7 +177,7 @@ tests:
 - SHA-256-hashed tokens; ingest tokens are repo-scoped and cannot change quarantine; UI reads need a session or SSO proxy, and UI changes need an admin session.
 - Limits: 50 MB compressed, 500 MB decompressed, 200k cases, XML depth 64; `encoding/xml` expands no external entities (no XXE).
 - Failure messages cut to 4 KB and redacted (GitHub, AWS, JWT, Bearer, custom regexes); per-token rate limits.
-- UI sessions have their own hashed secret, end at sign-out, after 30 days or when the token is revoked. Form posts are refused unless `Sec-Fetch-Site` or `Origin` shows the same origin.
+- UI sessions have their own hashed secret, end at sign-out, after 30 days or when the token is revoked. Form posts are refused when `Sec-Fetch-Site` or `Origin` shows another origin; a post with neither header comes from a client that is not a browser and is accepted.
 - The Action posts the PR comment and the check run with its own `GITHUB_TOKEN`, so the server holds no GitHub credentials.
 
 ## 8. Testing and layout
