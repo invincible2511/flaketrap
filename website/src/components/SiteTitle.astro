@@ -82,6 +82,14 @@ const { hasSidebar } = Astro.locals.starlightRoute;
 		:global(html[data-sidebar-closed] .sidebar-pane) {
 			display: none;
 		}
+		/* Keeps the text clear of the tab. */
+		:global(html[data-has-sidebar] .main-pane) {
+			--sl-content-pad-x: 2.5rem;
+		}
+		/* Without the sidebar the text needs its own distance to the edge. */
+		:global(html[data-has-sidebar][data-sidebar-closed] .main-pane) {
+			--sl-content-pad-x: clamp(3rem, 7vw, 8rem);
+		}
 	}
 	/* From here on the theme leaves a wider gap. */
 	@media (min-width: 72rem) {
