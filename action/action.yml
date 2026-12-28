@@ -51,7 +51,7 @@ inputs:
   version:
     description: flaketrap release to download, without the leading v.
     required: false
-    default: "0.0.2"
+    default: "0.0.3"
   verify-provenance:
     description: Check the downloaded release against its GitHub build attestation.
     required: false

@@ -30,7 +30,7 @@ jobs:
       checks: write          # for the check run
     steps:
       - uses: actions/checkout@v4
-      - uses: invincible2511/flaketrap@v0.0.2
+      - uses: invincible2511/flaketrap@v0.0.3
         with:
           suite: api
           junit: reports/*.xml
@@ -57,7 +57,7 @@ Leave `command` out to keep your own test step:
 
 ```yaml
       - run: npm test
-      - uses: invincible2511/flaketrap@v0.0.2
+      - uses: invincible2511/flaketrap@v0.0.3
         if: always()
         with:
           suite: web
@@ -79,7 +79,7 @@ Set `variant` so that each leg is scored and reported on its own:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: invincible2511/flaketrap@v0.0.2
+      - uses: invincible2511/flaketrap@v0.0.3
         with:
           suite: api
           variant: ${{ matrix.os }}
