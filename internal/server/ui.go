@@ -324,7 +324,7 @@ func (s *Server) showTest(w http.ResponseWriter, r *http.Request, code int, msg 
 	d := testData{TestDetail: t, Form: quarantineFields{Mode: store.ModeMuteKnown, Days: strconv.Itoa(defaultDays)}}
 	d.Broken = slices.ContainsFunc(t.Statuses, func(st store.TestStatus) bool { return st.State == score.Broken })
 	if q := t.Quarantine; q != nil {
-		d.Form = quarantineFields{Mode: q.Mode, Reason: q.Reason, Owner: q.Owner, Days: "0"}
+		d.Form = quarantineFields{Mode: q.Mode, Reason: q.Reason, Owner: q.OwnerGiven, Days: "0"}
 		if !q.ExpiresAt.IsZero() {
 			d.Form.Days = strconv.Itoa(int(math.Ceil(q.ExpiresAt.Sub(s.cfg.Now()).Hours() / 24)))
 		}

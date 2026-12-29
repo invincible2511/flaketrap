@@ -173,3 +173,26 @@ func TestCodeIsNotMarkdown(t *testing.T) {
 		}
 	}
 }
+
+func TestRunShowsOwners(t *testing.T) {
+	sum := summary()
+	sum.Tests[2].Owner = "@acme/a_b @me"
+	for format, want := range map[string][]string{
+		"markdown": {
+			"| Result | Test | Owner | Variant | State | Failed attempts | Failure |\n|---|---|---|---|---|--:|---|\n",
+			"</code> | <code>@acme/a&#95;b @me</code> |  | not scored |",
+			"<code>pkg::TestMuted</code> |  |  | FLAKY",
+		},
+		"text": {"pkg::Test|Pipe [not scored] 1/1 attempts failed, owner @acme/a_b @me: <img"},
+	} {
+		var b bytes.Buffer
+		if err := WriteRun(&b, format, sum, RunOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range want {
+			if !strings.Contains(b.String(), w) {
+				t.Errorf("%s: missing %q in\n%s", format, w, b.String())
+			}
+		}
+	}
+}

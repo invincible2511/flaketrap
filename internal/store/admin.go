@@ -295,20 +295,22 @@ func ValidMode(mode string) bool {
 // QuarantineEntry is a quarantined test with its identity and the worst
 // current state across its variants.
 type QuarantineEntry struct {
-	TestID    int64       `json:"test_id"`
-	Repo      string      `json:"repo,omitempty"`
-	Suite     string      `json:"suite"`
-	Key       string      `json:"key"`
-	Classname string      `json:"classname"`
-	Name      string      `json:"name"`
-	File      string      `json:"file,omitempty"`
-	Mode      string      `json:"mode"`
-	Source    string      `json:"source"`
-	Reason    string      `json:"reason,omitempty"`
-	Owner     string      `json:"owner,omitempty"`
-	CreatedAt time.Time   `json:"created_at"`
-	ExpiresAt time.Time   `json:"expires_at,omitzero"`
-	State     score.State `json:"state,omitempty"`
+	TestID    int64  `json:"test_id"`
+	Repo      string `json:"repo,omitempty"`
+	Suite     string `json:"suite"`
+	Key       string `json:"key"`
+	Classname string `json:"classname"`
+	Name      string `json:"name"`
+	File      string `json:"file,omitempty"`
+	Mode      string `json:"mode"`
+	Source    string `json:"source"`
+	Reason    string `json:"reason,omitempty"`
+	Owner     string `json:"owner,omitempty"`
+	// OwnerGiven is the part of Owner that does not come from CODEOWNERS.
+	OwnerGiven string      `json:"-"`
+	CreatedAt  time.Time   `json:"created_at"`
+	ExpiresAt  time.Time   `json:"expires_at,omitzero"`
+	State      score.State `json:"state,omitempty"`
 	// KnownFailures are the fingerprints of the errors that ModeMuteKnown
 	// mutes. The other modes leave it empty.
 	KnownFailures []string `json:"known_failures,omitempty"`
@@ -430,7 +432,7 @@ type QuarantineFilter struct {
 // QuarantineList lists quarantine entries in suite and key order.
 func (s *Store) QuarantineList(ctx context.Context, f QuarantineFilter, now time.Time) ([]QuarantineEntry, error) {
 	query := `SELECT q.test_id, re.name, su.name, t.key, t.classname, t.name, t.file, q.mode, q.source, q.reason,
-			q.owner, q.created_at, q.expires_at,
+			` + ownerSQL + `, q.owner, q.created_at, q.expires_at,
 			COALESCE((SELECT ts.state FROM test_status ts WHERE ts.test_id = q.test_id
 				ORDER BY CASE ts.state WHEN 'BROKEN' THEN 0 WHEN 'FLAKY' THEN 1 ELSE 2 END LIMIT 1), '')
 		FROM quarantine q
@@ -469,7 +471,7 @@ func (s *Store) QuarantineList(ctx context.Context, f QuarantineFilter, now time
 			state   string
 		)
 		if err := rows.Scan(&e.TestID, &e.Repo, &e.Suite, &e.Key, &e.Classname, &e.Name, &e.File, &e.Mode, &e.Source,
-			&e.Reason, &e.Owner, &created, &expires, &state); err != nil {
+			&e.Reason, &e.Owner, &e.OwnerGiven, &created, &expires, &state); err != nil {
 			return nil, fmt.Errorf("store: scan quarantine: %w", err)
 		}
 		e.CreatedAt = time.UnixMilli(created).UTC()

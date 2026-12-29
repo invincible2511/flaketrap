@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
+	"github.com/invincible2511/flaketrap/internal/source"
 	"github.com/invincible2511/flaketrap/internal/store"
 )
 
@@ -50,11 +52,11 @@ func writeMarkdown(w io.Writer, rows []store.TestStatus) error {
 		return err
 	}
 	var b strings.Builder
-	b.WriteString("| State | Score | Runs | Red | Mixed | Flips | Suite | Variant | Test |\n")
-	b.WriteString("|---|--:|--:|--:|--:|--:|---|---|---|\n")
+	b.WriteString("| State | Score | Runs | Red | Mixed | Flips | Suite | Variant | Test | Owner |\n")
+	b.WriteString("|---|--:|--:|--:|--:|--:|---|---|---|---|\n")
 	for _, r := range rows {
-		fmt.Fprintf(&b, "| %s | %.2f | %d | %d | %d | %d | %s | %s | %s |\n", r.State, r.Score, r.Runs, r.RedRuns,
-			r.MixedCommits, r.Flips, code(r.Suite), code(r.Variant), code(r.Key))
+		fmt.Fprintf(&b, "| %s | %.2f | %d | %d | %d | %d | %s | %s | %s | %s |\n", r.State, r.Score, r.Runs, r.RedRuns,
+			r.MixedCommits, r.Flips, code(r.Suite), code(r.Variant), code(r.Key), code(r.Owner))
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -74,7 +76,7 @@ type RunOptions struct {
 	// ExitCode is the test command's status after quarantine; nil decides
 	// from the failures alone.
 	ExitCode *int
-	Checkout Checkout
+	Checkout source.Checkout
 }
 
 // WriteRun renders one run summary as text, json, markdown or github-check.
@@ -161,6 +163,9 @@ func writeRunText(w io.Writer, sum store.RunSummary) error {
 		if t.Variant != "" {
 			fmt.Fprintf(w, " (%s)", t.Variant)
 		}
+		if t.Owner != "" {
+			fmt.Fprintf(w, ", owner %s", t.Owner)
+		}
 		if m := firstLine(t.Message, 80); m != "" {
 			fmt.Fprintf(w, ": %s", m)
 		}
@@ -218,8 +223,14 @@ func writeRunMarkdown(w io.Writer, sum store.RunSummary, opt RunOptions) error {
 		fmt.Fprintf(&b, "%d quarantined tests failed with errors they never had before, so they are not muted. Check whether this change broke them.\n\n", c.newError)
 	}
 	if len(sum.Tests) > 0 {
-		b.WriteString("| Result | Test | Variant | State | Failed attempts | Failure |\n")
-		b.WriteString("|---|---|---|---|--:|---|\n")
+		owned := slices.ContainsFunc(sum.Tests, func(t store.RunTest) bool { return t.Owner != "" })
+		if owned {
+			b.WriteString("| Result | Test | Owner | Variant | State | Failed attempts | Failure |\n")
+			b.WriteString("|---|---|---|---|---|--:|---|\n")
+		} else {
+			b.WriteString("| Result | Test | Variant | State | Failed attempts | Failure |\n")
+			b.WriteString("|---|---|---|---|--:|---|\n")
+		}
 		for i, t := range sum.Tests {
 			result := "failed"
 			if t.Outcome != "failed" {
@@ -228,6 +239,10 @@ func writeRunMarkdown(w io.Writer, sum store.RunSummary, opt RunOptions) error {
 			key := code(t.Key)
 			if base != "" {
 				key = fmt.Sprintf("[%s](%s/tests/%d)", key, base, t.TestID)
+			}
+			if owned {
+				// As code, so that a comment does not mention the owner.
+				key += " | " + code(t.Owner)
 			}
 			row := fmt.Sprintf("| %s | %s | %s | %s | %d/%d | %s |\n", result, key, code(t.Variant), label(t),
 				t.FailedAttempts, t.Attempts, code(firstLine(t.Message, 120)))

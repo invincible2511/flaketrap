@@ -196,6 +196,17 @@ func (a *app) parseFiles(files []string, opt junit.Options) (results []junit.Res
 	return junit.Combine(all), skipped, nil
 }
 
+// parseReadable combines the results of the files that can be parsed.
+func parseReadable(files []string, opt junit.Options) []junit.Result {
+	var all []junit.Result
+	for _, f := range files {
+		if rs, err := parseFile(f, opt); err == nil {
+			all = append(all, rs...)
+		}
+	}
+	return junit.Combine(all)
+}
+
 func parseFile(path string, opt junit.Options) ([]junit.Result, error) {
 	f, err := os.Open(path)
 	if err != nil {

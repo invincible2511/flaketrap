@@ -33,7 +33,12 @@ const (
 	// FieldRerun, followed by a number from 1 to MaxReruns, holds the reports
 	// of running the failed tests again.
 	FieldRerun = "rerun-"
+	// FieldOwners holds UploadMeta.Owners as JSON.
+	FieldOwners = "owners"
 )
+
+// MaxOwnersBytes bounds FieldOwners.
+const MaxOwnersBytes = 8 << 20
 
 // MaxReruns is how often one upload may have run the failed tests again.
 const MaxReruns = 10
@@ -54,6 +59,10 @@ type UploadMeta struct {
 	StartedAt  time.Time `json:"started_at,omitzero"`
 	CommitTime time.Time `json:"commit_time,omitzero"`
 	Cancelled  bool      `json:"cancelled,omitempty"`
+	// Owners says who owns the tests that failed, by test key. "" means that
+	// a test has no owner; one that is left out keeps the owner it had. It is
+	// sent as a field of its own, because it can be larger than the rest.
+	Owners map[string]string `json:"-"`
 }
 
 var treeID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -209,6 +218,18 @@ func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string, re
 	}
 	if err := mw.WriteField(FieldMeta, string(mj)); err != nil {
 		return UploadResponse{}, fmt.Errorf("api: %w", err)
+	}
+	if len(meta.Owners) > 0 {
+		b, err := json.Marshal(meta.Owners)
+		if err != nil {
+			return UploadResponse{}, fmt.Errorf("api: encode owners: %w", err)
+		}
+		// Owners are not worth losing the upload for.
+		if len(b) <= MaxOwnersBytes {
+			if err := mw.WriteField(FieldOwners, string(b)); err != nil {
+				return UploadResponse{}, fmt.Errorf("api: %w", err)
+			}
+		}
 	}
 	for _, f := range files {
 		if err := addReport(mw, FieldReport, f); err != nil {

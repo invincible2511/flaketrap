@@ -2,10 +2,10 @@
 {{with .Data}}
 <p class="crumb"><a href="/?suite={{.Suite}}">{{.Suite}}</a></p>
 <h1 class="key">{{.Key}}</h1>
-<p class="meta">{{if .File}}{{.File}} · {{end}}first seen {{ago .FirstSeen}} · last seen {{ago .LastSeen}}</p>
+<p class="meta">{{if .File}}{{.File}} · {{end}}{{if .Owner}}owner {{.Owner}} · {{end}}first seen {{ago .FirstSeen}} · last seen {{ago .LastSeen}}</p>
 
 {{with .Quarantine}}
-<p class="notice">Quarantined ({{.Mode}}, {{.Source}}){{if .Reason}}: {{.Reason}}{{end}}{{if .Owner}} · owner {{.Owner}}{{end}}{{if not .ExpiresAt.IsZero}} · until {{ago .ExpiresAt}}{{end}}{{if not .Muted}} · <strong>BROKEN, so not muted</strong>{{else if eq .Mode "mute-known"}} · mutes {{len .KnownFailures}} known error{{if ne (len .KnownFailures) 1}}s{{end}}{{end}}</p>
+<p class="notice">Quarantined ({{.Mode}}, {{.Source}}){{if .Reason}}: {{.Reason}}{{end}}{{if not .ExpiresAt.IsZero}} · until {{ago .ExpiresAt}}{{end}}{{if not .Muted}} · <strong>BROKEN, so not muted</strong>{{else if eq .Mode "mute-known"}} · mutes {{len .KnownFailures}} known error{{if ne (len .KnownFailures) 1}}s{{end}}{{end}}</p>
 {{end}}
 {{if not .Ended.IsZero}}
 <p class="notice">Quarantine ended {{ago .Ended}}: the test was stable for {{.EndedRuns}} runs. A failure breaks the build again.</p>
@@ -17,7 +17,7 @@
   {{if .Broken}}<p>This test is BROKEN. Quarantine does not mute it until it passes again.</p>{{end}}
   <form method="post" action="/tests/{{.ID}}/quarantine">
     <label>Reason <input name="reason" value="{{.Form.Reason}}" maxlength="500"></label>
-    <label>Owner <input name="owner" value="{{.Form.Owner}}" maxlength="100"></label>
+    <label>Owner <input name="owner" value="{{.Form.Owner}}" placeholder="{{.Owner}}" maxlength="100"></label>
     <label>Days from today (0 for no expiry) <input name="days" type="number" min="0" max="3650" value="{{.Form.Days}}" required></label>
     <label>Mode
       <select name="mode">

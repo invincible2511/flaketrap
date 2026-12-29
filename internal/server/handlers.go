@@ -91,6 +91,7 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 	var (
 		meta      api.UploadMeta
 		haveMeta  bool
+		owners    map[string]string
 		results   []junit.Result
 		reruns    [api.MaxReruns + 1][]junit.Result
 		first     int
@@ -124,6 +125,14 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 				return out, http.StatusBadRequest, fmt.Errorf("meta: %w", err)
 			}
 			haveMeta = true
+		case api.FieldOwners:
+			body, err := io.ReadAll(io.LimitReader(part, api.MaxOwnersBytes+1))
+			if err != nil || len(body) > api.MaxOwnersBytes {
+				return out, http.StatusBadRequest, errors.New("owners field missing or larger than 8 MB")
+			}
+			if err := json.Unmarshal(body, &owners); err != nil {
+				return out, http.StatusBadRequest, fmt.Errorf("owners: %w", err)
+			}
 		case api.FieldReport:
 			raw, err := io.ReadAll(part)
 			if err != nil {
@@ -220,7 +229,7 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 		Repo: meta.Repo, Suite: meta.Suite, SHA: meta.SHA, Tree: meta.Tree, Branch: meta.Branch, PR: meta.PR,
 		CIRunID: meta.RunID, CIJob: meta.Job, CIAttempt: meta.Attempt, Variant: meta.Variant,
 		StartedAt: meta.StartedAt.UTC(), CommitTime: meta.CommitTime, Cancelled: meta.Cancelled,
-		IdemKey: api.IdemKey(meta, sums),
+		IdemKey: api.IdemKey(meta, sums), Owners: owners,
 	}, results)
 	if err != nil {
 		return out, http.StatusInternalServerError, err

@@ -3,6 +3,7 @@
 package report
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,15 +47,11 @@ func writeText(w io.Writer, rows []store.TestStatus) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "STATE\tSCORE\tRUNS\tRED\tMIXED\tFLIPS\tSUITE\tVARIANT\tTEST\tLAST FAILURE")
+	fmt.Fprintln(tw, "STATE\tSCORE\tRUNS\tRED\tMIXED\tFLIPS\tSUITE\tVARIANT\tTEST\tOWNER\tLAST FAILURE")
 	for _, r := range rows {
-		variant := r.Variant
-		if variant == "" {
-			variant = "-"
-		}
-		fmt.Fprintf(tw, "%s\t%.2f\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%.2f\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n",
 			r.State, r.Score, r.Runs, r.RedRuns, r.MixedCommits, r.Flips,
-			r.Suite, variant, r.Key, firstLine(r.LastFailure, 60))
+			r.Suite, cmp.Or(r.Variant, "-"), r.Key, cmp.Or(r.Owner, "-"), firstLine(r.LastFailure, 60))
 	}
 	if err := tw.Flush(); err != nil {
 		return fmt.Errorf("report: write text: %w", err)

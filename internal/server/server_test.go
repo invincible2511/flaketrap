@@ -182,6 +182,24 @@ func multipartBody(t *testing.T, meta string, reports ...[]byte) (*bytes.Buffer,
 	return &buf, mw.FormDataContentType()
 }
 
+func TestUploadRefusesBadOwners(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.MaxUploadBytes = 32 << 20 })
+	for name, owners := range map[string]string{
+		"not JSON": "* @me", "not text": `{"a":["@me"]}`, "too large": `{"a":"` + strings.Repeat("x", api.MaxOwnersBytes) + `"}`,
+	} {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField(api.FieldMeta, `{"suite":"api"}`)
+		_ = mw.WriteField(api.FieldOwners, owners)
+		w, _ := mw.CreateFormFile(api.FieldReport, "r.xml")
+		_, _ = w.Write([]byte(reportXML))
+		_ = mw.Close()
+		if resp, text := e.do("POST", "/api/v1/uploads", e.ingest, &buf, mw.FormDataContentType()); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d (%s)", name, resp.StatusCode, text)
+		}
+	}
+}
+
 func gz(b []byte) []byte {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)

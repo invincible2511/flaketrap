@@ -94,6 +94,7 @@ type RunTest struct {
 	TestID         int64       `json:"test_id"`
 	Key            string      `json:"key"`
 	File           string      `json:"file,omitempty"`
+	Owner          string      `json:"owner,omitempty"`
 	Variant        string      `json:"variant,omitempty"`
 	Outcome        string      `json:"outcome"`
 	Attempts       int         `json:"attempts"`
@@ -144,7 +145,7 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 		return sum, fmt.Errorf("store: run %d: %w", runID, err)
 	}
 	sum.Run = r
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.key, t.file, r.variant, r.outcome, r.attempts, r.failed_attempts,
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.key, t.file, `+ownerSQL+`, r.variant, r.outcome, r.attempts, r.failed_attempts,
 			COALESCE(ts.state, ''),
 			COALESCE((SELECT q.mode FROM quarantine q WHERE q.test_id = t.id
 				AND (q.expires_at IS NULL OR q.expires_at > ?)), ''),
@@ -173,7 +174,7 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 			t         RunTest
 			state, fp string
 		)
-		if err := rows.Scan(&t.TestID, &t.Key, &t.File, &t.Variant, &t.Outcome, &t.Attempts, &t.FailedAttempts,
+		if err := rows.Scan(&t.TestID, &t.Key, &t.File, &t.Owner, &t.Variant, &t.Outcome, &t.Attempts, &t.FailedAttempts,
 			&state, &t.Quarantined, &t.BrokenAnywhere, &fp, &created, &t.Message); err != nil {
 			return sum, fmt.Errorf("store: scan run test: %w", err)
 		}
@@ -229,6 +230,7 @@ type TestDetail struct {
 	Classname  string           `json:"classname"`
 	Name       string           `json:"name"`
 	File       string           `json:"file,omitempty"`
+	Owner      string           `json:"owner,omitempty"`
 	FirstSeen  time.Time        `json:"first_seen"`
 	LastSeen   time.Time        `json:"last_seen"`
 	Statuses   []TestStatus     `json:"statuses"`
@@ -243,9 +245,9 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 		d           TestDetail
 		first, last int64
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT t.id, re.name, su.name, t.key, t.classname, t.name, t.file, t.first_seen, t.last_seen
+	err := s.db.QueryRowContext(ctx, `SELECT t.id, re.name, su.name, t.key, t.classname, t.name, t.file, `+ownerSQL+`, t.first_seen, t.last_seen
 		FROM tests t JOIN suites su ON su.id = t.suite_id JOIN repos re ON re.id = su.repo_id WHERE t.id = ?`, testID).
-		Scan(&d.ID, &d.Repo, &d.Suite, &d.Key, &d.Classname, &d.Name, &d.File, &first, &last)
+		Scan(&d.ID, &d.Repo, &d.Suite, &d.Key, &d.Classname, &d.Name, &d.File, &d.Owner, &first, &last)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, fmt.Errorf("%w: test %d", ErrNotFound, testID)
 	}

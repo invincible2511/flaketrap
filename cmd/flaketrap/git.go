@@ -1,0 +1,82 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/invincible2511/flaketrap/internal/api"
+	"github.com/invincible2511/flaketrap/internal/source"
+)
+
+// git runs a command that only reads the local clone.
+func git(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// In container jobs the checkout often belongs to another user, which git
+	// refuses because its settings can start programs. The commands used here
+	// start none but the file system monitor.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "safe.directory=*", "-c", "core.fsmonitor=false"}, args...)...)
+	// A partial clone would download what is missing.
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(ee.Stderr)))
+	}
+	return string(out), err
+}
+
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// gitTree returns the tree of commit sha, or "" if the current directory is
+// not a clone that has it. It asks for sha instead of HEAD, because the
+// directory can belong to other code than the reports.
+func gitTree(ctx context.Context, sha string) string {
+	if !commitID.MatchString(sha) {
+		return ""
+	}
+	out, err := git(ctx, "cat-file", "commit", sha)
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(out, "\n")
+	tree, ok := strings.CutPrefix(line, "tree ")
+	if !ok || !api.ValidTree(tree) {
+		return ""
+	}
+	return tree
+}
+
+// gitRoot returns the top directory of the working tree around the current
+// directory.
+func gitRoot(ctx context.Context) (string, error) {
+	out, err := git(ctx, "rev-parse", "--show-toplevel")
+	return strings.TrimRight(out, "\r\n"), err
+}
+
+// checkout lists the git working tree around the current directory.
+func checkout(ctx context.Context) (source.Checkout, error) {
+	var co source.Checkout
+	root, err := gitRoot(ctx)
+	if err != nil {
+		return co, err
+	}
+	dir, err := git(ctx, "rev-parse", "--show-prefix")
+	if err != nil {
+		return co, err
+	}
+	files, err := git(ctx, "ls-files", "-z", "--full-name", ":/")
+	if err != nil {
+		return co, err
+	}
+	co.Root, co.Dir = root, strings.TrimRight(dir, "\r\n")
+	co.Files = strings.Split(strings.TrimSuffix(files, "\x00"), "\x00")
+	return co, nil
+}

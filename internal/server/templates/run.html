@@ -10,7 +10,7 @@
 {{if .Tests}}
 <div class="scroll">
 <table>
-  <thead><tr><th>Outcome</th><th>State</th><th>Quarantine</th><th>Test</th><th>Variant</th><th class="num">Failed attempts</th><th>Message</th></tr></thead>
+  <thead><tr><th>Outcome</th><th>State</th><th>Quarantine</th><th>Test</th><th>Owner</th><th>Variant</th><th class="num">Failed attempts</th><th>Message</th></tr></thead>
   <tbody>
   {{range .Tests}}
   <tr>
@@ -18,6 +18,7 @@
     <td>{{if .State}}<span class="badge {{stateClass .State}}">{{.State}}</span>{{else}}-{{end}}</td>
     <td>{{if .Muted}}muted{{else if and .Quarantined .BrokenAnywhere}}not muted (BROKEN){{else if .NewError}}<strong>not muted (new error)</strong>{{else if .Known}}no, but a known error{{else}}-{{end}}</td>
     <td class="key"><a href="/tests/{{.TestID}}">{{.Key}}</a></td>
+    <td>{{or .Owner "-"}}</td>
     <td>{{or .Variant "-"}}</td>
     <td class="num">{{.FailedAttempts}}/{{.Attempts}}</td>
     <td class="msg">{{firstLine .Message}}</td>

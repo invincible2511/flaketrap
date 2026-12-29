@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/invincible2511/flaketrap/internal/identity"
 	"github.com/invincible2511/flaketrap/internal/junit"
@@ -220,10 +221,41 @@ type Run struct {
 	StartedAt  time.Time
 	CommitTime time.Time
 	Cancelled  bool
+	// Owners says who owns a test, by key. "" removes the owner, and a test
+	// that is left out keeps the one it had.
+	Owners map[string]string
 	// IdemKey makes ingest idempotent: a second upload with the same key
 	// is ignored.
 	IdemKey string
 }
+
+// maxOwner bounds the owners of one test, which are shown in tables.
+const maxOwner = 200
+
+// owner returns the owner of the test with key as text for the database, or
+// nil if the run does not know it.
+func (r Run) owner(key string) *string {
+	o, ok := r.Owners[key]
+	if !ok {
+		return nil
+	}
+	var b strings.Builder
+	for _, w := range strings.FieldsFunc(strings.ToValidUTF8(o, ""), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		if b.Len()+1+len(w) > maxOwner {
+			break
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(w)
+	}
+	o = b.String()
+	return &o
+}
+
+// ownerSQL selects the owner of test t. One that a person gave with the
+// quarantine entry goes before the one from CODEOWNERS.
+const ownerSQL = `COALESCE((SELECT NULLIF(qo.owner, '') FROM quarantine qo WHERE qo.test_id = t.id), t.owner)`
 
 // IngestResult reports what Ingest stored.
 type IngestResult struct {
@@ -337,12 +369,13 @@ func ensureRow(ctx context.Context, tx *transaction, find, insert string, args .
 }
 
 func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result) error {
-	upsertTest, err := tx.PrepareContext(ctx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	upsertTest, err := tx.PrepareContext(ctx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen, owner)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(?9, ''))
 		ON CONFLICT (suite_id, key_hash) DO UPDATE SET
 			last_seen = max(last_seen, excluded.last_seen),
 			first_seen = min(first_seen, excluded.first_seen),
-			file = CASE WHEN file = '' THEN excluded.file ELSE file END
+			file = CASE WHEN file = '' THEN excluded.file ELSE file END,
+			owner = COALESCE(?9, owner)
 		RETURNING id`)
 	if err != nil {
 		return fmt.Errorf("prepare test upsert: %w", err)
@@ -372,7 +405,7 @@ func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 	for _, r := range results {
 		var testID int64
 		hash := identity.Hash(r.Classname, r.Name, r.IdentityFile)
-		if err := upsertTest.QueryRowContext(ctx, suiteID, hash, r.Key, r.Classname, r.Name, r.File, started, started).Scan(&testID); err != nil {
+		if err := upsertTest.QueryRowContext(ctx, suiteID, hash, r.Key, r.Classname, r.Name, r.File, started, started, run.owner(r.Key)).Scan(&testID); err != nil {
 			return fmt.Errorf("upsert test %q: %w", r.Key, err)
 		}
 		variant := JoinVariant(run.Variant, r.Variant)
@@ -782,6 +815,7 @@ type TestStatus struct {
 	Classname   string `json:"classname"`
 	Name        string `json:"name"`
 	File        string `json:"file,omitempty"`
+	Owner       string `json:"owner,omitempty"`
 	Variant     string `json:"variant,omitempty"`
 	LastFailure string `json:"last_failure,omitempty"`
 	score.Status
@@ -798,7 +832,7 @@ type Filter struct {
 
 // Statuses lists stored statuses, highest rank first.
 func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
-	query := `SELECT t.id, re.name, su.name, t.key, t.classname, t.name, t.file, ts.variant, ts.state, ts.score, ts.rank,
+	query := `SELECT t.id, re.name, su.name, t.key, t.classname, t.name, t.file, ` + ownerSQL + `, ts.variant, ts.state, ts.score, ts.rank,
 			ts.runs, ts.red_runs, ts.commits, ts.mixed_commits, ts.flips, ts.last_evidence, ts.since,
 			COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id
 				ORDER BY fs.created_at DESC, fs.id DESC LIMIT 1), '')
@@ -847,7 +881,7 @@ func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
 			last  sql.NullInt64
 			since int64
 		)
-		if err := rows.Scan(&ts.TestID, &ts.Repo, &ts.Suite, &ts.Key, &ts.Classname, &ts.Name, &ts.File, &ts.Variant, &state,
+		if err := rows.Scan(&ts.TestID, &ts.Repo, &ts.Suite, &ts.Key, &ts.Classname, &ts.Name, &ts.File, &ts.Owner, &ts.Variant, &state,
 			&ts.Status.Score, &ts.Rank, &ts.Runs, &ts.RedRuns, &ts.Commits, &ts.MixedCommits, &ts.Flips,
 			&last, &since, &ts.LastFailure); err != nil {
 			return nil, fmt.Errorf("store: scan status: %w", err)

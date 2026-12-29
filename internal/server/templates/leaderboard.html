@@ -16,7 +16,7 @@
 {{if .Tests}}
 <div class="scroll">
 <table>
-  <thead><tr><th>State</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Suite</th><th>Variant</th><th>Test</th><th>Last failure</th></tr></thead>
+  <thead><tr><th>State</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Suite</th><th>Variant</th><th>Test</th><th>Owner</th><th>Last failure</th></tr></thead>
   <tbody>
   {{range .Tests}}
   <tr>
@@ -29,6 +29,7 @@
     <td>{{.Suite}}</td>
     <td>{{or .Variant "-"}}</td>
     <td class="key"><a href="/tests/{{.TestID}}">{{.Key}}</a></td>
+    <td>{{or .Owner "-"}}</td>
     <td class="msg">{{firstLine .LastFailure}}</td>
   </tr>
   {{end}}

@@ -45,6 +45,13 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
   4. Load and failure tests with published limits, a check of the published action after each release, and an `action.yml` at the repository root, which the GitHub Marketplace requires.
 
   Splitting `results` by day is not needed up to the 3M rows a day of the load test; it only matters far above that.
+- **v0.0.4, trust the result:** quarantine mutes known errors only, failed tests can run again, `verify` checks a fix, quarantine ends once a test is stable, and the git tree identifies the same code after a squash or rebase.
+- **v0.0.5, see what matters**, in four chunks:
+  1. Owners from CODEOWNERS.
+  2. What each flaky test costs: builds that failed only because of flaky tests, and time lost.
+  3. Trends: daily totals kept for one year, drawn as charts by the server.
+  4. Search, filters, sorting and pages in the UI and the API. The list starts with the tests that broke the most builds.
+- **v0.0.6, help fix it:** tests that fail with the same error as one group, and an MCP server.
 
 **v0.3:** `select`, history-based, plus Go change-based selection via `go list -deps -test`.
 
@@ -80,7 +87,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 
 **Tables:**
 - `runs(id, suite_id, sha, tree, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed, infra_excluded, idem_key UNIQUE)`
-- `tests(id, suite_id, key_hash UNIQUE, classname, name, file, first_seen, last_seen)`
+- `tests(id, suite_id, key_hash UNIQUE, classname, name, file, owner, first_seen, last_seen)`
 - `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp)`
 - `test_status(test_id, variant, state, score, mixed_commits, flips, since)`
 - `quarantine(test_id, mode, source, reason, owner, expires_at)`
@@ -225,7 +232,7 @@ tests:
 
 **Other tests:** parser fuzzing; the store suite on SQLite always and on Postgres when `FLAKETRAP_TEST_POSTGRES` is set (CI uses 15 and 18), as are the server and command tests; an `httptest` end-to-end test of the wrapper's exit-code matrix.
 
-**Layout:** `cmd/flaketrap`, `internal/{junit,identity,score,store,server,ci,quarantine,report}`, `action.yml`, `action/`, `testdata/`, `fixtures/`.
+**Layout:** `cmd/flaketrap`, `internal/{junit,identity,score,store,server,ci,quarantine,report,source,owners}`, `action.yml`, `action/`, `testdata/`, `fixtures/`.
 
 ## 9. Release
 
@@ -261,6 +268,7 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 9. Reruns select tests with the runner's own arguments and a command that the user writes: a general rerun of the whole command would cost a full run, and guessing the command would break on every custom setup.
 10. Quarantine ends by itself once a test is stable: the state is measured anyway, and people rarely come back to remove an entry.
 11. The git tree identifies the code, not the commit: squash and rebase merges give the same files a new SHA. The command asks git for the tree of the stated commit, never of HEAD, because the directory can belong to other code than the reports. It is optional, and one upload in the scoring window that knows the tree is enough for all uploads of that commit in the suite. Commits with one tree are merged only when they failed and passed together but none of them did alone, so a tree adds evidence and never removes any.
+12. The command reads CODEOWNERS and sends the owners of failed tests: the server has neither the repository nor credentials for it. Only failed tests, because only they need an owner, and an upload stays small. The last upload wins, also one from an old branch; the next failure corrects it. When several files fit a test and their owners differ, there is no owner, because a wrong one sends people the wrong way.
 
 ## 12. Workflow
 

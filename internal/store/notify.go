@@ -31,7 +31,7 @@ type Notice struct {
 // one per variant, with their quarantine entry if it is still in force.
 func (s *Store) StateNotices(ctx context.Context, since, now time.Time) ([]Notice, error) {
 	return s.notices(ctx, `SELECT ts.test_id, re.name, su.name, t.key, ts.variant, ts.state, ts.since,
-			q.created_at, COALESCE(q.owner, ''), COALESCE(q.reason, ''), q.expires_at
+			q.created_at, `+ownerSQL+`, COALESCE(q.reason, ''), q.expires_at
 		FROM test_status ts
 		JOIN tests t ON t.id = ts.test_id
 		JOIN suites su ON su.id = t.suite_id
@@ -47,7 +47,7 @@ func (s *Store) ExpiringNotices(ctx context.Context, now, until time.Time) ([]No
 	return s.notices(ctx, `SELECT q.test_id, re.name, su.name, t.key, '',
 			COALESCE((SELECT ts.state FROM test_status ts WHERE ts.test_id = q.test_id
 				ORDER BY CASE ts.state WHEN 'BROKEN' THEN 0 WHEN 'FLAKY' THEN 1 ELSE 2 END LIMIT 1), ''),
-			NULL, q.created_at, q.owner, q.reason, q.expires_at
+			NULL, q.created_at, `+ownerSQL+`, q.reason, q.expires_at
 		FROM quarantine q
 		JOIN tests t ON t.id = q.test_id
 		JOIN suites su ON su.id = t.suite_id

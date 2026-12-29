@@ -408,3 +408,31 @@ func TestUploadsWaitForASlot(t *testing.T) {
 		t.Fatal("upload did not get the free slot")
 	}
 }
+
+func TestOwnersFromUpload(t *testing.T) {
+	e := newEnv(t, nil)
+	meta := api.UploadMeta{Suite: "api", Owners: map[string]string{"pkg::TestFlaky": "<i>@acme/db"}}
+	if _, err := e.client(e.ingest).Upload(context.Background(), meta, []string{writeReport(t, reportXML)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.srv.scorePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	admin := e.browser()
+	admin.login(e.admin)
+	const shown = "&lt;i&gt;@acme/db"
+	for _, page := range []string{"/?state=all", "/runs/1", e.testPath()} {
+		if _, body := admin.get(page); !strings.Contains(body, shown) {
+			t.Errorf("%s does not show the owner", page)
+		}
+	}
+	// The form offers it without making it an owner given by hand.
+	form := url.Values{"mode": {"mute"}, "owner": {""}, "days": {"7"}}
+	_, body := admin.post(e.testPath()+"/quarantine", e.ts.URL, form)
+	if !strings.Contains(body, `name="owner" value="" placeholder="`+shown+`"`) {
+		t.Error("the form does not suggest the owner")
+	}
+	if q := e.quarantined(); len(q) != 1 || q[0].Owner != "<i>@acme/db" || q[0].OwnerGiven != "" {
+		t.Errorf("entry = %+v", q)
+	}
+}

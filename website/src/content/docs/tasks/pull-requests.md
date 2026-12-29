@@ -13,7 +13,7 @@ The [GitHub Action](/flaketrap/ci/github-actions/) reports each run in three pla
 
 ## The comment
 
-There is one comment per suite and variant, and each push updates it. It lists every test that failed at least once, its state, and whether it is quarantined. This is where a reviewer sees that a red test is an old flake and not caused by the change.
+There is one comment per suite and variant, and each push updates it. It lists every test that failed at least once, its [owner](/flaketrap/tasks/owners/), its state, and whether it is quarantined. Owners are not mentioned, so they get no message from GitHub. This is where a reviewer sees that a red test is an old flake and not caused by the change.
 
 ## The check run
 

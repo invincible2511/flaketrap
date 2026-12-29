@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -198,32 +196,4 @@ func scoredSummary(ctx context.Context, c *api.Client, runID int64, wait time.Du
 		case <-time.After(pollEvery):
 		}
 	}
-}
-
-// checkout lists the git working tree around the current directory.
-func checkout(ctx context.Context) (report.Checkout, error) {
-	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", args...).Output()
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(ee.Stderr)))
-		}
-		return string(out), err
-	}
-	var co report.Checkout
-	root, err := git("rev-parse", "--show-toplevel")
-	if err != nil {
-		return co, err
-	}
-	dir, err := git("rev-parse", "--show-prefix")
-	if err != nil {
-		return co, err
-	}
-	files, err := git("ls-files", "-z", "--full-name", ":/")
-	if err != nil {
-		return co, err
-	}
-	co.Root, co.Dir = strings.TrimSpace(root), strings.TrimSpace(dir)
-	co.Files = strings.Split(strings.TrimSuffix(files, "\x00"), "\x00")
-	return co, nil
 }

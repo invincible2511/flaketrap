@@ -37,7 +37,8 @@ func (s *Store) EndStable(ctx context.Context, cfg score.Config, now time.Time) 
 			// Someone may change an entry while its runs are counted.
 			lock = " FOR UPDATE OF q"
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT q.test_id, q.created_at, q.owner, q.reason FROM quarantine q
+		rows, err := tx.QueryContext(ctx, `SELECT q.test_id, q.created_at, `+ownerSQL+`, q.reason FROM quarantine q
+			JOIN tests t ON t.id = q.test_id
 			WHERE q.mode <> ? AND q.created_at <= ? AND (q.expires_at IS NULL OR q.expires_at > ?)
 				AND EXISTS (SELECT 1 FROM test_status h WHERE h.test_id = q.test_id AND h.state = 'HEALTHY')
 				AND NOT EXISTS (SELECT 1 FROM test_status b WHERE b.test_id = q.test_id AND b.state IN ('FLAKY', 'BROKEN'))

@@ -59,7 +59,7 @@ flaketrap sends a JSON `POST` with up to 100 events:
 }
 ```
 
-Some events also have `variant`, `owner`, `reason` and `expires_at`. Fields without a value are left out.
+Some events also have `variant`, `owner`, `reason` and `expires_at`. The `owner` comes from the quarantine entry or from [CODEOWNERS](/flaketrap/tasks/owners/), and can be several names with spaces between them. Fields without a value are left out.
 
 ### Answer
 
