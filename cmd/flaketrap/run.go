@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -190,8 +191,12 @@ func failedTests(results []junit.Result) map[testVariant]bool {
 // exec runs the command with this process's standard streams and returns
 // its exit status. A command that cannot start is an error.
 func (a *app) exec(ctx context.Context, argv []string) (int, error) {
+	return a.execTo(ctx, argv, a.stdout, a.stderr)
+}
+
+func (a *app) execTo(ctx context.Context, argv []string, stdout, stderr io.Writer) (int, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, a.stdout, a.stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 	// Test code and its dependencies have no business with these tokens:
 	// an ingest token could forge the history that decides quarantine.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {

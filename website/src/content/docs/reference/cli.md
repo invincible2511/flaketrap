@@ -85,6 +85,41 @@ Flags:
         matrix axis such as linux or py3.12; scored separately
 ```
 
+## flaketrap verify
+
+```text
+Usage: flaketrap verify -junit GLOB [flags] -- COMMAND [ARGS...]
+
+Runs tests many times to check that a flaky test is fixed. It exits 0 when
+every run passes, and otherwise shows how often the test failed and why.
+
+With -test and -format, the arguments that select this one test are added
+to the end of COMMAND. Without them, COMMAND runs as it is and every test in
+its reports counts. For example:
+
+  flaketrap verify -test 'example.com/api/store::TestLock' -format go \
+    -junit 'reports/*.xml' -- gotestsum --junitfile reports/unit.xml --
+
+Nothing is stored or uploaded. The output of COMMAND is shown only when it
+does not work at all.
+
+Flags:
+  -fail-fast
+        stop at the first failure
+  -format runner
+        test runner to select -test for: go, pytest, jest, vitest, playwright, surefire, gradle, dotnet, rspec, cypress
+  -junit glob
+        glob of the JUnit reports the command writes (required)
+  -redact regexp
+        extra regexp redacted from failure messages (repeatable)
+  -strip regexp
+        extra regexp removed from test names (repeatable)
+  -test key
+        key of the test, as shown in reports and the web UI
+  -times number
+        number of runs (default 50)
+```
+
 ## flaketrap ingest
 
 ```text

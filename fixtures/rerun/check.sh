@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Checks "flaketrap run -rerun" with a real test runner:
+# Checks "flaketrap run -rerun" and "flaketrap verify" with a real test runner:
 #
 #   fixtures/rerun/check.sh RUNNER FLAKETRAP_BINARY
 #
 # Every sample suite has tests that fail once, with names that are hard to
-# quote or to select, so the rerun has to select each of them.
+# quote or to select, so the rerun has to select each of them, and verify has
+# to find each by the key that the report shows.
 set -euo pipefail
 
 runner=$1
@@ -31,6 +32,21 @@ check() {
   # Exit status 0 alone could also mean that nothing failed.
   "$bin" report -db ft.db -run 1 | tee report.txt
   grep -q ' 0 failed, 0 quarantined, [1-9][0-9]* passed on retry' report.txt
+
+  # On Windows, bash garbles arguments with both kinds of quotes, so pytest
+  # fails here.
+  local key
+  sed -n 's/^  RETRIED \(.*\) \[[^]]*\] [0-9]*\/[0-9]* attempts failed.*/\1/p' report.txt | sort -u >keys.txt
+  [[ -s keys.txt ]]
+  while IFS= read -r key <&3; do
+    rm -f "$FT_ONCE"/*
+    if "$bin" verify -test "$key" -format "$runner" -times 2 -junit "$junit" -- bash -c "$again" bash >verify.txt; then
+      cat verify.txt
+      echo "verify did not see the first failure of $key" >&2
+      exit 1
+    fi
+    grep -F "$key failed in 1 of 2 runs (50%)." verify.txt
+  done 3<keys.txt
 }
 
 case $runner in

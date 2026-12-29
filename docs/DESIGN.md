@@ -180,6 +180,7 @@ tests:
 - `serve --db sqlite:///data/ft.db`
 - `ingest --suite api --variant linux 'reports/**/*.xml'` (SHA, branch, PR and run are detected automatically)
 - `run --suite api --junit 'r/*.xml' --ingest -- go test ./...`
+- `verify --test KEY --format go --junit 'r/*.xml' -- gotestsum --junitfile r/u.xml --` (runs one test many times; stores nothing, because many runs on one machine would distort the history)
 - `report --run ID --format markdown|json`
 - `quarantine list|add|rm|export`
 - `analyze <dir>`

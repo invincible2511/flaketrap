@@ -53,6 +53,7 @@ Every command prints this text with ` + "`-h`" + `. Flags can be written with on
 		args []string
 	}{
 		{"run", []string{"run"}},
+		{"verify", []string{"verify"}},
 		{"ingest", []string{"ingest"}},
 		{"report", []string{"report"}},
 		{"quarantine", []string{"quarantine"}},
