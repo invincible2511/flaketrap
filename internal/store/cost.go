@@ -55,11 +55,22 @@ const (
 	causeBroken = "broken"
 )
 
-// markMuted records which failures of a run quarantine mutes at time now.
+// addFailures copies the failures of a run to their own table and records which
+// of them quarantine mutes at time now.
+func addFailures(ctx context.Context, tx *transaction, runID int64, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO failures (run_id, test_id, variant, red, lost_ms, failure_fp, muted)
+		SELECT run_id, test_id, variant, outcome = 'failed',
+			1.0 * duration_ms * failed_attempts / CASE WHEN attempts > failed_attempts THEN attempts ELSE failed_attempts END, failure_fp, FALSE
+		FROM results WHERE run_id = ? AND failed_attempts > 0`, runID); err != nil {
+		return fmt.Errorf("insert failures: %w", err)
+	}
+	return markMuted(ctx, tx, runID, now)
+}
+
 func markMuted(ctx context.Context, tx *transaction, runID int64, now time.Time) error {
 	rows, err := tx.QueryContext(ctx, `SELECT r.test_id, r.variant, r.failure_fp, q.mode
-		FROM results r JOIN tests t ON t.id = r.test_id JOIN quarantine q ON q.test_id = r.test_id
-		WHERE r.run_id = ? AND r.outcome = 'failed' AND (q.expires_at IS NULL OR q.expires_at > ?) AND NOT `+brokenSQL,
+		FROM failures r JOIN tests t ON t.id = r.test_id JOIN quarantine q ON q.test_id = r.test_id
+		WHERE r.run_id = ? AND r.red AND (q.expires_at IS NULL OR q.expires_at > ?) AND NOT `+brokenSQL,
 		runID, now.UnixMilli())
 	if err != nil {
 		return fmt.Errorf("muted failures: %w", err)
@@ -100,7 +111,7 @@ func markMuted(ctx context.Context, tx *transaction, runID int64, now time.Time)
 		}
 	}
 	for _, f := range muted {
-		if _, err := tx.ExecContext(ctx, `UPDATE results SET muted = ? WHERE run_id = ? AND test_id = ? AND variant = ?`,
+		if _, err := tx.ExecContext(ctx, `UPDATE failures SET muted = ? WHERE run_id = ? AND test_id = ? AND variant = ?`,
 			true, runID, f.testID, f.variant); err != nil {
 			return fmt.Errorf("mark muted failure: %w", err)
 		}
@@ -114,11 +125,8 @@ func markMuted(ctx context.Context, tx *transaction, runID int64, now time.Time)
 // uploads arrive late. first is the lowest run, and subset limits the tests.
 func (s *Store) writeCauses(ctx context.Context, runs map[int64]score.Observation, first int64, subset string, subArgs []any,
 	flakes map[statusKey]map[string]int, broken map[statusKey]map[string]bool) error {
-	// The plus keeps SQLite from reading all results of these runs instead of
-	// the index of failures.
-	rows, err := s.db.QueryContext(ctx, `SELECT run_id, test_id, variant, failure_fp, cause,
-			(SELECT ru.created_at FROM runs ru WHERE ru.id = run_id)
-		FROM results WHERE failed_attempts > 0 AND cause <> 'flaky' AND +run_id >= ?`+subset, append([]any{first}, subArgs...)...)
+	rows, err := s.db.QueryContext(ctx, `SELECT run_id, test_id, f.variant, failure_fp, cause, ru.created_at
+		FROM failures f JOIN runs ru ON ru.id = f.run_id WHERE cause <> 'flaky' AND run_id >= ?`+subset, append([]any{first}, subArgs...)...)
 	if err != nil {
 		return fmt.Errorf("store: failures without a cause: %w", err)
 	}
@@ -177,12 +185,12 @@ func (s *Store) writeCauses(ctx context.Context, runs map[int64]score.Observatio
 					runs, tests = append(runs, f.run), append(tests, f.testID)
 					variants, causes = append(variants, f.variant), append(causes, f.cause)
 				}
-				_, err := tx.ExecContext(ctx, `UPDATE results r SET cause = u.cause
+				_, err := tx.ExecContext(ctx, `UPDATE failures r SET cause = u.cause
 					FROM unnest(?::bigint[], ?::bigint[], ?::text[], ?::text[]) AS u(run_id, test_id, variant, cause)
-					WHERE r.run_id = u.run_id AND r.test_id = u.test_id AND r.variant = u.variant`, runs, tests, variants, causes)
+					WHERE r.run_id = u.run_id AND r.test_id = u.test_id AND r.variant = u.variant COLLATE "C"`, runs, tests, variants, causes)
 				return err
 			}
-			stmt, err := tx.PrepareContext(ctx, `UPDATE results SET cause = ? WHERE run_id = ? AND test_id = ? AND variant = ?`)
+			stmt, err := tx.PrepareContext(ctx, `UPDATE failures SET cause = ? WHERE run_id = ? AND test_id = ? AND variant = ?`)
 			if err != nil {
 				return err
 			}
@@ -213,6 +221,8 @@ type costRun struct {
 	void     bool
 	started  int64
 	duration int64
+	// testsMS is the time of all tests added up, or -1 if it is not known yet.
+	testsMS int64
 }
 
 // build is one attempt of a CI run, with all its suites.
@@ -234,11 +244,10 @@ func (r costRun) build() build {
 // costFailure is a result with a failed attempt.
 type costFailure struct {
 	statusKey
-	key string
 	run int64
-	// red is set when no attempt passed.
-	red, muted bool
-	cause      string
+	// red is set when no attempt passed, and excused when the change is not to
+	// blame.
+	red, muted, excused bool
 	// lost is the time of the failed attempts.
 	lost float64
 }
@@ -256,18 +265,27 @@ type resultKey struct {
 	statusKey
 }
 
+func (f costFailure) resultKey() resultKey { return resultKey{f.run, f.statusKey} }
+
+func (k resultKey) compare(o resultKey) int {
+	return cmp.Or(cmp.Compare(k.run, o.run), cmp.Compare(k.testID, o.testID), cmp.Compare(k.variant, o.variant))
+}
+
 // costs is the input for adding up what flaky tests cost.
 type costs struct {
-	runs     map[int64]costRun
+	runs map[int64]costRun
+	// failures are in the order of their keys.
 	failures []costFailure
 	// siblings lists runs by attempt and time.
 	siblings map[sameTests][]int64
-	// passed says, for tests that broke a build, whether they passed in the
-	// other runs of the same CI run. A test that did not run there is missing.
+	// passed has the tests that broke a build where they passed at once in the
+	// other runs of the same CI run.
 	passed map[resultKey]bool
 }
 
-func newCosts(runs map[int64]costRun, failures []costFailure) *costs {
+// newCosts prepares the input. keys has the keys of the tests that lost time.
+func newCosts(runs map[int64]costRun, failures []costFailure, keys map[int64]string) *costs {
+	slices.SortFunc(failures, func(a, b costFailure) int { return a.resultKey().compare(b.resultKey()) })
 	c := &costs{runs: runs, failures: failures, siblings: map[sameTests][]int64{}}
 	for id, r := range runs {
 		if r.ci != "" {
@@ -282,13 +300,13 @@ func newCosts(runs map[int64]costRun, failures []costFailure) *costs {
 	parents := map[parent]bool{}
 	for _, f := range failures {
 		if f.lost > 0 {
-			for key := range parentKeys(f.key) {
+			for key := range parentKeys(keys[f.testID]) {
 				parents[parent{f.run, f.variant, key}] = true
 			}
 		}
 	}
 	for i, f := range failures {
-		if parents[parent{f.run, f.variant, f.key}] {
+		if f.lost > 0 && parents[parent{f.run, f.variant, keys[f.testID]}] {
 			failures[i].lost = 0
 		}
 	}
@@ -320,20 +338,36 @@ func parentKeys(key string) iter.Seq[string] {
 	}
 }
 
-// unclear returns the runs and tests, in pairs, that passed has to know about.
-func (c *costs) unclear() [][2]int64 {
-	pairs := map[[2]int64]bool{}
+// outcome tells whether a test passed in a run, and whether it ran there.
+func (c *costs) outcome(k resultKey) (passed, ran bool) {
+	if i, ok := slices.BinarySearchFunc(c.failures, k, func(f costFailure, k resultKey) int { return f.resultKey().compare(k) }); ok {
+		return !c.failures[i].red, true
+	}
+	return c.passed[k], c.passed[k]
+}
+
+// unclear returns the results that outcome needs and that did not fail.
+func (c *costs) unclear() []resultKey {
+	var out []resultKey
 	for _, f := range c.failures {
-		if !c.breaks(f) || f.cause == "" {
+		if !c.breaks(f) || !f.excused {
 			continue
 		}
 		for _, id := range c.siblings[c.runs[f.run].sameTests()] {
-			if id != f.run && !c.runs[id].void {
-				pairs[[2]int64{id, f.testID}] = true
+			k := resultKey{id, f.statusKey}
+			if id == f.run || c.runs[id].void {
+				continue
+			}
+			if _, ran := c.outcome(k); !ran {
+				out = append(out, k)
 			}
 		}
 	}
-	return slices.SortedFunc(maps.Keys(pairs), func(a, b [2]int64) int { return slices.Compare(a[:], b[:]) })
+	// By test, as in the index that they are looked up in.
+	slices.SortFunc(out, func(a, b resultKey) int {
+		return cmp.Or(cmp.Compare(a.testID, b.testID), cmp.Compare(a.variant, b.variant), cmp.Compare(a.run, b.run))
+	})
+	return slices.Compact(out)
 }
 
 type brokenBuild struct {
@@ -364,12 +398,13 @@ func (c *costs) builds() map[build]*brokenBuild {
 		r := c.runs[f.run]
 		// A step of the CI job may have tried again.
 		if slices.ContainsFunc(c.siblings[r.sameTests()], func(id int64) bool {
-			return c.runs[id].attempt == r.attempt && c.passed[resultKey{id, f.statusKey}]
+			passed, _ := c.outcome(resultKey{id, f.statusKey})
+			return passed && c.runs[id].attempt == r.attempt
 		}) {
 			continue
 		}
 		b := out[r.build()]
-		b.blamed = b.blamed || f.cause == ""
+		b.blamed = b.blamed || !f.excused
 		b.culprits = append(b.culprits, f)
 	}
 	c.carryOver(out)
@@ -425,7 +460,7 @@ func (c *costs) repeats(builds map[build]*brokenBuild) map[int64][]statusKey {
 				if c.runs[id].attempt <= r.attempt {
 					continue
 				}
-				if _, ran := c.passed[resultKey{id, f.statusKey}]; !ran {
+				if _, ran := c.outcome(resultKey{id, f.statusKey}); !ran {
 					continue
 				}
 				if !slices.Contains(out[id], f.statusKey) {
@@ -504,7 +539,7 @@ func (c *costs) add(builds map[build]*brokenBuild, repeats map[int64][]statusKey
 	for _, f := range c.failures {
 		r, ok := c.runs[f.run]
 		// The time of a repeated run is counted as a whole.
-		if !ok || r.void || r.started < from || f.cause == "" || f.lost <= 0 || repeats[f.run] != nil {
+		if !ok || r.void || r.started < from || !f.excused || f.lost <= 0 || repeats[f.run] != nil {
 			continue
 		}
 		test(f.statusKey).lost += f.lost
@@ -556,16 +591,22 @@ func (s *Store) UpdateCosts(ctx context.Context, now time.Time, window time.Dura
 		}
 		repos = repoFilter{` IN (SELECT s2.repo_id FROM runs r2 JOIN suites s2 ON s2.id = r2.suite_id WHERE r2.id ` + in + `)`, []any{list}}
 	}
-	runs, first, err := s.costRuns(ctx, from-repeatWithin, now.Add(clockSkew).UnixMilli(), repos)
+	where := ` ru.started_at >= ? AND ru.started_at <= ?` + repos.on("su.repo_id")
+	args := append([]any{from - repeatWithin, now.Add(clockSkew).UnixMilli()}, repos.args...)
+	runs, err := s.costRuns(ctx, where, args)
 	if err != nil {
 		return err
 	}
-	failures, err := s.costFailures(ctx, first)
+	failures, err := s.costFailures(ctx, where, args)
 	if err != nil {
 		return err
 	}
-	c := newCosts(runs, failures)
-	if c.passed, err = s.outcomes(ctx, c.unclear()); err != nil {
+	keys, err := s.keysOf(ctx, failures)
+	if err != nil {
+		return err
+	}
+	c := newCosts(runs, failures, keys)
+	if c.passed, err = s.passedAtOnce(ctx, c.unclear()); err != nil {
 		return err
 	}
 	builds := c.builds()
@@ -628,121 +669,156 @@ func (f repoFilter) on(column string) string {
 	return " AND " + column + f.in
 }
 
-func (s *Store) costRuns(ctx context.Context, from, to int64, repos repoFilter) (map[int64]costRun, int64, error) {
+func (s *Store) costRuns(ctx context.Context, where string, args []any) (map[int64]costRun, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT ru.id, su.repo_id, ru.suite_id, ru.ci_run_id, ru.ci_attempt, ru.variant,
-			ru.infra_excluded, ru.cancelled, ru.started_at, ru.duration_ms, ru.sha
-		FROM runs ru JOIN suites su ON su.id = ru.suite_id
-		WHERE ru.started_at >= ? AND ru.started_at <= ?`+repos.on("su.repo_id"), append([]any{from, to}, repos.args...)...)
+			ru.infra_excluded, ru.cancelled, ru.started_at, ru.duration_ms, COALESCE(ru.tests_ms, -1), ru.sha
+		FROM runs ru JOIN suites su ON su.id = ru.suite_id WHERE`+where, args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("store: runs with a cost: %w", err)
+		return nil, fmt.Errorf("store: runs with a cost: %w", err)
 	}
 	defer rows.Close()
-	runs, first := map[int64]costRun{}, int64(math.MaxInt64)
+	runs := map[int64]costRun{}
 	for rows.Next() {
 		var (
 			r                costRun
 			infra, cancelled bool
 			sha              string
 		)
-		if err := rows.Scan(&r.id, &r.repo, &r.suite, &r.ci, &r.attempt, &r.variant, &infra, &cancelled, &r.started, &r.duration, &sha); err != nil {
-			return nil, 0, fmt.Errorf("store: scan run with a cost: %w", err)
+		if err := rows.Scan(&r.id, &r.repo, &r.suite, &r.ci, &r.attempt, &r.variant, &infra, &cancelled, &r.started, &r.duration, &r.testsMS, &sha); err != nil {
+			return nil, fmt.Errorf("store: scan run with a cost: %w", err)
 		}
 		if r.ci == "" && sha != "" {
 			r.ci, r.attempt = "commit "+sha, 0
 		}
 		r.void = infra || cancelled
-		runs[r.id], first = r, min(first, r.id)
+		runs[r.id] = r
 	}
-	return runs, first, rows.Err()
+	return runs, rows.Err()
 }
 
-func (s *Store) costFailures(ctx context.Context, first int64) ([]costFailure, error) {
-	// See writeCauses for the plus.
-	rows, err := s.db.QueryContext(ctx, `SELECT r.run_id, r.test_id, t.key, r.variant, r.outcome, r.muted, r.cause, r.attempts, r.failed_attempts, r.duration_ms
-		FROM results r JOIN tests t ON t.id = r.test_id WHERE r.failed_attempts > 0 AND +r.run_id >= ?`, first)
+func (s *Store) costFailures(ctx context.Context, where string, args []any) ([]costFailure, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT f.run_id, f.test_id, f.variant, f.red, f.muted, f.cause <> '', f.lost_ms
+		FROM failures f JOIN runs ru ON ru.id = f.run_id JOIN suites su ON su.id = ru.suite_id WHERE`+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: failures with a cost: %w", err)
 	}
 	defer rows.Close()
 	var out []costFailure
 	for rows.Next() {
-		var (
-			f                          costFailure
-			outcome                    string
-			attempts, failed, duration int64
-		)
-		if err := rows.Scan(&f.run, &f.testID, &f.key, &f.variant, &outcome, &f.muted, &f.cause, &attempts, &failed, &duration); err != nil {
+		var f costFailure
+		if err := rows.Scan(&f.run, &f.testID, &f.variant, &f.red, &f.muted, &f.excused, &f.lost); err != nil {
 			return nil, fmt.Errorf("store: scan failure with a cost: %w", err)
 		}
-		f.red = outcome == "failed"
-		f.lost = float64(duration) * float64(failed) / float64(max(attempts, failed))
 		out = append(out, f)
 	}
 	return out, rows.Err()
 }
 
-// outcomes tells whether tests passed in runs, given in pairs. Skipped tests
-// are left out.
-func (s *Store) outcomes(ctx context.Context, pairs [][2]int64) (map[resultKey]bool, error) {
-	out := map[resultKey]bool{}
-	for batch := range slices.Chunk(pairs, statusBatch) {
-		if err := s.addOutcomes(ctx, out, batch); err != nil {
+// keysOf returns the keys of the tests that lost time.
+func (s *Store) keysOf(ctx context.Context, failures []costFailure) (map[int64]string, error) {
+	ids := map[int64]bool{}
+	for _, f := range failures {
+		if f.lost > 0 {
+			ids[f.testID] = true
+		}
+	}
+	in, list, err := among(s.db.postgres, sortedKeys(ids))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, key FROM tests WHERE id `+in, list)
+	if err != nil {
+		return nil, fmt.Errorf("store: keys of tests: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[int64]string, len(ids))
+	for rows.Next() {
+		var (
+			id  int64
+			key string
+		)
+		if err := rows.Scan(&id, &key); err != nil {
+			return nil, fmt.Errorf("store: scan key of test: %w", err)
+		}
+		out[id] = key
+	}
+	return out, rows.Err()
+}
+
+// passedAtOnce returns those of the given results that passed without a failed
+// attempt. It reads only the index that scoring uses, where the runs of a test
+// are next to each other; there, a skipped test has no attempts.
+func (s *Store) passedAtOnce(ctx context.Context, keys []resultKey) (map[resultKey]bool, error) {
+	out := make(map[resultKey]bool, len(keys))
+	for batch := range slices.Chunk(keys, statusBatch) {
+		if err := s.addPassed(ctx, out, batch); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func (s *Store) addOutcomes(ctx context.Context, out map[resultKey]bool, pairs [][2]int64) error {
+func (s *Store) addPassed(ctx context.Context, out map[resultKey]bool, keys []resultKey) error {
 	var (
 		from string
 		args []any
 	)
 	if s.db.postgres {
 		var runs, tests []int64
-		for _, p := range pairs {
-			runs, tests = append(runs, p[0]), append(tests, p[1])
+		var variants []string
+		for _, k := range keys {
+			runs, tests, variants = append(runs, k.run), append(tests, k.testID), append(variants, k.variant)
 		}
-		from, args = `unnest(?::bigint[], ?::bigint[]) AS p(run_id, test_id) JOIN results r ON r.run_id = p.run_id AND r.test_id = p.test_id`, []any{runs, tests}
+		from, args = `unnest(?::bigint[], ?::bigint[], ?::text[]) AS p(run_id, test_id, variant)
+			JOIN results r ON r.test_id = p.test_id AND r.variant = p.variant COLLATE "C" AND r.run_id = p.run_id`, []any{runs, tests, variants}
 	} else {
-		list, err := json.Marshal(pairs)
+		list := make([][3]any, len(keys))
+		for i, k := range keys {
+			list[i] = [3]any{k.run, k.testID, k.variant}
+		}
+		text, err := json.Marshal(list)
 		if err != nil {
 			return fmt.Errorf("store: outcomes: %w", err)
 		}
-		// CROSS JOIN makes SQLite start with the pairs.
-		from, args = `json_each(?) p CROSS JOIN results r ON r.run_id = json_extract(p.value, '$[0]') AND r.test_id = json_extract(p.value, '$[1]')`, []any{string(list)}
+		// CROSS JOIN makes SQLite start with the list.
+		from, args = `json_each(?) p CROSS JOIN results r INDEXED BY results_score ON r.test_id = json_extract(p.value, '$[1]')
+			AND r.variant = json_extract(p.value, '$[2]') AND r.run_id = json_extract(p.value, '$[0]')`, []any{string(text)}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.run_id, r.test_id, r.variant, r.outcome FROM `+from+` WHERE r.outcome <> 'skipped'`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT r.run_id, r.test_id, r.variant FROM `+from+` WHERE r.attempts > 0 AND r.failed_attempts = 0`, args...)
 	if err != nil {
 		return fmt.Errorf("store: outcomes: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var (
-			k       resultKey
-			outcome string
-		)
-		if err := rows.Scan(&k.run, &k.testID, &k.variant, &outcome); err != nil {
+		var k resultKey
+		if err := rows.Scan(&k.run, &k.testID, &k.variant); err != nil {
 			return fmt.Errorf("store: scan outcome: %w", err)
 		}
-		out[k] = outcome == "passed"
+		out[k] = true
 	}
 	return rows.Err()
 }
 
 // testTimes adds up the test times of the repeated runs that nobody measured.
+// Each run is added up only once, because its results do not change.
 func (s *Store) testTimes(ctx context.Context, runs map[int64]costRun, repeats map[int64][]statusKey) (map[int64]int64, error) {
-	unmeasured := map[int64]bool{}
+	out, unknown := map[int64]int64{}, map[int64]bool{}
 	for id := range repeats {
-		if runs[id].duration == 0 {
-			unmeasured[id] = true
+		switch r := runs[id]; {
+		case r.duration > 0:
+		case r.testsMS >= 0:
+			out[id] = r.testsMS
+		default:
+			unknown[id] = true
 		}
 	}
-	out := map[int64]int64{}
-	for _, id := range sortedKeys(unmeasured) {
+	for _, id := range sortedKeys(unknown) {
 		ms, err := s.testTime(ctx, id)
 		if err != nil {
 			return nil, err
+		}
+		if _, err := s.exec(ctx, `UPDATE runs SET tests_ms = ? WHERE id = ?`, ms, id); err != nil {
+			return nil, fmt.Errorf("store: write test time: %w", err)
 		}
 		out[id] = ms
 	}
@@ -823,6 +899,19 @@ func (s *Store) writeTestCosts(ctx context.Context, costs map[statusKey]Cost, re
 	})
 	for batch := range slices.Chunk(changes, statusBatch) {
 		err := s.tx(ctx, func(tx *transaction) error {
+			if tx.postgres {
+				var ids, builds, lost []int64
+				var variants []string
+				var estimated []bool
+				for _, c := range batch {
+					ids, variants, estimated = append(ids, c.testID), append(variants, c.variant), append(estimated, c.LostEstimated)
+					builds, lost = append(builds, int64(c.BuildsBroken)), append(lost, c.LostMS)
+				}
+				_, err := tx.ExecContext(ctx, `UPDATE test_status ts SET builds_broken = u.builds, lost_ms = u.lost, lost_estimated = u.estimated
+					FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::bigint[], ?::boolean[]) AS u(test_id, variant, builds, lost, estimated)
+					WHERE ts.test_id = u.test_id AND ts.variant = u.variant COLLATE "C"`, ids, variants, builds, lost, estimated)
+				return err
+			}
 			stmt := `UPDATE test_status SET builds_broken = ?, lost_ms = ?, lost_estimated = ? WHERE test_id = ? AND variant = ?`
 			for _, c := range batch {
 				if _, err := tx.ExecContext(ctx, stmt, c.BuildsBroken, c.LostMS, c.LostEstimated, c.testID, c.variant); err != nil {

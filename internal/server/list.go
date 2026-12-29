@@ -130,20 +130,26 @@ func (s *Server) listTests(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	counts, err := s.st.StateCounts(r.Context(), f, now)
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
 	rows, err := s.st.Statuses(r.Context(), f, now)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
+	n := f.Offset + len(rows)
+	// Counting reads every test, so do it only when there are more pages, or
+	// when this one is past the end.
+	if len(rows) == f.Limit || len(rows) == 0 && f.Offset > 0 {
+		counts, err := s.st.StateCounts(r.Context(), f, now)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		n = total(counts, f.States)
+	}
 	if rows == nil {
 		rows = []store.TestStatus{}
 	}
-	writeJSON(w, http.StatusOK, api.TestList{Tests: rows, Total: total(counts, f.States)})
+	writeJSON(w, http.StatusOK, api.TestList{Tests: rows, Total: n})
 }
 
 // scope is the choice of a repository and a suite.

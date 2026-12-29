@@ -231,6 +231,8 @@ func seed(ctx context.Context, db string, suites int) error {
 			SELECT ru.id, r.test_id, ` + failed + `'failed' ELSE 'passed' END, 1, ` + failed + `1 ELSE 0 END, 12, ''
 			FROM runs ru JOIN runs f ON f.suite_id = ru.suite_id AND f.idem_key LIKE 'first-%' JOIN results r ON r.run_id = f.id
 			WHERE ru.idem_key LIKE 'seed-%' ORDER BY ru.id, r.test_id`,
+		`INSERT INTO failures (run_id, test_id, variant, red, lost_ms, failure_fp, muted)
+			SELECT run_id, test_id, variant, outcome = 'failed', duration_ms, failure_fp, FALSE FROM results WHERE failed_attempts > 0`,
 		`DELETE FROM pending_runs`,
 	}
 	if store.IsPostgres(db) {

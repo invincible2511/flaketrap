@@ -137,6 +137,10 @@ func TestCosts(t *testing.T) {
 			{at: 1, ci: "1", attempt: 1, results: []junit.Result{fail("a", race), fail("a/x", race)}},
 			{at: 2, ci: "1", attempt: 2, results: []junit.Result{pass("a"), pass("a/x"), pass("a/y")}},
 		}, want{map[string]Cost{"c::a": {1, 1000, true}, "c::a/x": {1, 5000, true}}, CostSummary{4, Cost{1, 6000, true}}, CostSummary{3, Cost{1, 6000, true}}}},
+		{"run again, but the test was skipped", []costUpload{
+			{at: 1, ci: "1", attempt: 1, results: []junit.Result{fail("a", race)}},
+			{at: 2, ci: "1", attempt: 2, took: time.Hour, results: []junit.Result{res("a", junit.Skipped, 0, 0, ""), pass("b")}},
+		}, want{map[string]Cost{"c::a": {1, 4000, false}}, CostSummary{4, Cost{1, 4000, false}}, CostSummary{3, Cost{1, 4000, false}}}},
 		{"no CI, one commit", []costUpload{
 			{at: 1, sha: "x", results: []junit.Result{fail("a", race)}},
 			{at: 1, suite: "web", sha: "x", results: []junit.Result{fail("w", "a bug")}},
@@ -302,8 +306,8 @@ func TestCostDaysOutliveRuns(t *testing.T) {
 	if _, err := s.Retain(ctx, t0.Add(30*time.Minute), 0); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, s, "runs"); n != 1 {
-		t.Fatalf("%d runs left, want 1", n)
+	if n, f := count(t, s, "runs"), count(t, s, "failures"); n != 1 || f != 1 {
+		t.Fatalf("%d runs and %d failures left, want 1", n, f)
 	}
 	if n := builds(); n != 2 {
 		t.Errorf("%d builds after a run was deleted, want 2", n)
@@ -407,7 +411,7 @@ func TestUpgradeMutesQuarantinedFailures(t *testing.T) {
 	if err := s.Unquarantine(ctx, ref, "me", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`UPDATE results SET muted = ?`, false); err != nil {
+	if _, err := s.db.Exec(`DELETE FROM failures`); err != nil {
 		t.Fatal(err)
 	}
 	file := "migrations/0010_cost.sql"
@@ -418,47 +422,20 @@ func TestUpgradeMutesQuarantinedFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, update, _ := strings.Cut(string(sql), "UPDATE results")
-	update, _, _ = strings.Cut(update, ";")
-	if _, err := s.db.Exec("UPDATE results" + update); err != nil {
+	_, insert, _ := strings.Cut(string(sql), "INSERT INTO failures")
+	insert, _, _ = strings.Cut(insert, ";")
+	if _, err := s.db.Exec("INSERT INTO failures" + insert); err != nil {
 		t.Fatal(err)
 	}
 	var runs string
-	if err := s.db.QueryRow(`SELECT COALESCE(MIN(run_id), 0) || '-' || COUNT(*) FROM results WHERE muted = ?`, true).Scan(&runs); err != nil {
+	if err := s.db.QueryRow(`SELECT COALESCE(MIN(run_id), 0) || '-' || COUNT(*) FROM failures WHERE muted = ?`, true).Scan(&runs); err != nil {
 		t.Fatal(err)
 	}
 	if runs != "3-1" {
 		t.Errorf("first muted run and their number: %s, want 3-1", runs)
 	}
-}
-
-// Without the index of failures these queries read every result of two weeks.
-func TestFailuresAreReadFromTheirIndex(t *testing.T) {
-	s := open(t)
-	if s.db.postgres {
-		t.Skip("PostgreSQL chooses by the size of the table")
-	}
-	for _, from := range []string{
-		`results WHERE failed_attempts > 0 AND cause <> 'flaky' AND +run_id >= 1`,
-		`results r JOIN tests t ON t.id = r.test_id WHERE r.failed_attempts > 0 AND +r.run_id >= 1`,
-	} {
-		rows, err := s.db.QueryContext(context.Background(), `EXPLAIN QUERY PLAN SELECT failure_fp FROM `+from)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		var plan strings.Builder
-		for rows.Next() {
-			var a, b, c int
-			var line string
-			if err := rows.Scan(&a, &b, &c, &line); err != nil {
-				t.Fatal(err)
-			}
-			plan.WriteString(line + "\n")
-		}
-		if err := rows.Err(); err != nil || !strings.Contains(plan.String(), "results_failed") {
-			t.Errorf("%s, %v:\n%s", from, err, plan.String())
-		}
+	if n := count(t, s, "failures"); n != 4 {
+		t.Errorf("%d failures, want 4", n)
 	}
 }
 

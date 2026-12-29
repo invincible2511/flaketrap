@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/api"
+	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/store"
 	"github.com/invincible2511/flaketrap/internal/testdb"
 )
@@ -53,6 +54,7 @@ func newEnv(t *testing.T, mod func(*Config)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.costPause = 0 // tests look at the costs right after an upload
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	e := &env{t: t, db: db, st: st, srv: srv, ts: ts}
@@ -594,5 +596,48 @@ func TestUploadsWithOneTreeAreOneCommit(t *testing.T) {
 	rows, err := e.st.Statuses(ctx, store.Filter{}, time.Now())
 	if err != nil || len(rows) != 1 || rows[0].Commits != 1 || rows[0].MixedCommits != 1 {
 		t.Fatalf("statuses = %+v, %v; want one mixed commit", rows, err)
+	}
+}
+
+func TestCostsPauseOnABusyServer(t *testing.T) {
+	e, ctx := newEnv(t, nil), context.Background()
+	builds := func(sha string) int {
+		t.Helper()
+		if sha != "" {
+			if _, err := e.st.Ingest(ctx, store.Run{Repo: "acme/api", Suite: "api", SHA: sha, StartedAt: now, IdemKey: sha},
+				[]junit.Result{{Key: "a", Name: "a", Outcome: junit.Passed, Attempts: 1}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := e.srv.scorePending(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if ids := e.pending(); len(ids) > 0 {
+			t.Errorf("runs %v wait to be scored", ids)
+		}
+		c, err := e.st.Costs(ctx, "", "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Builds
+	}
+
+	e.srv.costPause = 1e6
+	if n := builds("s1"); n != 1 {
+		t.Errorf("%d builds after the first upload, want 1", n)
+	}
+	if n := builds("s2"); n != 1 {
+		t.Errorf("%d builds during the pause, want 1", n)
+	}
+	e.srv.costsAfter = time.Time{}
+	if n := builds(""); n != 2 {
+		t.Errorf("%d builds after the pause without another upload, want 2", n)
+	}
+	builds("s3")
+	if err := e.srv.fullRescore(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n := builds(""); n != 3 || len(e.srv.notCounted) > 0 {
+		t.Errorf("%d builds after a full rescore, %d runs wait; want 3 and none", n, len(e.srv.notCounted))
 	}
 }

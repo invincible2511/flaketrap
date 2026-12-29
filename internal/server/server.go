@@ -138,6 +138,14 @@ type Server struct {
 	// unrecorded holds, per sink, events that were delivered but could not
 	// be recorded as sent. Only notifyPending uses it.
 	unrecorded map[string][]string
+
+	// notCounted are scored runs whose costs wait until costsAfter. mu guards
+	// both.
+	notCounted []int64
+	costsAfter time.Time
+	// costPause is the pause after counting costs, as a multiple of the time
+	// that it took.
+	costPause time.Duration
 }
 
 // New returns a Server. Call Handler to serve and Run for background work.
@@ -166,6 +174,9 @@ func New(cfg Config) (*Server, error) {
 		ui:      u,
 
 		unrecorded: map[string][]string{},
+		// Counting reads the failures of weeks however small the upload was,
+		// so on a busy server it gets a tenth of the time.
+		costPause: 9,
 	}, nil
 }
 
@@ -414,32 +425,58 @@ func (s *Server) scoreSoon() <-chan struct{} {
 	return done
 }
 
-// scorePending scores every run waiting for the rescorer.
+// scorePending scores every run waiting for the rescorer, and counts the costs
+// of scored runs when it is time to.
 func (s *Server) scorePending(ctx context.Context) error {
-	if ids, err := s.st.PendingRuns(ctx); err != nil || len(ids) == 0 {
+	if ids, err := s.st.PendingRuns(ctx); err != nil || len(ids) == 0 && !s.costsDue() {
 		return err
 	}
 	return s.st.WithLock(ctx, store.LockScore, func(st *store.Store) error {
 		ids, err := st.PendingRuns(ctx)
-		if err != nil || len(ids) == 0 {
-			return err
-		}
-		start := time.Now()
-		_, err = st.RescoreRuns(ctx, ids, s.cfg.Now(), s.cfg.Score, s.cfg.Protected)
-		s.metrics.observeRescore(time.Since(start), err)
 		if err != nil {
 			return err
 		}
-		s.updateCosts(ctx, st, ids)
+		if len(ids) > 0 {
+			start := time.Now()
+			_, err = st.RescoreRuns(ctx, ids, s.cfg.Now(), s.cfg.Score, s.cfg.Protected)
+			s.metrics.observeRescore(time.Since(start), err)
+			if err != nil {
+				return err
+			}
+			s.mu.Lock()
+			s.notCounted = append(s.notCounted, ids...)
+			s.mu.Unlock()
+		}
+		if s.costsDue() {
+			s.updateCosts(ctx, st, false)
+		}
 		return nil
 	})
 }
 
-// updateCosts only logs an error, because everything else works without.
-func (s *Server) updateCosts(ctx context.Context, st *store.Store, runIDs []int64) {
-	if err := st.UpdateCosts(ctx, s.cfg.Now(), s.cfg.Score.Window, runIDs); err != nil && ctx.Err() == nil {
+func (s *Server) costsDue() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.notCounted) > 0 && !time.Now().Before(s.costsAfter)
+}
+
+// updateCosts counts the costs of the runs that wait for it, or of all. It
+// only logs an error, because everything else works without.
+func (s *Server) updateCosts(ctx context.Context, st *store.Store, all bool) {
+	s.mu.Lock()
+	ids := s.notCounted
+	s.notCounted = nil
+	s.mu.Unlock()
+	if all {
+		ids = nil
+	}
+	start := time.Now()
+	if err := st.UpdateCosts(ctx, s.cfg.Now(), s.cfg.Score.Window, ids); err != nil && ctx.Err() == nil {
 		s.log.Warn("could not work out what flaky tests cost", "err", err)
 	}
+	s.mu.Lock()
+	s.costsAfter = time.Now().Add(s.costPause * time.Since(start))
+	s.mu.Unlock()
 }
 
 // due reports whether job has to run: every so often, and once after each
@@ -482,7 +519,7 @@ func (s *Server) fullRescore(ctx context.Context, started time.Time) error {
 		if err != nil {
 			return err
 		}
-		s.updateCosts(ctx, st, nil)
+		s.updateCosts(ctx, st, true)
 		s.log.Info("full rescore", "statuses", n, "took", time.Since(start).Round(time.Millisecond))
 		if s.cfg.EndQuarantine {
 			n, err := st.EndStable(ctx, s.cfg.Score, now)

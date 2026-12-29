@@ -343,7 +343,7 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		if err := insert(ctx, tx, suiteID, res.RunID, run, results); err != nil {
 			return err
 		}
-		return markMuted(ctx, tx, res.RunID, time.UnixMilli(now))
+		return addFailures(ctx, tx, res.RunID, time.UnixMilli(now))
 	})
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("store: ingest: %w", err)
@@ -494,17 +494,21 @@ func (s *Store) Retain(ctx context.Context, cutoff time.Time, batch int) (int64,
 		row = "ctid"
 	}
 	var total int64
-	for {
-		res, err := s.exec(ctx, `DELETE FROM results WHERE `+row+` IN (
-			SELECT r.`+row+` FROM results r JOIN runs ru ON ru.id = r.run_id
-			WHERE ru.started_at < ? LIMIT ?)`, c, batch)
-		if err != nil {
-			return total, fmt.Errorf("store: retain results: %w", err)
-		}
-		n, _ := res.RowsAffected()
-		total += n
-		if n == 0 {
-			break
+	for _, table := range []string{"results", "failures"} {
+		for {
+			res, err := s.exec(ctx, `DELETE FROM `+table+` WHERE `+row+` IN (
+				SELECT r.`+row+` FROM `+table+` r JOIN runs ru ON ru.id = r.run_id
+				WHERE ru.started_at < ? LIMIT ?)`, c, batch)
+			if err != nil {
+				return total, fmt.Errorf("store: retain %s: %w", table, err)
+			}
+			n, _ := res.RowsAffected()
+			if n == 0 {
+				break
+			}
+			if table == "results" {
+				total += n
+			}
 		}
 	}
 	for {

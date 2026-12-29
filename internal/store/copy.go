@@ -15,7 +15,7 @@ import (
 // to. background_jobs is left out: a server that starts does that work
 // anyway, and leaving it out lets a server run on the new database already.
 var copyTables = []string{
-	"repos", "suites", "runs", "tests", "results", "test_status", "quarantine",
+	"repos", "suites", "runs", "tests", "results", "failures", "test_status", "quarantine",
 	"failure_samples", "known_failures", "audit_events", "tokens", "sessions", "notifications_sent",
 	"pending_runs", "over_limit_suites", "cost_days",
 }
@@ -170,7 +170,7 @@ func (c *copyRows) Values() ([]any, error) {
 	}
 	for i, name := range c.columns {
 		switch name {
-		case "infra_excluded", "cancelled", "muted", "lost_estimated":
+		case "infra_excluded", "cancelled", "red", "muted", "lost_estimated":
 			if n, ok := values[i].(int64); ok {
 				values[i] = n != 0
 			}

@@ -17,6 +17,9 @@ func TestMuteKnownMutesOnlyKnownErrors(t *testing.T) {
 	n := 0
 	ingest := func(sha string, pr int, out junit.Outcome, msg string) RunTest {
 		t.Helper()
+		// An error is known only to runs stored after the millisecond in
+		// which it was learned.
+		time.Sleep(2 * time.Millisecond)
 		n++
 		r := Run{Repo: "o/r", Suite: "api", SHA: sha, Branch: "b", PR: pr, StartedAt: now, IdemKey: fmt.Sprint(n)}
 		failed := 0
