@@ -60,3 +60,15 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # Google finds changes through the sitemap. Bing and others also want to
+      # be told. The key is public; it only proves that the website is ours.
+      - name: tell search engines
+        continue-on-error: true
+        env:
+          SITE: ${{ steps.deploy.outputs.page_url }}
+          KEY: 7e788d6d45ca4b74211aac831dd58fef
+        run: |
+          curl -fsS --retry 3 "${SITE%/}/sitemap-0.xml" | grep -oE '<loc>[^<]+' | sed 's/<loc>//' |
+            jq -Rn --arg key "$KEY" --arg site "${SITE%/}" \
+              '{host: ($site | split("/")[2]), key: $key, keyLocation: "\($site)/\($key).txt", urlList: [inputs]}' |
+            curl -fsS --retry 3 -w '%{http_code}\n' -H 'Content-Type: application/json' -d @- https://api.indexnow.org/indexnow

@@ -15,7 +15,7 @@ export default defineConfig({
     starlight({
       title: 'flaketrap',
       logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg', alt: '' },
-      description: 'Self-hosted flaky test detection and quarantine for any CI and any test runner.',
+      description: 'Open source, self-hosted flaky test detection and quarantine for any CI and any test runner.',
       components: {
         SocialIcons: './src/components/SocialIcons.astro',
         EditLink: './src/components/EditLink.astro',

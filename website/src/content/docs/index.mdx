@@ -1,9 +1,28 @@
 ---
 title: Find and quarantine flaky tests
-description: flaketrap is a free, self-hosted tool that detects flaky tests from JUnit XML and stops them breaking your builds, in any CI and with any test runner.
+description: flaketrap is a free, open source, self-hosted tool that detects flaky tests from JUnit XML and stops them breaking your builds, in any CI and with any test runner.
 template: splash
+head:
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: |
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "flaketrap",
+        "description": "Open source, self-hosted flaky test detection and quarantine for any CI and any test runner that writes JUnit XML.",
+        "url": "https://invincible2511.github.io/flaketrap/",
+        "image": "https://invincible2511.github.io/flaketrap/social.png",
+        "downloadUrl": "https://invincible2511.github.io/flaketrap/start/install/",
+        "sameAs": "https://github.com/invincible2511/flaketrap",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, macOS, Windows",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
 hero:
-  tagline: Free, self-hosted flaky test detection for any CI and any test runner. It reads the JUnit XML you already produce.
+  tagline: Open source, self-hosted flaky test detection for any CI and any test runner. It reads the JUnit XML you already produce.
   actions:
     - text: Quick start
       link: /flaketrap/start/quick-start/

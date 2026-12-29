@@ -5,7 +5,7 @@
 
 # flaketrap
 
-Self-hosted flaky test detection and quarantine for any CI and any test runner.
+Open source, self-hosted flaky test detection and quarantine for any CI and any test runner.
 
 **[Documentation](https://invincible2511.github.io/flaketrap/)** · [Quick start](https://invincible2511.github.io/flaketrap/start/quick-start/) · [GitHub Actions](https://invincible2511.github.io/flaketrap/ci/github-actions/) · [Releases](https://github.com/invincible2511/flaketrap/releases)
 
