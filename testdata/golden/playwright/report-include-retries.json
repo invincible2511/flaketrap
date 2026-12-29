@@ -19,7 +19,7 @@
     "failed_attempts": 3,
     "duration_ms": 37,
     "message": "two times two\n\n\nError: two times two\n\nexpect(received).toBe(expected) // Object.is equality\n\nExpected: 5\nReceived: 4\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:10:36",
-    "failure_fp": "a264e71bdc6b8b51"
+    "failure_fp": "0a91cc6fdba4b717,0c8eee4428218793"
   },
   {
     "key": "math.spec.js::math › is skipped for now",
@@ -41,7 +41,7 @@
     "failed_attempts": 1,
     "duration_ms": 34,
     "message": "expect(received).toBeGreaterThan(expected)\n\n\nError: expect(received).toBeGreaterThan(expected)\n\nExpected: \u003e 0\nReceived:   0\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:19:28",
-    "failure_fp": "da0b21668e179e85"
+    "failure_fp": "39ec37470093f5a0"
   },
   {
     "key": "math.spec.js::math › fails on every attempt",
@@ -53,7 +53,7 @@
     "failed_attempts": 3,
     "duration_ms": 19,
     "message": "always broken\n\n\nError: always broken\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:23:11",
-    "failure_fp": "974a8421a2d7f5ce"
+    "failure_fp": "6d0c9991fb9b177d,95852f368b74f676"
   },
   {
     "key": "math.spec.js::math › add(1, 1) = 2",
@@ -125,7 +125,7 @@
     "failed_attempts": 3,
     "duration_ms": 26,
     "message": "two times two\n\n\nError: two times two\n\nexpect(received).toBe(expected) // Object.is equality\n\nExpected: 5\nReceived: 4\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:10:36",
-    "failure_fp": "a264e71bdc6b8b51"
+    "failure_fp": "0a91cc6fdba4b717,3fd81a0e9a4f755e"
   },
   {
     "key": "math.spec.js::math › is skipped for now",
@@ -147,7 +147,7 @@
     "failed_attempts": 1,
     "duration_ms": 43,
     "message": "expect(received).toBeGreaterThan(expected)\n\n\nError: expect(received).toBeGreaterThan(expected)\n\nExpected: \u003e 0\nReceived:   0\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:19:28",
-    "failure_fp": "da0b21668e179e85"
+    "failure_fp": "39ec37470093f5a0"
   },
   {
     "key": "math.spec.js::math › fails on every attempt",
@@ -159,7 +159,7 @@
     "failed_attempts": 3,
     "duration_ms": 26,
     "message": "always broken\n\n\nError: always broken\n    at C:\\workspace\\flaketrap\\fixtures\\playwright\\tests\\math.spec.js:23:11",
-    "failure_fp": "974a8421a2d7f5ce"
+    "failure_fp": "6d0c9991fb9b177d,f112afd6f4565281"
   },
   {
     "key": "math.spec.js::math › add(1, 1) = 2",

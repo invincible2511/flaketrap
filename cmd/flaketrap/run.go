@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -27,10 +28,11 @@ func (a *app) runCmd(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("run", `run -suite NAME -junit GLOB [flags] -- COMMAND [ARGS...]
 
 Runs a test command and keeps its exit status, except in one case: when the
-command failed, its JUnit reports parsed, and every failing test is
-quarantined (in mute or skip mode), run exits 0. BROKEN tests are never
-muted, and a build error, a crash or a suite that failed without running
-its test cases keeps the failure. FLAKETRAP_TOKEN and GH_TOKEN are removed
+command failed, its JUnit reports parsed, and every failure is muted by
+quarantine, run exits 0. In the default mode, mute-known, quarantine mutes
+only errors the test is known for. BROKEN tests are never muted, and a
+build error, a crash or a suite that failed without running its test cases
+keeps the failure. FLAKETRAP_TOKEN and GH_TOKEN are removed
 from the command's environment.
 
 The quarantine list comes from -server; if the server cannot be reached,
@@ -63,6 +65,16 @@ the original status stands. Reports are uploaded when -ingest is set.`)
 	}
 
 	files, results, skipped, perr := a.freshReports(*junitGlob, before, m.opt)
+	var (
+		rules  map[string]muteRule
+		source string
+		rerr   error
+	)
+	if code != 0 && perr == nil {
+		// Before the upload, because this run must not make its own errors
+		// known.
+		rules, source, rerr = a.muteRules(ctx, f, m, *qfile)
+	}
 	if *ingest && len(files) > 0 {
 		s, err := a.storeRun(ctx, f, m, files, results, skipped)
 		if err != nil {
@@ -90,19 +102,30 @@ the original status stands. Reports are uploaded when -ingest is set.`)
 	if len(failing) == 0 {
 		return keep("the command failed but no test case did (build error or crash?)")
 	}
-	muted, source, err := a.mutedKeys(ctx, f, m, *qfile)
-	if err != nil {
-		return keep(err.Error())
+	if rerr != nil {
+		return keep(rerr.Error())
+	}
+	if *ingest && source == fromServer {
+		// With this run, a test may have become BROKEN.
+		now, _, err := a.serverRules(ctx, f, m)
+		if err != nil {
+			a.log.Warn("could not fetch the quarantine list again; using the one from before the upload", "err", err)
+		} else {
+			maps.DeleteFunc(rules, func(key string, _ muteRule) bool { _, ok := now[key]; return !ok })
+		}
 	}
 	var open []string
 	for _, r := range failing {
-		if !muted[r.Key] {
+		switch rule, ok := rules[r.Key]; {
+		case !ok:
 			open = append(open, r.Key)
+		case !rule.covers(r):
+			open = append(open, r.Key+" (quarantined, but this error is new)")
 		}
 	}
 	if len(open) > 0 {
 		sort.Strings(open)
-		fmt.Fprintf(a.stderr, "flaketrap: %d of %d failing tests are not quarantined:\n", len(open), len(failing))
+		fmt.Fprintf(a.stderr, "flaketrap: %d of %d failing tests are not muted:\n", len(open), len(failing))
 		for _, k := range open {
 			fmt.Fprintf(a.stderr, "  %s\n", k)
 		}
@@ -198,20 +221,46 @@ func (a *app) freshReports(glob string, before map[string]fileState, opt junit.O
 	return files, results, skipped, nil
 }
 
-// mutedKeys returns the test keys whose failures may be ignored, and where
-// the list came from.
-func (a *app) mutedKeys(ctx context.Context, f *uploadFlags, m uploadMeta, qfile string) (map[string]bool, string, error) {
-	now := a.now()
+// muteRule says which failures of a quarantined test may be ignored.
+type muteRule struct {
+	all   bool
+	known []string
+}
+
+func newMuteRule(mode string, known []string) muteRule {
+	return muteRule{all: mode != store.ModeMuteKnown, known: known}
+}
+
+func (r muteRule) covers(t junit.Result) bool {
+	if r.all {
+		return true
+	}
+	fps := junit.Fingerprints(t.FailureFP)
+	return len(fps) > 0 && !slices.ContainsFunc(fps, func(fp string) bool { return !slices.Contains(r.known, fp) })
+}
+
+const fromServer = "server"
+
+func (a *app) serverRules(ctx context.Context, f *uploadFlags, m uploadMeta) (map[string]muteRule, string, error) {
+	entries, err := a.client(*f.server, *f.token).Quarantine(ctx, m.ci.Repo, *f.suite)
+	if err != nil {
+		return nil, "", err
+	}
+	rules := map[string]muteRule{}
+	for _, e := range entries {
+		if e.Muted() && (e.ExpiresAt.IsZero() || e.ExpiresAt.After(a.now())) {
+			rules[e.Key] = newMuteRule(e.Mode, e.KnownFailures)
+		}
+	}
+	return rules, fromServer, nil
+}
+
+// muteRules returns the rules by test key, and where they came from.
+func (a *app) muteRules(ctx context.Context, f *uploadFlags, m uploadMeta, qfile string) (map[string]muteRule, string, error) {
 	if *f.server != "" {
-		entries, err := a.client(*f.server, *f.token).Quarantine(ctx, m.ci.Repo, *f.suite)
+		rules, source, err := a.serverRules(ctx, f, m)
 		if err == nil {
-			keys := map[string]bool{}
-			for _, e := range entries {
-				if e.Muted() && (e.ExpiresAt.IsZero() || e.ExpiresAt.After(now)) {
-					keys[e.Key] = true
-				}
-			}
-			return keys, "server", nil
+			return rules, source, nil
 		}
 		a.log.Warn("could not fetch the quarantine list; trying the committed file", "err", err)
 	}
@@ -225,11 +274,11 @@ func (a *app) mutedKeys(ctx context.Context, f *uploadFlags, m uploadMeta, qfile
 	if qf.Suite != "" && qf.Suite != *f.suite {
 		return nil, "", fmt.Errorf("%s is for suite %q, not %q", qfile, qf.Suite, *f.suite)
 	}
-	keys := map[string]bool{}
+	rules := map[string]muteRule{}
 	for _, e := range qf.Tests {
-		if e.Active(now) {
-			keys[e.Key] = true
+		if e.Active(a.now()) {
+			rules[e.Key] = newMuteRule(e.Mode, e.Known)
 		}
 	}
-	return keys, qfile, nil
+	return rules, qfile, nil
 }

@@ -100,6 +100,9 @@ type Status struct {
 	Flips        int       `json:"flips"`
 	LastEvidence time.Time `json:"last_evidence,omitzero"`
 	Since        time.Time `json:"since"`
+
+	// byFlips is set when flips alone make the test FLAKY.
+	byFlips bool
 }
 
 // InfraExcluded applies the mass-failure rule: an upload where at least 80%
@@ -230,9 +233,9 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 	st.Rank = st.Score * float64(st.RedRuns)
 	st.LastEvidence = lastEvidence
 
-	flaky := st.MixedCommits >= cfg.FlakyMixedCommits ||
-		(st.Flips >= cfg.FlakyFlips && len(protected) >= cfg.FlakyFlipMinRuns &&
-			WilsonLower(float64(st.Flips)/float64(transitions), float64(transitions), cfg.Z) >= cfg.FlakyFlipRateLB)
+	flips := st.Flips >= cfg.FlakyFlips && len(protected) >= cfg.FlakyFlipMinRuns &&
+		WilsonLower(float64(st.Flips)/float64(transitions), float64(transitions), cfg.Z) >= cfg.FlakyFlipRateLB
+	flaky := flips || st.MixedCommits >= cfg.FlakyMixedCommits
 
 	broken := false
 	if n := len(protected); n >= cfg.BrokenLastRuns && cfg.BrokenLastRuns > 0 {
@@ -255,6 +258,7 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 	}
 
 	enough := st.Runs >= cfg.MinRuns
+	st.byFlips = enough && flips && !broken && st.MixedCommits < cfg.FlakyMixedCommits
 	switch {
 	case st.Runs == 0:
 		st.State = Inactive
@@ -275,6 +279,52 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 		st.Since = prev.Since
 	}
 	return st
+}
+
+// Proven marks a failure that the code did not cause: the test also passed on
+// the same commit.
+const Proven = 0
+
+// Flakes returns the failed runs that can show which errors are flaky, by run
+// ID. The value is Proven, or for a test that is FLAKY because it keeps
+// flipping, a number for the period without a pass that the failure belongs
+// to. An error seen in two such periods came back after a pass, so it is flaky
+// too. One period proves nothing: it can be a bug that was fixed.
+func Flakes(obs []Observation, st Status, now time.Time, cfg Config) map[string]int {
+	if st.MixedCommits == 0 && !st.byFlips {
+		return nil
+	}
+	runs := usable(obs, now, cfg.Window)
+	passed := map[string]bool{}
+	byBranch := map[string][]Observation{}
+	for _, o := range runs {
+		if o.SHA != "" && o.FailedAttempts < o.Attempts {
+			passed[o.SHA] = true
+		}
+		if o.Protected && st.byFlips {
+			byBranch[o.Branch] = append(byBranch[o.Branch], o)
+		}
+	}
+	out := map[string]int{}
+	period := Proven
+	for _, seq := range byBranch {
+		red := false
+		for _, o := range byCommitTime(seq) {
+			if o.red() {
+				if !red {
+					period++
+				}
+				out[o.RunID] = period
+			}
+			red = o.red()
+		}
+	}
+	for _, o := range runs {
+		if o.FailedAttempts > 0 && (!o.red() || passed[o.SHA]) {
+			out[o.RunID] = Proven
+		}
+	}
+	return out
 }
 
 // recovered implements hysteresis: a FLAKY test needs RecoverAfter and

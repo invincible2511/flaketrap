@@ -559,6 +559,7 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 	defer rows.Close()
 
 	next := map[statusKey]score.Status{}
+	flakes := map[statusKey]map[string]int{}
 	var (
 		cur  statusKey
 		obs  []score.Observation
@@ -573,6 +574,9 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 			p = &st
 		}
 		next[cur] = score.Evaluate(obs, p, now, cfg)
+		if f := score.Flakes(obs, next[cur], now, cfg); len(f) > 0 {
+			flakes[cur] = f
+		}
 		obs = obs[:0]
 	}
 	for rows.Next() {
@@ -605,6 +609,9 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 		}
 	}
 	if err := s.writeStatuses(ctx, next, now); err != nil {
+		return 0, err
+	}
+	if err := s.learnEvidence(ctx, flakes); err != nil {
 		return 0, err
 	}
 	return len(next), nil

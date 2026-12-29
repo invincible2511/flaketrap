@@ -8,6 +8,6 @@
     "failed_attempts": 1,
     "duration_ms": 0,
     "message": "Build error\n.\\broken.go:5:9: cannot use \"forty-two\" (untyped string constant) as int value in return statement",
-    "failure_fp": "b0439e5745c4c556"
+    "failure_fp": "3471a465050c239e"
   }
 ]

@@ -5,7 +5,7 @@
 <p class="meta">{{if .File}}{{.File}} · {{end}}first seen {{ago .FirstSeen}} · last seen {{ago .LastSeen}}</p>
 
 {{with .Quarantine}}
-<p class="notice">Quarantined ({{.Mode}}, {{.Source}}){{if .Reason}}: {{.Reason}}{{end}}{{if .Owner}} · owner {{.Owner}}{{end}}{{if not .ExpiresAt.IsZero}} · until {{ago .ExpiresAt}}{{end}}{{if not .Muted}} · <strong>BROKEN, so not muted</strong>{{end}}</p>
+<p class="notice">Quarantined ({{.Mode}}, {{.Source}}){{if .Reason}}: {{.Reason}}{{end}}{{if .Owner}} · owner {{.Owner}}{{end}}{{if not .ExpiresAt.IsZero}} · until {{ago .ExpiresAt}}{{end}}{{if not .Muted}} · <strong>BROKEN, so not muted</strong>{{else if eq .Mode "mute-known"}} · mutes {{len .KnownFailures}} known error{{if ne (len .KnownFailures) 1}}s{{end}}{{end}}</p>
 {{end}}
 
 {{if $.Admin}}
@@ -18,8 +18,9 @@
     <label>Days from today (0 for no expiry) <input name="days" type="number" min="0" max="3650" value="{{.Form.Days}}" required></label>
     <label>Mode
       <select name="mode">
-        <option value="mute"{{if eq .Form.Mode "mute"}} selected{{end}}>mute: run it, ignore its failures</option>
-        <option value="skip"{{if eq .Form.Mode "skip"}} selected{{end}}>skip: also list it in skip exports</option>
+        <option value="mute-known"{{if eq .Form.Mode "mute-known"}} selected{{end}}>mute-known: ignore only errors it is known for</option>
+        <option value="mute"{{if eq .Form.Mode "mute"}} selected{{end}}>mute: ignore all its failures</option>
+        <option value="skip"{{if eq .Form.Mode "skip"}} selected{{end}}>skip: ignore all, and list it in skip exports</option>
       </select>
     </label>
     <button type="submit">{{if .Quarantine}}Save{{else}}Quarantine{{end}}</button>
@@ -60,7 +61,7 @@
 <h2>Recent failures</h2>
 {{range .Samples}}
 <details>
-  <summary>{{ago .CreatedAt}}{{if .RunID}} · <a href="/runs/{{.RunID}}">run #{{.RunID}}</a>{{end}} · {{firstLine .Message}}</summary>
+  <summary>{{ago .CreatedAt}}{{if .RunID}} · <a href="/runs/{{.RunID}}">run #{{.RunID}}</a>{{end}} · {{firstLine .Message}}{{if .Known}} · known error{{end}}</summary>
   <pre>{{.Message}}</pre>
 </details>
 {{else}}

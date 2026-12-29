@@ -3,11 +3,37 @@ title: Quarantine a flaky test
 description: Stop a flaky test from failing your builds while it still runs, from the web UI, the command line or automatically.
 ---
 
-A quarantined test still runs. If it fails, the failure no longer breaks the build. You see when it recovers, and nobody has to delete or comment out the test.
+A quarantined test still runs. If it fails the way it usually does, the failure no longer breaks the build. If it fails with a new error, the build breaks as usual, because that may be a real bug.
+
+## Known and new errors
+
+A flaky test can also catch a real bug. So flaketrap mutes only the errors a test is known for:
+
+- the errors on record when you quarantine it, which are the ones under **Recent failures** on its page,
+- every error it fails with on a commit where it also passes. The code was the same, so the code is not the cause,
+- for a test that is FLAKY only because it keeps [flipping](/flaketrap/reference/how-scoring-works/#evidence): an error that came back on a protected branch after the test had passed again.
+
+Everything else is a new error. The build fails, and the pull request comment says "quarantined, but this error is new". If you think it is only another flake, run the job again on the same commit. When the test then passes, flaketrap learns the error by itself. A build is never muted by an error that it reports for the first time. If a test is retried, the errors of all attempts must be known.
+
+Two errors count as the same when their messages differ only in numbers, times, ids, directories and stack traces. This has limits:
+
+- `expected 5, got 6` and `expected 5, got 7` are the same error, because numbers are ignored.
+- Two assertions in one test that print the same text, such as `Should be true`, look the same unless the report shows the source line, as Jest and Playwright do.
+- A test that prints something different each time always looks new. Quarantine it with the mode `mute`.
+
+## Modes
+
+| Mode | Failures that are muted |
+|---|---|
+| `mute-known` (default) | Known errors |
+| `mute` | All |
+| `skip` | All. The test is also listed for [skipping it completely](/flaketrap/tasks/skip-tests/) |
+
+No mode mutes a BROKEN test.
 
 ## From the web UI
 
-Sign in with an admin token, open the test and use the quarantine form. Give a reason and an owner, so that people know who is fixing it.
+Sign in with an admin token, open the test and use the quarantine form. Give a reason and an owner, so that people know who is fixing it. Changing the entry later does not accept new errors; to accept all errors on record, remove the test from quarantine and add it again.
 
 ![A test page in the flaketrap web UI with its score, recent results and last failures](../../../assets/ui-test-history.png)
 
@@ -26,7 +52,7 @@ Copy the key from `flaketrap report` or from the web UI. If the same suite name 
 
 ## Automatically
 
-Start the server with `-auto-quarantine`. It looks for FLAKY tests when it starts and then every hour (`-full-rescore-every`), and quarantines them for 28 days.
+Start the server with `-auto-quarantine`. It looks for FLAKY tests when it starts and then every hour (`-full-rescore-every`), and quarantines them for 28 days in the mode `mute-known`.
 
 There is a limit: at most 2% of a suite, but at least one test and never more than 50. Above that, nothing is added and you get a warning instead, because so many flaky tests at once usually have one common cause, such as a slow database.
 
@@ -42,17 +68,18 @@ Entries expire after 28 days, so that quarantine does not become a place where t
 
 - the test command failed,
 - the JUnit reports of this run could all be read,
-- every failing test is quarantined.
+- every failure is muted by quarantine.
 
 These always keep the failure:
 
 - **A BROKEN test.** It fails every time, so muting it would hide a real bug.
 - **A build error or crash** without a failing test. See the [limits of this](/flaketrap/help/faq/#can-quarantine-hide-a-real-bug).
+- **A new error** of a quarantined test, in the mode `mute-known`.
 - **A failing test that is not quarantined.**
 
 ## When the server is down
 
-`flaketrap run` then uses the file `.flaketrap/quarantine.yaml` from your repository. Without it, the failure stands. The file does not know which tests became BROKEN since you exported it, so refresh it from time to time:
+`flaketrap run` then uses the file `.flaketrap/quarantine.yaml` from your repository. Without it, the failure stands. The file does not know which tests became BROKEN and which errors became known since you exported it, so refresh it from time to time:
 
 ```sh
 flaketrap quarantine export -suite api -o .flaketrap/quarantine.yaml

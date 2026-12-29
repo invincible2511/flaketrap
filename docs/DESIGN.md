@@ -84,7 +84,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 - `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp)`
 - `test_status(test_id, variant, state, score, mixed_commits, flips, since)`
 - `quarantine(test_id, mode, source, reason, owner, expires_at)`
-- Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events`, `tokens`, `sessions` (one per UI sign-in), `notifications_sent`, `pending_runs`, `background_jobs` and `over_limit_suites`.
+- Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events`, `tokens`, `sessions` (one per UI sign-in), `known_failures`, `notifications_sent`, `pending_runs`, `background_jobs` and `over_limit_suites`.
 
 **Retries are attempts on one result.** Surefire `flakyFailure`/`flakyError` means passed after failing; `rerunFailure`/`rerunError` means failed every attempt [11]. Gradle `mergeReruns` [12] and Playwright `includeRetries` [13] emit the same. Vitest, Jest, pytest-rerunfailures, rspec-retry, Cypress and Playwright's default reporter leave retries out of the XML, so the docs recommend `includeRetries` for Playwright and CI job reruns on the same SHA for the others. Repeated `<testcase>` elements with one identity (Gradle test-retry, `gotestsum --rerun-fails` [14]) are grouped in order. A new `ci_attempt` on the same SHA adds evidence for that commit.
 
@@ -131,7 +131,12 @@ Scores are computed per test and variant over a 14-day window. Each observation 
 **Auto-quarantine:** opt-in, FLAKY only, 28 days, capped at 2% of the suite or 50 tests; above the cap it alerts instead, since that signals a systemic failure.
 
 **Quarantine modes:**
-- **`mute` (default).** The test still runs; `flaketrap run` exits 0 only if the command failed, JUnit parsed, every failing case is quarantined, and no suite or build error occurred; otherwise the original exit code stands. Runner-agnostic and keeps evidence for recovery, as Trunk and Datadog do [4][5]. Server unreachable: use the committed file, else fail closed.
+- **`mute-known` (default).** Like `mute`, but only for known errors; a failure with a new error keeps the build red, because a flaky test can also catch a real bug.
+  - An error is its fingerprint: a hash of the message without numbers, times, ids, directories, stack frames and source excerpts, plus the failing source line or function where the report has it. It ignores configured redaction, because the CLI and the server compare theirs. When in doubt two errors differ: that costs one red build, the opposite hides a bug. A retried test has one fingerprint per distinct error, and all must be known.
+  - Known are the recorded failures at the time a person quarantines the test, and every error proven flaky: the test also passed on that commit. For a test that is FLAKY by flips alone, an error counts once it came back on a protected branch after a pass; a single red period can be a bug that was fixed. An error seen only on a pull request that never passed stays new, however often it is pushed.
+  - Automatic quarantine accepts proven errors only. Editing an entry accepts nothing.
+  - `known_failures` keeps the errors beyond the retention of results, at most 200 learned ones per test. `flaketrap run` fetches the list before it uploads, and a run keeps the verdict it had when it was uploaded, so no run makes its own error known.
+- **`mute`.** Every failure. The test still runs; `flaketrap run` exits 0 only if the command failed, JUnit parsed, every failing case is quarantined, and no suite or build error occurred; otherwise the original exit code stands. Runner-agnostic and keeps evidence for recovery, as Trunk and Datadog do [4][5]. Server unreachable: use the committed file, else fail closed.
 - **`skip`.** For expensive tests; uses the exports below.
 
 **File format** (`.flaketrap/quarantine.yaml`, written by `quarantine export`):
@@ -142,10 +147,11 @@ suite: api
 tests:
   - key: "github.com/acme/api/store::TestLock/slow_path"
     file: store/lock_test.go
-    mode: mute
+    mode: mute-known
     reason: "4 mixed commits/14d, score 0.31"
     owner: "@acme/storage"
     expires: 2026-12-29
+    known: [9683d81d20c784b8]
 ```
 
 **Skip exports** (`--format`):
@@ -237,6 +243,7 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 5. No stored stdout, plus redaction.
 6. Flags and env only in v0.1, no config file: every setting fits on the `serve` command line, and a file can be added later without breaking anyone.
 7. The first release is v0.0.1: the API and schema may still change, which a 0.0.x version says plainly.
+8. Quarantine mutes known errors only, by default: hiding a real bug is worse than one more red build, and a rerun on the same commit teaches flaketrap the new error.
 
 ## 12. Workflow
 

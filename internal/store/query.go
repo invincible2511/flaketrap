@@ -102,12 +102,21 @@ type RunTest struct {
 	Quarantined    string      `json:"quarantined,omitempty"`
 	// BrokenAnywhere is set when the test is BROKEN in any variant, which
 	// stops quarantine from muting it, as in QuarantineEntry.Muted.
-	BrokenAnywhere bool   `json:"broken_anywhere,omitempty"`
-	Message        string `json:"message,omitempty"`
+	BrokenAnywhere bool `json:"broken_anywhere,omitempty"`
+	// Known is set when the test had already failed with this error for no
+	// reason in the code.
+	Known   bool   `json:"known_failure,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // Muted reports whether this failure is covered by quarantine.
-func (t RunTest) Muted() bool { return t.Quarantined != "" && !t.BrokenAnywhere }
+func (t RunTest) Muted() bool {
+	return t.Quarantined != "" && !t.BrokenAnywhere && !t.NewError()
+}
+
+// NewError reports whether quarantine does not cover this failure because the
+// test never failed like this before.
+func (t RunTest) NewError() bool { return t.Quarantined == ModeMuteKnown && !t.Known }
 
 // RunSummary is a run with every test that failed an attempt in it.
 type RunSummary struct {
@@ -140,10 +149,12 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 			COALESCE((SELECT q.mode FROM quarantine q WHERE q.test_id = t.id
 				AND (q.expires_at IS NULL OR q.expires_at > ?)), ''),
 			`+brokenSQL+`,
+			r.failure_fp, ru.created_at,
 			CASE WHEN ROW_NUMBER() OVER (ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant) <= ?
 				THEN COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id AND fs.run_id = r.run_id
 					ORDER BY fs.id DESC LIMIT 1), '') ELSE '' END
 		FROM results r
+		JOIN runs ru ON ru.id = r.run_id
 		JOIN tests t ON t.id = r.test_id
 		LEFT JOIN test_status ts ON ts.test_id = r.test_id AND ts.variant = r.variant
 		WHERE r.run_id = ? AND r.failed_attempts > 0
@@ -152,19 +163,37 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 		return sum, fmt.Errorf("store: run %d tests: %w", runID, err)
 	}
 	defer rows.Close()
+	var (
+		ids     []int64
+		fps     []string
+		created int64
+	)
 	for rows.Next() {
 		var (
-			t     RunTest
-			state string
+			t         RunTest
+			state, fp string
 		)
 		if err := rows.Scan(&t.TestID, &t.Key, &t.File, &t.Variant, &t.Outcome, &t.Attempts, &t.FailedAttempts,
-			&state, &t.Quarantined, &t.BrokenAnywhere, &t.Message); err != nil {
+			&state, &t.Quarantined, &t.BrokenAnywhere, &fp, &created, &t.Message); err != nil {
 			return sum, fmt.Errorf("store: scan run test: %w", err)
 		}
 		t.State = score.State(state)
 		sum.Tests = append(sum.Tests, t)
+		ids, fps = append(ids, t.TestID), append(fps, fp)
 	}
-	return sum, rows.Err()
+	if err := rows.Err(); err != nil {
+		return sum, fmt.Errorf("store: run %d tests: %w", runID, err)
+	}
+	known, err := s.knownErrors(ctx, ids)
+	if err != nil {
+		return sum, err
+	}
+	for i := range sum.Tests {
+		// As of the upload, so that the verdict agrees with the build even if
+		// this run, or a later one, made the error known.
+		sum.Tests[i].Known = known.covers(ids[i], fps[i], time.UnixMilli(created))
+	}
+	return sum, nil
 }
 
 // HistoryEntry is one result of a test.
@@ -185,7 +214,9 @@ type HistoryEntry struct {
 type FailureSample struct {
 	RunID     int64     `json:"run_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
-	Message   string    `json:"message"`
+	// Known is set for an error the test is known for.
+	Known   bool   `json:"known_failure,omitempty"`
+	Message string `json:"message"`
 }
 
 // TestDetail is one test with its statuses, recent results, failure
@@ -253,7 +284,11 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 		return d, err
 	}
 
-	srows, err := s.db.QueryContext(ctx, `SELECT COALESCE(run_id, 0), created_at, message FROM failure_samples
+	known, err := s.knownErrors(ctx, []int64{testID})
+	if err != nil {
+		return d, err
+	}
+	srows, err := s.db.QueryContext(ctx, `SELECT COALESCE(run_id, 0), created_at, failure_fp, message FROM failure_samples
 		WHERE test_id = ? ORDER BY created_at DESC, id DESC`, testID)
 	if err != nil {
 		return d, fmt.Errorf("store: failure samples: %w", err)
@@ -263,10 +298,12 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 		var (
 			fs      FailureSample
 			created int64
+			fp      string
 		)
-		if err := srows.Scan(&fs.RunID, &created, &fs.Message); err != nil {
+		if err := srows.Scan(&fs.RunID, &created, &fp, &fs.Message); err != nil {
 			return d, fmt.Errorf("store: scan sample: %w", err)
 		}
+		fs.Known = known.covers(testID, fp, time.Now().Add(time.Second))
 		fs.CreatedAt = time.UnixMilli(created).UTC()
 		d.Samples = append(d.Samples, fs)
 	}

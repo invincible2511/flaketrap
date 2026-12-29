@@ -317,7 +317,7 @@ func (s *Server) showTest(w http.ResponseWriter, r *http.Request, code int, msg 
 		s.internalError(w, err)
 		return
 	}
-	d := testData{TestDetail: t, Form: quarantineFields{Mode: store.ModeMute, Days: strconv.Itoa(defaultDays)}}
+	d := testData{TestDetail: t, Form: quarantineFields{Mode: store.ModeMuteKnown, Days: strconv.Itoa(defaultDays)}}
 	d.Broken = slices.ContainsFunc(t.Statuses, func(st store.TestStatus) bool { return st.State == score.Broken })
 	if q := t.Quarantine; q != nil {
 		d.Form = quarantineFields{Mode: q.Mode, Reason: q.Reason, Owner: q.Owner, Days: "0"}
@@ -367,8 +367,8 @@ func (s *Server) quarantineForm(w http.ResponseWriter, r *http.Request) {
 	days, err := strconv.Atoi(f.Days)
 	msg := ""
 	switch {
-	case f.Mode != store.ModeMute && f.Mode != store.ModeSkip:
-		msg = "Mode must be mute or skip."
+	case !store.ValidMode(f.Mode):
+		msg = "Mode must be mute-known, mute or skip."
 	case err != nil || days < 0 || days > maxDays:
 		msg = fmt.Sprintf("Days must be a number from 0 to %d; 0 means no expiry.", maxDays)
 	case utf8.RuneCountInString(f.Reason) > maxReason:

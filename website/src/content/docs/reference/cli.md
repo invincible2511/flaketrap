@@ -13,10 +13,11 @@ Every command prints this text with `-h`. Flags can be written with one or two d
 Usage: flaketrap run -suite NAME -junit GLOB [flags] -- COMMAND [ARGS...]
 
 Runs a test command and keeps its exit status, except in one case: when the
-command failed, its JUnit reports parsed, and every failing test is
-quarantined (in mute or skip mode), run exits 0. BROKEN tests are never
-muted, and a build error, a crash or a suite that failed without running
-its test cases keeps the failure. FLAKETRAP_TOKEN and GH_TOKEN are removed
+command failed, its JUnit reports parsed, and every failure is muted by
+quarantine, run exits 0. In the default mode, mute-known, quarantine mutes
+only errors the test is known for. BROKEN tests are never muted, and a
+build error, a crash or a suite that failed without running its test cases
+keeps the failure. FLAKETRAP_TOKEN and GH_TOKEN are removed
 from the command's environment.
 
 The quarantine list comes from -server; if the server cannot be reached,
@@ -175,12 +176,18 @@ Flags:
 
 ```text
 Usage: flaketrap quarantine list [-suite NAME]
-       flaketrap quarantine add -suite NAME -key KEY [-mode mute|skip] [-reason TEXT] [-owner WHO] [-days N]
+       flaketrap quarantine add -suite NAME -key KEY [-mode mute-known|mute|skip] [-reason TEXT] [-owner WHO] [-days N]
        flaketrap quarantine rm -suite NAME -key KEY
        flaketrap quarantine export -suite NAME [-format yaml|go-skip|pytest|jest|vitest|playwright|surefire|gradle|dotnet|rspec] [-o FILE]
 
 Manages quarantine in a local database, or on a server with -server (add
 and rm need an admin token). KEY is the test key that report prints.
+
+-mode mute-known, the default, mutes only errors the test is known for: those
+on record when you quarantine it, and those it later fails with on a commit
+where it also passes. A new error breaks the build. -mode mute mutes every
+failure. -mode skip does too, and lists the test in the skip formats.
+
 export -format yaml writes the file "flaketrap run" reads when the server
 is unreachable; commit it as .flaketrap/quarantine.yaml. The other formats
 print skip arguments for that runner, for tests quarantined with -mode
@@ -188,7 +195,7 @@ skip (or every muted test with -all). BROKEN tests are never exported.
 
 Flags:
   -all
-        export: include mute-mode tests in skip formats
+        export: include tests of the other modes in skip formats
   -days days
         quarantine for this many days; 0 means no expiry (default 28)
   -db database
@@ -200,7 +207,7 @@ Flags:
   -key key
         test key
   -mode mode
-        mode: mute keeps running the test, skip is for export (default "mute")
+        mode: mute-known, mute or skip (default "mute-known")
   -o file
         write the export to this file instead of stdout
   -owner string

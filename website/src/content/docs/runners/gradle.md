@@ -48,4 +48,4 @@ tasks.test {
 }
 ```
 
-Paste this into your build file. Gradle reports JUnit 5 tests by display name, and Gradle cannot filter by it. Tests with a custom display name are therefore listed as comments; keep those in mute mode.
+Paste this into your build file. Gradle reports JUnit 5 tests by display name, and Gradle cannot filter by it. Tests with a custom display name are therefore listed as comments; keep those in the mode `mute-known` or `mute`.

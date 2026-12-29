@@ -17,7 +17,7 @@
     "failed_attempts": 3,
     "duration_ms": 26,
     "message": "expected 4 to be 5 // Object.is equality\n\nAssertionError: expected 4 to be 5 // Object.is equality\n\n- Expected\n+ Received\n\n- 5\n+ 4\n\n ❯ tests/math.test.js:11:19",
-    "failure_fp": "abcc30efeb9198d5"
+    "failure_fp": "69664393880f6cec"
   },
   {
     "key": "tests/math.test.js::math \u003e is skipped for now",
@@ -46,7 +46,7 @@
     "failed_attempts": 3,
     "duration_ms": 5,
     "message": "always broken\n\nError: always broken\n ❯ tests/math.test.js:24:11",
-    "failure_fp": "392975b8f2112cb6"
+    "failure_fp": "6d0c9991fb9b177d"
   },
   {
     "key": "tests/math.test.js::math \u003e add(1, 1) = 2",

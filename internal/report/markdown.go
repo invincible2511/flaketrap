@@ -100,7 +100,7 @@ func WriteRun(w io.Writer, format string, sum store.RunSummary, opt RunOptions) 
 const pendingNote = "The server has not scored this run yet, so states may be out of date."
 
 type runCounts struct {
-	failed, muted, broken, retried int
+	failed, muted, broken, newError, retried int
 }
 
 func countRun(sum store.RunSummary) runCounts {
@@ -114,8 +114,10 @@ func countRun(sum store.RunSummary) runCounts {
 		switch {
 		case t.Muted():
 			c.muted++
-		case t.Quarantined != "":
+		case t.BrokenAnywhere && t.Quarantined != "":
 			c.broken++
+		case t.NewError():
+			c.newError++
 		}
 	}
 	return c
@@ -129,8 +131,12 @@ func label(t store.RunTest) string {
 	switch {
 	case t.Muted():
 		return state + ", quarantined"
-	case t.Quarantined != "":
+	case t.BrokenAnywhere && t.Quarantined != "":
 		return state + ", quarantined but not muted"
+	case t.NewError():
+		return state + ", quarantined, but this error is new"
+	case t.Known:
+		return state + ", known flaky error"
 	}
 	return state
 }
@@ -197,13 +203,19 @@ func writeRunMarkdown(w io.Writer, sum store.RunSummary, opt RunOptions) error {
 	case c.failed > 0 && c.muted == c.failed:
 		fmt.Fprintf(&b, "**All %d failures are quarantined tests.**\n\n", c.failed)
 	case c.failed > 0:
-		fmt.Fprintf(&b, "**%d of %d failures are not quarantined.**\n\n", c.failed-c.muted, c.failed)
+		fmt.Fprintf(&b, "**%d of %d failures are not muted by quarantine.**\n\n", c.failed-c.muted, c.failed)
 	}
 	switch {
 	case c.broken == 1:
 		b.WriteString("1 quarantined test is now BROKEN, failing every attempt, so it is no longer muted. Fix it or delete it.\n\n")
 	case c.broken > 1:
 		fmt.Fprintf(&b, "%d quarantined tests are now BROKEN, failing every attempt, so they are no longer muted. Fix them or delete them.\n\n", c.broken)
+	}
+	switch {
+	case c.newError == 1:
+		b.WriteString("1 quarantined test failed with an error it never had before, so it is not muted. Check whether this change broke it.\n\n")
+	case c.newError > 1:
+		fmt.Fprintf(&b, "%d quarantined tests failed with errors they never had before, so they are not muted. Check whether this change broke them.\n\n", c.newError)
 	}
 	if len(sum.Tests) > 0 {
 		b.WriteString("| Result | Test | Variant | State | Failed attempts | Failure |\n")

@@ -107,7 +107,7 @@ func checkVerdict(sum store.RunSummary, exit *int) (title, note string, ok bool)
 	open := c.failed - c.muted
 	switch {
 	case open > 0:
-		title = fmt.Sprintf("%d of %d failures not quarantined", open, c.failed)
+		title = fmt.Sprintf("%d of %d failures not muted", open, c.failed)
 	case c.muted > 0:
 		title = fmt.Sprintf("Every failure is quarantined (%d)", c.muted)
 	case c.retried > 0:

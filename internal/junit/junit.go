@@ -6,13 +6,11 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,7 +42,9 @@ type Result struct {
 	FailedAttempts int     `json:"failed_attempts"`
 	DurationMS     int64   `json:"duration_ms"`
 	Message        string  `json:"message,omitempty"`
-	FailureFP      string  `json:"failure_fp,omitempty"`
+	// FailureFP holds the fingerprints of the errors of all failed attempts,
+	// see Fingerprints.
+	FailureFP string `json:"failure_fp,omitempty"`
 }
 
 // Limits bound the work done on one report.
@@ -93,6 +93,23 @@ const SuiteErrorName = "[suite error]"
 // maxRawMessage bounds failure text held in memory before redaction.
 const maxRawMessage = 64 << 10
 
+// boundedText keeps the start and the end of a text. The end matters because
+// Go reports put the error after everything that the test logged.
+type boundedText struct{ head, tail []byte }
+
+func (b *boundedText) write(s string) {
+	n := min(len(s), maxRawMessage/2-len(b.head))
+	b.head, s = append(b.head, s[:n]...), s[n:]
+	b.tail = append(b.tail, s[max(0, len(s)-maxRawMessage/2):]...)
+	if len(b.tail) > maxRawMessage {
+		b.tail = append(b.tail[:0], b.tail[len(b.tail)-maxRawMessage/2:]...)
+	}
+}
+
+func (b *boundedText) string() string {
+	return strings.TrimSpace(string(b.head) + string(b.tail[max(0, len(b.tail)-maxRawMessage/2):]))
+}
+
 type rawCase struct {
 	suite, hostname       string
 	classname, name, file string
@@ -100,7 +117,22 @@ type rawCase struct {
 	outcome               Outcome
 	failures              int
 	flaky, reruns         int
-	msg                   strings.Builder
+	// msg is the text of the first failure that has one.
+	msg string
+	fps []string
+	// text collects the failure that is being read.
+	text boundedText
+}
+
+func (c *rawCase) endFailure() {
+	raw := c.text.string()
+	c.text = boundedText{}
+	if c.msg == "" {
+		c.msg = raw
+	}
+	if fp := Fingerprint(raw); !slices.Contains(c.fps, fp) && len(c.fps) < maxFingerprints {
+		c.fps = append(c.fps, fp)
+	}
 }
 
 // Parse reads one JUnit XML document, optionally gzip-compressed. It never
@@ -240,6 +272,7 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 			stack = stack[:n-1]
 			if capture == n {
 				capture = 0
+				cur.endFailure()
 			}
 			switch name {
 			case "testsuite":
@@ -256,7 +289,8 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 						}
 						c := &rawCase{suite: su.name, hostname: su.hostname, classname: su.name, name: SuiteErrorName,
 							file: docFile, outcome: Failed, failures: 1}
-						c.msg.WriteString(fmt.Sprintf("suite %q reported %d errors or failures but no test case", su.name, su.declared))
+						c.text.write(fmt.Sprintf("suite %q reported %d errors or failures but no test case", su.name, su.declared))
+						c.endFailure()
 						cases = append(cases, c)
 					}
 				}
@@ -271,7 +305,7 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 				continue
 			}
 			if !insideOutput(stack[capture:]) {
-				appendBounded(&cur.msg, string(t))
+				cur.text.write(string(t))
 			}
 		}
 	}
@@ -300,11 +334,10 @@ func startInCase(c *rawCase, t xml.StartElement, depth int, capture *int) {
 	default:
 		failure = false
 	}
-	// Keep the first failure's text only; later attempts usually repeat it.
-	if failure && c.msg.Len() == 0 && *capture == 0 {
+	if failure && *capture == 0 {
 		*capture = depth
 		if m := attr(t, "message"); m != "" {
-			appendBounded(&c.msg, m+"\n")
+			c.text.write(m + "\n")
 		}
 	}
 }
@@ -318,15 +351,6 @@ func insideOutput(open []string) bool {
 		}
 	}
 	return false
-}
-
-func appendBounded(b *strings.Builder, s string) {
-	if room := maxRawMessage - b.Len(); room > 0 {
-		if len(s) > room {
-			s = s[:room]
-		}
-		b.WriteString(s)
-	}
 }
 
 func attr(t xml.StartElement, name string) string {
@@ -411,10 +435,10 @@ func fold(cases []*rawCase, hostIsVariant bool, opt Options) []Result {
 			r.Attempts = c.failures + c.reruns
 			r.FailedAttempts = r.Attempts
 		}
-		if raw := strings.TrimSpace(c.msg.String()); raw != "" {
-			r.Message = opt.Redactor.Clean(raw)
-			r.FailureFP = fingerprint(r.Message)
+		if c.msg != "" {
+			r.Message = opt.Redactor.Clean(c.msg)
 		}
+		r.FailureFP = joinFingerprints(c.fps)
 		all = append(all, r)
 	}
 	return Combine(all)
@@ -464,15 +488,7 @@ func merge(prev *Result, next Result) {
 		prev.File = next.File
 	}
 	if prev.Message == "" {
-		prev.Message, prev.FailureFP = next.Message, next.FailureFP
+		prev.Message = next.Message
 	}
-}
-
-var volatileRE = regexp.MustCompile(`0x[0-9a-fA-F]+|[0-9]+`)
-
-// fingerprint groups failures by message shape, ignoring numbers and
-// addresses that change between runs.
-func fingerprint(msg string) string {
-	sum := sha256.Sum256([]byte(volatileRE.ReplaceAllString(msg, "#")))
-	return hex.EncodeToString(sum[:8])
+	prev.FailureFP = joinFingerprints(append(Fingerprints(prev.FailureFP), Fingerprints(next.FailureFP)...))
 }

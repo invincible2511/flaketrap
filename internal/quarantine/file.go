@@ -40,6 +40,8 @@ type Entry struct {
 	Reason  string `yaml:"reason,omitempty"`
 	Owner   string `yaml:"owner,omitempty"`
 	Expires string `yaml:"expires,omitempty"`
+	// Known lists the errors that mode mute-known mutes.
+	Known []string `yaml:"known,omitempty,flow"`
 }
 
 // Active reports whether the entry still applies at now.
@@ -68,7 +70,7 @@ func FromEntries(suite string, entries []store.QuarantineEntry) File {
 			// server's expiry keeps the file from muting longer than it.
 			exp = e.ExpiresAt.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1).Format(dateLayout)
 		}
-		f.Tests = append(f.Tests, Entry{Key: e.Key, File: e.File, Mode: e.Mode, Reason: e.Reason, Owner: e.Owner, Expires: exp})
+		f.Tests = append(f.Tests, Entry{Key: e.Key, File: e.File, Mode: e.Mode, Reason: e.Reason, Owner: e.Owner, Expires: exp, Known: e.KnownFailures})
 	}
 	return f
 }
@@ -105,6 +107,9 @@ func Read(r io.Reader) (File, error) {
 	for i, e := range f.Tests {
 		if e.Key == "" {
 			return File{}, fmt.Errorf("quarantine: entry %d has no key", i+1)
+		}
+		if e.Mode != "" && !store.ValidMode(e.Mode) {
+			return File{}, fmt.Errorf("quarantine: entry %q: unknown mode %q", e.Key, e.Mode)
 		}
 		if e.Expires != "" {
 			if _, err := time.Parse(dateLayout, e.Expires); err != nil {

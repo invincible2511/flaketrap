@@ -110,7 +110,7 @@ func TestQuarantineLifecycle(t *testing.T) {
 	if len(list) != 2 || list[0].Key != "c::a" || list[1].Key != "c::c" {
 		t.Fatalf("expired entry listed or order wrong: %+v", list)
 	}
-	if list[0].Mode != ModeMute || list[0].Source != SourceManual || list[0].Reason != "flaky lock" || !list[0].Muted() {
+	if list[0].Mode != ModeMuteKnown || len(list[0].KnownFailures) != 1 || list[0].Source != SourceManual || list[0].Reason != "flaky lock" || !list[0].Muted() {
 		t.Fatalf("entry a = %+v", list[0])
 	}
 	if list[1].State != score.Broken || list[1].Muted() {

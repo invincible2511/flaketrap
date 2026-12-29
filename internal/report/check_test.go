@@ -47,7 +47,7 @@ func TestCheckRun(t *testing.T) {
 		r.Conclusion != "failure" || r.DetailsURL != "https://ft.example/runs/7" {
 		t.Errorf("request = %+v", r)
 	}
-	if r.Output.Title != "2 of 3 failures not quarantined" || strings.Contains(r.Output.Summary, "<!--") || !strings.Contains(r.Output.Summary, "pkg::TestBroken") {
+	if r.Output.Title != "2 of 3 failures not muted" || strings.Contains(r.Output.Summary, "<!--") || !strings.Contains(r.Output.Summary, "pkg::TestBroken") {
 		t.Errorf("output = %q\n%s", r.Output.Title, r.Output.Summary)
 	}
 	var got []string
@@ -82,11 +82,11 @@ func TestCheckRunVerdict(t *testing.T) {
 		{"clean", nil, nil, "success", "No test failed"},
 		{"retried", []store.RunTest{retried}, nil, "success", "No test failed, 1 passed on retry"},
 		{"muted", []store.RunTest{muted}, nil, "success", "Every failure is quarantined (1)"},
-		{"open", []store.RunTest{muted, open}, nil, "failure", "1 of 2 failures not quarantined"},
+		{"open", []store.RunTest{muted, open}, nil, "failure", "1 of 2 failures not muted"},
 		{"muted by run", []store.RunTest{muted}, code(0), "success", "Every failure is quarantined (1)"},
 		{"build error", nil, code(2), "failure", "Test command exited with status 2"},
 		{"crash after a muted failure", []store.RunTest{muted}, code(1), "failure", "Test command exited with status 1"},
-		{"step ignores failures", []store.RunTest{open}, code(0), "success", "1 of 1 failures not quarantined"},
+		{"step ignores failures", []store.RunTest{open}, code(0), "success", "1 of 1 failures not muted"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sum := store.RunSummary{Run: store.RunInfo{ID: 1, Suite: "s", SHA: "abc"}, Tests: c.tests}

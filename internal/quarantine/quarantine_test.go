@@ -2,6 +2,7 @@ package quarantine
 
 import (
 	"bytes"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -116,6 +117,7 @@ func TestFileRoundTrip(t *testing.T) {
 	exp := entry("c", "a", "a_test.go")
 	exp.ExpiresAt = time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
 	exp.Reason, exp.Owner = "4 mixed commits", "@db"
+	exp.Mode, exp.KnownFailures = store.ModeMuteKnown, []string{"1234567890123456", "12e4567890123456", "9683d81d20c784b8"}
 	f := FromEntries("api", []store.QuarantineEntry{exp, broken, other})
 	if len(f.Tests) != 1 {
 		t.Fatalf("tests = %+v, want BROKEN and other suites left out", f.Tests)
@@ -124,7 +126,7 @@ func TestFileRoundTrip(t *testing.T) {
 	if err := Write(&b, f); err != nil {
 		t.Fatal(err)
 	}
-	want := "version: 1\nsuite: api\ntests:\n  - key: c::a\n    file: a_test.go\n    mode: mute\n    reason: 4 mixed commits\n    owner: '@db'\n    expires: \"2026-12-28\"\n"
+	want := "version: 1\nsuite: api\ntests:\n  - key: c::a\n    file: a_test.go\n    mode: mute-known\n    reason: 4 mixed commits\n    owner: '@db'\n    expires: \"2026-12-28\"\n    known: [\"1234567890123456\", 12e4567890123456, 9683d81d20c784b8]\n"
 	if b.String() != want {
 		t.Fatalf("yaml =\n%s\nwant\n%s", b.String(), want)
 	}
@@ -132,7 +134,7 @@ func TestFileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Suite != "api" || len(got.Tests) != 1 || got.Tests[0] != f.Tests[0] {
+	if got.Suite != "api" || len(got.Tests) != 1 || !reflect.DeepEqual(got.Tests[0], f.Tests[0]) {
 		t.Fatalf("round trip = %+v", got)
 	}
 	e := got.Tests[0]

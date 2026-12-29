@@ -21,7 +21,7 @@
     "failed_attempts": 1,
     "duration_ms": 13,
     "message": "expected 4 to equal 5\nAssertionError: expected 4 to equal 5\n    at Context.eval (webpack://flaketrap-fixture-cypress/./cypress/e2e/math.cy.js:7:21)\n\n      + expected - actual\n\n      -4\n      +5",
-    "failure_fp": "93d76e3d396f1d6f"
+    "failure_fp": "99eacac0704aa496"
   },
   {
     "key": "cypress/e2e/math.cy.js::math fails once then passes",
@@ -45,7 +45,7 @@
     "failed_attempts": 1,
     "duration_ms": 4019,
     "message": "Timed out retrying after 4000ms: expected false to be true\nAssertionError: Timed out retrying after 4000ms: expected false to be true\n    at Context.eval (webpack://flaketrap-fixture-cypress/./cypress/e2e/math.cy.js:21:19)\n\n      + expected - actual:  failed to generate Mocha diff",
-    "failure_fp": "98baec00dbfe371f"
+    "failure_fp": "9683d81d20c784b8"
   },
   {
     "key": "cypress/e2e/math.cy.js::math add(1, 2) = 3",

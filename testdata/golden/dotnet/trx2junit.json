@@ -17,7 +17,7 @@
     "failed_attempts": 1,
     "duration_ms": 0,
     "message": "System.InvalidOperationException : connection pool exhausted\n   at Sample.Tests.CalculatorTests.ThrowsUnexpectedly() in /workspace/flaketrap/fixtures/dotnet/Sample.Tests/CalculatorTests.cs:line 28\n   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)\n   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)",
-    "failure_fp": "84b3cf045e86d998"
+    "failure_fp": "e2c434a502810980"
   },
   {
     "key": "Sample.Tests.CalculatorTests::NeedsDatabase",
@@ -55,7 +55,7 @@
     "failed_attempts": 1,
     "duration_ms": 31,
     "message": "Assert.Equal() Failure: Values differ\nExpected: 5\nActual:   4\n   at Sample.Tests.CalculatorTests.FailsWithMessage() in /workspace/flaketrap/fixtures/dotnet/Sample.Tests/CalculatorTests.cs:line 17\n   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)\n   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)",
-    "failure_fp": "a001cb814fe745c5"
+    "failure_fp": "79dfc62b56a7d8ee"
   },
   {
     "key": "Sample.Tests.CalculatorTests::Sums(a: 2, b: 3, expected: 5)",

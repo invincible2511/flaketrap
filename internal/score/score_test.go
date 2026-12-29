@@ -2,9 +2,11 @@ package score
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/rand"
 	"reflect"
+	"strconv"
 	"testing"
 	"testing/quick"
 	"time"
@@ -386,5 +388,42 @@ func TestPropertyOrderAndReuploadInvariant(t *testing.T) {
 	}
 	if err := quick.Check(f, &quick.Config{MaxCount: 2000}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFlakes(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	cfg := DefaultConfig()
+	at := func(id int, sha string, protected bool, failed, attempts int) Observation {
+		return Observation{RunID: strconv.Itoa(id), SHA: sha, Branch: "main", Protected: protected, Attempts: attempts, FailedAttempts: failed,
+			Time: now.Add(time.Duration(id-100) * time.Hour)}
+	}
+	var flips []Observation
+	for i := range 30 {
+		red := 0
+		if i%10 == 4 || i%10 == 5 {
+			red = 1
+		}
+		flips = append(flips, at(i, "c"+strconv.Itoa(i), true, red, 1))
+	}
+	flaky := &Status{State: Flaky}
+	for _, c := range []struct {
+		name string
+		prev *Status
+		obs  []Observation
+		want map[string]int
+	}{
+		{"passed again on the same commit", nil, []Observation{at(1, "a", false, 1, 1), at(2, "a", false, 0, 1), at(3, "b", false, 1, 1)}, map[string]int{"1": Proven}},
+		{"passed on retry", nil, []Observation{at(1, "a", false, 1, 2)}, map[string]int{"1": Proven}},
+		{"fixed by the next commit", nil, []Observation{at(1, "a", false, 1, 1), at(2, "b", false, 0, 1)}, nil},
+		{"broken and fixed on main", nil, []Observation{at(1, "a", true, 0, 1), at(2, "b", true, 1, 1), at(3, "c", true, 0, 1)}, nil},
+		{"runs without a commit", nil, []Observation{at(1, "", false, 1, 1), at(2, "", false, 0, 1), at(3, "", false, 1, 2)}, map[string]int{"3": Proven}},
+		{"still FLAKY from before", flaky, []Observation{at(1, "a", true, 1, 2), at(2, "b", true, 0, 1), at(3, "c", true, 1, 1)}, map[string]int{"1": Proven}},
+		{"flaky by flips", nil, append(flips, at(40, "pr", false, 1, 1)), map[string]int{"4": 1, "5": 1, "14": 2, "15": 2, "24": 3, "25": 3}},
+	} {
+		st := Evaluate(c.obs, c.prev, now, cfg)
+		if got := Flakes(c.obs, st, now, cfg); !maps.Equal(got, c.want) {
+			t.Errorf("%s: got %v, want %v (%+v)", c.name, got, c.want, st)
+		}
 	}
 }

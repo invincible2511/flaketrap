@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 
 const (
 	xmlFlakyFails = `<testsuite><testcase classname="pkg" name="TestOK"/><testcase classname="pkg" name="TestFlaky"><failure>lock timeout</failure></testcase></testsuite>`
+	xmlNewError   = `<testsuite><testcase classname="pkg" name="TestFlaky"><failure>nil pointer</failure></testcase></testsuite>`
 	xmlTwoFail    = `<testsuite><testcase classname="pkg" name="TestFlaky"><failure>x</failure></testcase><testcase classname="pkg" name="TestNew"><failure>y</failure></testcase></testsuite>`
 	xmlBrokenFail = `<testsuite><testcase classname="pkg" name="TestBroken"><failure>always</failure></testcase></testsuite>`
 	xmlAllPass    = `<testsuite><testcase classname="pkg" name="TestOK"/></testsuite>`
@@ -62,13 +63,14 @@ func newWrapperEnv(t *testing.T) *wrapperEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	now := time.Now().UTC()
+	now := start.AddDate(0, 0, 10) // runCLI's clock
 	for i := range 6 {
 		run := store.Run{Repo: "acme/api", Suite: "api", SHA: fmt.Sprintf("c%d", i), Branch: "main",
 			StartedAt: now.Add(time.Duration(i-10) * time.Hour), IdemKey: fmt.Sprintf("seed%d", i)}
 		if _, err := st.Ingest(ctx, run, []junit.Result{
 			{Key: "pkg::TestBroken", Classname: "pkg", Name: "TestBroken", Outcome: junit.Failed, Attempts: 1, FailedAttempts: 1},
-			{Key: "pkg::TestFlaky", Classname: "pkg", Name: "TestFlaky", Outcome: junit.Passed, Attempts: 1},
+			{Key: "pkg::TestFlaky", Classname: "pkg", Name: "TestFlaky", Outcome: junit.Passed, Attempts: 2, FailedAttempts: 1,
+				Message: "lock timeout", FailureFP: junit.Fingerprint("lock timeout")},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +83,7 @@ func newWrapperEnv(t *testing.T) *wrapperEnv {
 			t.Fatal(err)
 		}
 	}
-	srv, err := server.New(server.Config{Store: st})
+	srv, err := server.New(server.Config{Store: st, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +131,8 @@ func TestRunExitCodeMatrix(t *testing.T) {
 	}{
 		{"success passes through", 0, xmlAllPass, server, 0, ""},
 		{"quarantined failure is muted", 1, xmlFlakyFails, server, 0, "all 1 failing tests are quarantined (server)"},
-		{"unquarantined failure keeps status", 3, xmlTwoFail, server, 3, "1 of 2 failing tests are not quarantined"},
+		{"unquarantined failure keeps status", 3, xmlTwoFail, server, 3, "2 of 2 failing tests are not muted"},
+		{"new error of a quarantined test keeps status", 1, xmlNewError, server, 1, "pkg::TestFlaky (quarantined, but this error is new)"},
 		{"BROKEN is never muted", 1, xmlBrokenFail, server, 1, "pkg::TestBroken"},
 		{"no report keeps status", 2, "", server, 2, "no usable JUnit report"},
 		{"no failing case keeps status", 1, xmlAllPass, server, 1, "no test case did"},
@@ -169,6 +172,56 @@ func TestRunFallsBackToCommittedFile(t *testing.T) {
 	}
 	if r := e.wrap(1, xmlFlakyFails, "-quarantine", qfile); r.code != 1 {
 		t.Fatalf("expired entry muted: code %d\nstderr: %s", r.code, r.stderr)
+	}
+}
+
+// The exported file must decide like the server it came from.
+func TestExportedFileMutesOnlyKnownErrors(t *testing.T) {
+	e := newWrapperEnv(t)
+	qfile := filepath.Join(e.dir, "quarantine.yaml")
+	if r := runCLI(t, map[string]string{"FLAKETRAP_TOKEN": e.ingest}, "quarantine", "export", "-server", e.url, "-suite", "api", "-o", qfile); r.code != 0 {
+		t.Fatalf("export: %+v", r)
+	}
+	if r := e.wrap(1, xmlFlakyFails, "-quarantine", qfile); r.code != 0 {
+		t.Errorf("known error: %+v", r)
+	}
+	if r := e.wrap(1, xmlNewError, "-quarantine", qfile); r.code != 1 || !strings.Contains(r.stderr, "this error is new") {
+		t.Errorf("new error: %+v", r)
+	}
+}
+
+// The test passed on this commit before, so the upload itself proves the new
+// error flaky. The build must still fail, and the report must say why.
+func TestRunDoesNotLearnFromItself(t *testing.T) {
+	e := newWrapperEnv(t)
+	idFile := filepath.Join(e.dir, "run-id")
+	args := []string{"-server", e.url, "-ingest", "-sha", "same", "-run-id-file", idFile}
+	if r := e.wrap(0, `<testsuite><testcase classname="pkg" name="TestFlaky"/></testsuite>`, args...); r.code != 0 {
+		t.Fatalf("pass: %+v", r)
+	}
+	if r := e.wrap(1, xmlNewError, append(args, "-attempt", "2")...); r.code != 1 || !strings.Contains(r.stderr, "this error is new") {
+		t.Errorf("first time: %+v", r)
+	}
+	md := runCLI(t, map[string]string{"FLAKETRAP_TOKEN": e.ingest}, "report", "-server", e.url, "-run-file", idFile, "-format", "markdown")
+	if !strings.Contains(md.stdout, "quarantined, but this error is new") {
+		t.Errorf("report: %+v", md)
+	}
+	if r := e.wrap(1, xmlNewError, append(args, "-attempt", "3")...); r.code != 0 {
+		t.Errorf("second time: %+v", r)
+	}
+}
+
+func TestQuarantineAddWarnsWithoutARecordedFailure(t *testing.T) {
+	db := testdb.New(t)
+	if r := runCLI(t, nil, "ingest", "-db", db, "-suite", "e2e", "-sha", "c1", filepath.Join(e2eDir, "clean.xml")); r.code != 0 {
+		t.Fatalf("ingest: %+v", r)
+	}
+	add := []string{"quarantine", "add", "-db", db, "-suite", "e2e", "-key", "example.com/e2e::TestFlaky"}
+	if r := runCLI(t, nil, add...); r.code != 0 || !strings.Contains(r.stderr, "nothing is muted yet") {
+		t.Errorf("add: %+v", r)
+	}
+	if r := runCLI(t, nil, append(add, "-mode", "mute")...); r.code != 0 || r.stderr != "" {
+		t.Errorf("add -mode mute: %+v", r)
 	}
 }
 

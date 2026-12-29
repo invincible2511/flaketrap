@@ -38,6 +38,7 @@ Check these in order:
 
 - **Another test failed too**, and that one is not quarantined.
 - **The test is BROKEN.** It fails every time, so it is not muted.
+- **The error is new.** The log says "quarantined, but this error is new". See [known and new errors](/flaketrap/tasks/quarantine/#known-and-new-errors).
 - **The build crashed** or did not compile.
 - **The tests did not run inside `flaketrap run`.** Uploading afterwards cannot change the result of an earlier step.
 - **The report was not found.** Check the `-junit` pattern, and put it in quotes so that your shell does not expand it.

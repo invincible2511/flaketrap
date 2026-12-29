@@ -277,13 +277,20 @@ func findTest(ctx context.Context, q queryer, ref TestRef) (int64, error) {
 	return 0, fmt.Errorf("store: test %q exists in suite %q of more than one repository; name the repository", ref.Key, ref.Suite)
 }
 
-// Quarantine modes and sources.
+// Quarantine modes and sources. ModeMuteKnown is the default: it lets a
+// failure with a new error break the build, because that may be a real bug.
 const (
-	ModeMute     = "mute"
-	ModeSkip     = "skip"
-	SourceManual = "manual"
-	SourceAuto   = "auto"
+	ModeMuteKnown = "mute-known"
+	ModeMute      = "mute"
+	ModeSkip      = "skip"
+	SourceManual  = "manual"
+	SourceAuto    = "auto"
 )
+
+// ValidMode reports whether mode is a quarantine mode.
+func ValidMode(mode string) bool {
+	return mode == ModeMuteKnown || mode == ModeMute || mode == ModeSkip
+}
 
 // QuarantineEntry is a quarantined test with its identity and the worst
 // current state across its variants.
@@ -302,10 +309,14 @@ type QuarantineEntry struct {
 	CreatedAt time.Time   `json:"created_at"`
 	ExpiresAt time.Time   `json:"expires_at,omitzero"`
 	State     score.State `json:"state,omitempty"`
+	// KnownFailures are the fingerprints of the errors that ModeMuteKnown
+	// mutes. The other modes leave it empty.
+	KnownFailures []string `json:"known_failures,omitempty"`
 }
 
-// Muted reports whether failures of the test may be ignored. A BROKEN test
-// is never muted: it fails every time, so muting it would hide a real bug.
+// Muted reports whether failures of the test may be ignored at all. A BROKEN
+// test is never muted: it fails every time, so muting it would hide a real
+// bug.
 func (q QuarantineEntry) Muted() bool { return q.State != score.Broken }
 
 // QuarantineRequest adds or updates one quarantine entry.
@@ -323,9 +334,9 @@ type QuarantineRequest struct {
 // an audit event.
 func (s *Store) Quarantine(ctx context.Context, req QuarantineRequest, now time.Time) error {
 	if req.Mode == "" {
-		req.Mode = ModeMute
+		req.Mode = ModeMuteKnown
 	}
-	if req.Mode != ModeMute && req.Mode != ModeSkip {
+	if !ValidMode(req.Mode) {
 		return fmt.Errorf("store: unknown quarantine mode %q", req.Mode)
 	}
 	if req.Source == "" {
@@ -335,6 +346,18 @@ func (s *Store) Quarantine(ctx context.Context, req QuarantineRequest, now time.
 		id, err := findTest(ctx, tx, req.TestRef)
 		if err != nil {
 			return err
+		}
+		// Changing the owner of an entry must not accept an error that
+		// arrived since it was made.
+		var accepted bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM quarantine WHERE test_id = ? AND mode = ?
+			AND (expires_at IS NULL OR expires_at > ?))`, id, ModeMuteKnown, now.UnixMilli()).Scan(&accepted); err != nil {
+			return fmt.Errorf("store: quarantine: %w", err)
+		}
+		if req.Mode == ModeMuteKnown && !accepted {
+			if err := learnRecorded(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		_, err = quarantineTx(ctx, tx, id, req, now)
 		return err
@@ -454,7 +477,10 @@ func (s *Store) QuarantineList(ctx context.Context, f QuarantineFilter, now time
 		e.State = score.State(state)
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list quarantine: %w", err)
+	}
+	return out, s.fillKnown(ctx, out)
 }
 
 // AutoQuarantineConfig bounds automatic quarantine.
@@ -539,7 +565,7 @@ func (s *Store) AutoQuarantine(ctx context.Context, cfg AutoQuarantineConfig, no
 				continue
 			}
 			for _, id := range candidates {
-				req := QuarantineRequest{Mode: ModeMute, Source: SourceAuto, Reason: "FLAKY", Actor: "auto",
+				req := QuarantineRequest{Mode: ModeMuteKnown, Source: SourceAuto, Reason: "FLAKY", Actor: "auto",
 					ExpiresAt: now.Add(cfg.For)}
 				added, err := quarantineTx(ctx, tx, id, req, now)
 				if err != nil {

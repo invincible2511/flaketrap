@@ -99,7 +99,7 @@ func TestRunMarkdown(t *testing.T) {
 		"<!-- flaketrap suite=api variant=linux -->\n",
 		"### flaketrap: <code>api</code> (<code>linux</code>)",
 		"[Run 7](https://ft.example/runs/7): 50 tests, 3 failed at <code>01234567</code>.",
-		"**2 of 3 failures are not quarantined.**",
+		"**2 of 3 failures are not muted by quarantine.**",
 		"1 quarantined test is now BROKEN",
 		"| failed | [<code>pkg::TestMuted</code>](https://ft.example/tests/1) |  | FLAKY, quarantined | 2/2 | <code>lock timeout</code> |",
 		"BROKEN, quarantined but not muted",

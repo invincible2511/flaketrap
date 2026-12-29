@@ -36,8 +36,12 @@ func (d *database) QueryRow(query string, args ...any) *sql.Row {
 }
 
 func res(key string, out junit.Outcome, attempts, failed int, msg string) junit.Result {
-	return junit.Result{Key: "c::" + key, Classname: "c", Name: key, Outcome: out,
+	r := junit.Result{Key: "c::" + key, Classname: "c", Name: key, Outcome: out,
 		Attempts: attempts, FailedAttempts: failed, Message: msg}
+	if failed > 0 {
+		r.FailureFP = junit.Fingerprint(msg)
+	}
+	return r
 }
 
 func run(i int, sha string) Run {

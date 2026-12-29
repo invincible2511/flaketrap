@@ -16,7 +16,7 @@ import (
 // anyway, and leaving it out lets a server run on the new database already.
 var copyTables = []string{
 	"repos", "suites", "runs", "tests", "results", "test_status", "quarantine",
-	"failure_samples", "audit_events", "tokens", "sessions", "notifications_sent",
+	"failure_samples", "known_failures", "audit_events", "tokens", "sessions", "notifications_sent",
 	"pending_runs", "over_limit_suites",
 }
 

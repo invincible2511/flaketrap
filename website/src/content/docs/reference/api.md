@@ -75,11 +75,11 @@ All parameters are optional. `limit` is 500 by default and 5,000 at most. The wo
 ```sh
 curl -X POST -H "Authorization: Bearer $FLAKETRAP_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"repo":"acme/api","suite":"api","key":"example.com/api/store::TestLock","mode":"mute","reason":"lock race","owner":"@storage","expires_at":"2027-01-31T00:00:00Z"}' \
+  -d '{"repo":"acme/api","suite":"api","key":"example.com/api/store::TestLock","mode":"mute-known","reason":"lock race","owner":"@storage","expires_at":"2027-01-31T00:00:00Z"}' \
   https://flaketrap.example.com/api/v1/quarantine
 ```
 
-Only `suite` and `key` are required. Without `expires_at` the entry does not expire. To take a test out:
+Only `suite` and `key` are required. The [mode](/flaketrap/tasks/quarantine/#modes) is `mute-known` unless you set it. Without `expires_at` the entry does not expire. To take a test out:
 
 ```sh
 curl -X DELETE -G -H "Authorization: Bearer $FLAKETRAP_TOKEN" \

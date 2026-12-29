@@ -30,7 +30,7 @@ flaketrap quarantine export -suite api -format go-skip
 
 The page of each [test runner](/flaketrap/runners/other/) shows how to use the output.
 
-Add `-all` to include tests that are quarantined in mute mode. BROKEN tests are never exported.
+Add `-all` to include tests that are quarantined in the other modes. BROKEN tests are never exported.
 
 :::caution
 A skipped test produces no results, so flaketrap cannot see that it recovered. After 14 days it becomes INACTIVE. Prefer the default mode when you can.

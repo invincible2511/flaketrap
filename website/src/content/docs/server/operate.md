@@ -32,6 +32,8 @@ docker start flaketrap
 
 To go back, restore the backup and start the old version.
 
+Use the same version of the server and the command. A command older than 0.0.4 mutes every failure of a quarantined test, also in the mode [`mute-known`](/flaketrap/tasks/quarantine/#modes).
+
 Versions before 1.0 may still change commands and the API. The notes say when they do.
 
 ## Monitor

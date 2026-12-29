@@ -16,7 +16,7 @@
   <tr>
     <td>{{if eq .Outcome "failed"}}<span class="badge state-broken">failed</span>{{else}}<span class="badge state-flaky">passed on retry</span>{{end}}</td>
     <td>{{if .State}}<span class="badge {{stateClass .State}}">{{.State}}</span>{{else}}-{{end}}</td>
-    <td>{{if .Muted}}muted{{else if .Quarantined}}not muted (BROKEN){{else}}-{{end}}</td>
+    <td>{{if .Muted}}muted{{else if and .Quarantined .BrokenAnywhere}}not muted (BROKEN){{else if .NewError}}<strong>not muted (new error)</strong>{{else if .Known}}no, but a known error{{else}}-{{end}}</td>
     <td class="key"><a href="/tests/{{.TestID}}">{{.Key}}</a></td>
     <td>{{or .Variant "-"}}</td>
     <td class="num">{{.FailedAttempts}}/{{.Attempts}}</td>

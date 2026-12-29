@@ -22,7 +22,7 @@ There are good tools in this field. This page should help you pick, also when th
 
 - test names and failure messages must stay on your own servers,
 - you use several languages or CI systems and want one place for all,
-- you want quarantine that really changes the result of the build,
+- you want quarantine that really changes the result of the build, but lets a new error through,
 - you prefer one small program over a platform.
 
 ## Choose something else when

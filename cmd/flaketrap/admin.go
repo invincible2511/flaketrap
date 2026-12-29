@@ -205,12 +205,18 @@ func (a *app) quarantineCmd(ctx context.Context, args []string) error {
 	}
 	sub, rest := args[0], args[1:]
 	fs := a.newFlagSet("quarantine "+sub, `quarantine list [-suite NAME]
-       flaketrap quarantine add -suite NAME -key KEY [-mode mute|skip] [-reason TEXT] [-owner WHO] [-days N]
+       flaketrap quarantine add -suite NAME -key KEY [-mode mute-known|mute|skip] [-reason TEXT] [-owner WHO] [-days N]
        flaketrap quarantine rm -suite NAME -key KEY
        flaketrap quarantine export -suite NAME [-format yaml|go-skip|pytest|jest|vitest|playwright|surefire|gradle|dotnet|rspec] [-o FILE]
 
 Manages quarantine in a local database, or on a server with -server (add
 and rm need an admin token). KEY is the test key that report prints.
+
+-mode mute-known, the default, mutes only errors the test is known for: those
+on record when you quarantine it, and those it later fails with on a commit
+where it also passes. A new error breaks the build. -mode mute mutes every
+failure. -mode skip does too, and lists the test in the skip formats.
+
 export -format yaml writes the file "flaketrap run" reads when the server
 is unreachable; commit it as .flaketrap/quarantine.yaml. The other formats
 print skip arguments for that runner, for tests quarantined with -mode
@@ -222,13 +228,13 @@ skip (or every muted test with -all). BROKEN tests are never exported.`)
 		repo    = fs.String("repo", "", "repository `owner/name`, when a suite name exists in several")
 		suite   = fs.String("suite", "", "suite `name`")
 		key     = fs.String("key", "", "test `key`")
-		mode    = fs.String("mode", store.ModeMute, "`mode`: mute keeps running the test, skip is for export")
+		mode    = fs.String("mode", store.ModeMuteKnown, "`mode`: mute-known, mute or skip")
 		reason  = fs.String("reason", "", "why the test is quarantined")
 		owner   = fs.String("owner", "", "who will fix it, for example @team")
 		days    = fs.Int("days", 28, "quarantine for this many `days`; 0 means no expiry")
 		format  = fs.String("format", "yaml", "export `format`")
 		out     = fs.String("o", "", "write the export to this `file` instead of stdout")
-		all     = fs.Bool("all", false, "export: include mute-mode tests in skip formats")
+		all     = fs.Bool("all", false, "export: include tests of the other modes in skip formats")
 		expired = fs.Bool("expired", false, "list: include expired entries")
 	)
 	if isHelp(sub) {
@@ -267,8 +273,8 @@ skip (or every muted test with -all). BROKEN tests are never exported.`)
 		if ref.Suite == "" || ref.Key == "" {
 			return usagef("quarantine add: -suite and -key are required")
 		}
-		if *mode != store.ModeMute && *mode != store.ModeSkip {
-			return usagef("quarantine add: -mode must be mute or skip")
+		if !store.ValidMode(*mode) {
+			return usagef("quarantine add: -mode must be mute-known, mute or skip")
 		}
 		if *days < 0 {
 			return usagef("quarantine add: -days must not be negative")
@@ -281,6 +287,18 @@ skip (or every muted test with -all). BROKEN tests are never exported.`)
 			return err
 		}
 		fmt.Fprintf(a.stdout, "quarantined %s (%s)\n", ref.Key, *mode)
+		if *mode != store.ModeMuteKnown {
+			return nil
+		}
+		entries, err := q.list(ctx, *repo, *suite, false)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.Key == ref.Key && len(e.KnownFailures) == 0 {
+				fmt.Fprintln(a.stderr, "flaketrap: no failure of this test is on record, so nothing is muted yet; -mode mute mutes every failure")
+			}
+		}
 	case "rm":
 		if ref.Suite == "" || ref.Key == "" {
 			return usagef("quarantine rm: -suite and -key are required")
