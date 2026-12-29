@@ -28,9 +28,13 @@ type pgTest struct {
 // statements. It changes rows that parallel uploads of the same suite also
 // change only at the end, and in a fixed order, so that uploads hardly wait
 // for each other.
-func insertResultsPostgres(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result) error {
+func insertResultsPostgres(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, now time.Time) error {
 	touched, err := appendResults(ctx, tx, suiteID, runID, run, results)
 	if err != nil {
+		return err
+	}
+	// Before touchTests, because other uploads wait for all that comes after.
+	if err := markMuted(ctx, tx, runID, now); err != nil {
 		return err
 	}
 	return touchTests(ctx, tx, run, touched)
@@ -44,8 +48,8 @@ type touched struct {
 	failed map[int64]bool
 }
 
-// appendResults only adds rows: tests that are new, results and failure
-// samples.
+// appendResults only adds rows: tests that are new, results, failures and
+// failure samples.
 func appendResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result) (touched, error) {
 	var none touched
 	hashes := make([]string, len(results))
@@ -98,7 +102,29 @@ func appendResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 		}
 	}
 
-	rows = slices.DeleteFunc(rows, func(r row) bool { return r.FailedAttempts == 0 || r.Message == "" })
+	rows = slices.DeleteFunc(rows, func(r row) bool { return r.FailedAttempts == 0 })
+	for batch := range slices.Chunk(rows, pgBatch) {
+		var (
+			testIDs          []int64
+			variants, prints []string
+			red              []bool
+			lost             []float64
+		)
+		for _, r := range batch {
+			testIDs = append(testIDs, r.id)
+			variants = append(variants, JoinVariant(run.Variant, r.Variant))
+			red = append(red, r.Outcome == junit.Failed)
+			lost = append(lost, lostMS(r.Result))
+			prints = append(prints, r.FailureFP)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO failures (run_id, muted, test_id, variant, red, lost_ms, failure_fp)
+			SELECT ?, FALSE, u.* FROM unnest(?::bigint[], ?::text[], ?::boolean[], ?::float8[], ?::text[]) AS u`,
+			runID, testIDs, variants, red, lost, prints); err != nil {
+			return none, fmt.Errorf("insert failures: %w", err)
+		}
+	}
+
+	rows = slices.DeleteFunc(rows, func(r row) bool { return r.Message == "" })
 	started := run.StartedAt.UnixMilli()
 	// Messages are up to 4 KB, so these batches are smaller.
 	for batch := range slices.Chunk(rows, pgBatch/4) {

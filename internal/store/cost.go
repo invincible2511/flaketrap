@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/score"
 )
 
@@ -55,18 +56,12 @@ const (
 	causeBroken = "broken"
 )
 
-// addFailures copies the failures of a run to their own table and records which
-// of them quarantine mutes at time now.
-func addFailures(ctx context.Context, tx *transaction, runID int64, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO failures (run_id, test_id, variant, red, lost_ms, failure_fp, muted)
-		SELECT run_id, test_id, variant, outcome = 'failed',
-			1.0 * duration_ms * failed_attempts / CASE WHEN attempts > failed_attempts THEN attempts ELSE failed_attempts END, failure_fp, FALSE
-		FROM results WHERE run_id = ? AND failed_attempts > 0`, runID); err != nil {
-		return fmt.Errorf("insert failures: %w", err)
-	}
-	return markMuted(ctx, tx, runID, now)
+// lostMS is the time of the failed attempts.
+func lostMS(r junit.Result) float64 {
+	return float64(r.DurationMS) * float64(r.FailedAttempts) / float64(max(r.Attempts, r.FailedAttempts))
 }
 
+// markMuted records which failures of a run quarantine mutes at time now.
 func markMuted(ctx context.Context, tx *transaction, runID int64, now time.Time) error {
 	rows, err := tx.QueryContext(ctx, `SELECT r.test_id, r.variant, r.failure_fp, q.mode
 		FROM failures r JOIN tests t ON t.id = r.test_id JOIN quarantine q ON q.test_id = r.test_id

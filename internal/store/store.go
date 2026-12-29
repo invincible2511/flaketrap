@@ -340,10 +340,7 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		if tx.postgres {
 			insert = insertResultsPostgres
 		}
-		if err := insert(ctx, tx, suiteID, res.RunID, run, results); err != nil {
-			return err
-		}
-		return addFailures(ctx, tx, res.RunID, time.UnixMilli(now))
+		return insert(ctx, tx, suiteID, res.RunID, run, results, time.UnixMilli(now))
 	})
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("store: ingest: %w", err)
@@ -380,7 +377,7 @@ func ensureRow(ctx context.Context, tx *transaction, find, insert string, args .
 	return id, err
 }
 
-func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result) error {
+func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, now time.Time) error {
 	upsertTest, err := tx.PrepareContext(ctx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen, owner)
 		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(?9, ''))
 		ON CONFLICT (suite_id, key_hash) DO UPDATE SET
@@ -400,6 +397,12 @@ func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 		return fmt.Errorf("prepare result insert: %w", err)
 	}
 	defer insertResult.Close()
+	insertFailure, err := tx.PrepareContext(ctx, `INSERT INTO failures (run_id, test_id, variant, red, muted, lost_ms, failure_fp)
+		VALUES (?, ?, ?, ?, FALSE, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare failure insert: %w", err)
+	}
+	defer insertFailure.Close()
 	insertSample, err := tx.PrepareContext(ctx, `INSERT INTO failure_samples (test_id, run_id, created_at, failure_fp, message)
 		VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
@@ -425,6 +428,11 @@ func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 			r.Attempts, r.FailedAttempts, r.DurationMS, r.FailureFP); err != nil {
 			return fmt.Errorf("insert result %q: %w", r.Key, err)
 		}
+		if r.FailedAttempts > 0 {
+			if _, err := insertFailure.ExecContext(ctx, runID, testID, variant, r.Outcome == junit.Failed, lostMS(r), r.FailureFP); err != nil {
+				return fmt.Errorf("insert failure %q: %w", r.Key, err)
+			}
+		}
 		if r.FailedAttempts > 0 && r.Message != "" {
 			if _, err := insertSample.ExecContext(ctx, testID, runID, started, r.FailureFP, r.Message); err != nil {
 				return fmt.Errorf("insert failure sample: %w", err)
@@ -434,7 +442,7 @@ func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 			}
 		}
 	}
-	return nil
+	return markMuted(ctx, tx, runID, now)
 }
 
 // maxName bounds names. PostgreSQL refuses index entries above 2.7 KB, and
