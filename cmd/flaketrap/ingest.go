@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/api"
@@ -108,9 +111,10 @@ type stored struct {
 // there; otherwise results, already parsed by the caller, go to the local
 // database.
 func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, rep reports) (stored, error) {
+	tree := gitTree(ctx, m.ci.SHA)
 	if *f.server != "" {
 		res, err := a.client(*f.server, *f.token).Upload(ctx, api.UploadMeta{
-			Repo: m.ci.Repo, Suite: *f.suite, Variant: *f.variant, SHA: m.ci.SHA, Branch: m.ci.Branch, PR: m.ci.PR,
+			Repo: m.ci.Repo, Suite: *f.suite, Variant: *f.variant, SHA: m.ci.SHA, Tree: tree, Branch: m.ci.Branch, PR: m.ci.PR,
 			RunID: m.ci.RunID, Job: m.ci.Job, Attempt: m.ci.Attempt, StartedAt: m.started, CommitTime: m.committed,
 			Cancelled: *f.cancelled,
 		}, rep.files, rep.reruns...)
@@ -139,7 +143,7 @@ func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, rep re
 	}
 	defer st.Close()
 	res, err := st.Ingest(ctx, store.Run{
-		Repo: m.ci.Repo, Suite: *f.suite, SHA: m.ci.SHA, Branch: m.ci.Branch, PR: m.ci.PR,
+		Repo: m.ci.Repo, Suite: *f.suite, SHA: m.ci.SHA, Tree: tree, Branch: m.ci.Branch, PR: m.ci.PR,
 		CIRunID: m.ci.RunID, CIJob: m.ci.Job, CIAttempt: m.ci.Attempt, Variant: *f.variant,
 		StartedAt: m.started, CommitTime: m.committed, Cancelled: *f.cancelled, IdemKey: key,
 	}, rep.results)
@@ -147,6 +151,35 @@ func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, rep re
 		return stored{}, err
 	}
 	return stored{res.RunID, res.Duplicate, len(files), rep.skipped, res.Total, res.Failed, res.InfraExcluded}, nil
+}
+
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// gitTree returns the tree of commit sha, or "" if the current directory is
+// not a clone that has it. It asks for sha instead of HEAD, because the
+// directory can belong to other code than the reports.
+func gitTree(ctx context.Context, sha string) string {
+	if !commitID.MatchString(sha) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// In container jobs the checkout often belongs to another user, which git
+	// refuses. This command only reads one object, so that is safe here.
+	cmd := exec.CommandContext(ctx, "git", "-c", "safe.directory=*", "cat-file", "commit", sha)
+	// A partial clone would download the commit.
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	tree, ok := strings.CutPrefix(line, "tree ")
+	if !ok || !api.ValidTree(tree) {
+		return ""
+	}
+	return tree
 }
 
 func (a *app) reportStored(f *uploadFlags, s stored) error {

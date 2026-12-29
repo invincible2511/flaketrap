@@ -79,7 +79,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 ## 5. Data model
 
 **Tables:**
-- `runs(id, suite_id, sha, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed, infra_excluded, idem_key UNIQUE)`
+- `runs(id, suite_id, sha, tree, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed, infra_excluded, idem_key UNIQUE)`
 - `tests(id, suite_id, key_hash UNIQUE, classname, name, file, first_seen, last_seen)`
 - `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp)`
 - `test_status(test_id, variant, state, score, mixed_commits, flips, since)`
@@ -112,7 +112,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 
 Scores are computed per test and variant over a 14-day window. Each observation is weighted by `w = 2^(-age/7d)`.
 
-- **Mixed commit:** a SHA with at least one failed and one passed attempt, within or across runs (Google's definition [2], Trunk's pass-on-retry [4]); counts on all branches.
+- **Mixed commit:** a SHA, or SHAs with the same git tree, with at least one failed and one passed attempt, within or across runs (Google's definition [2], Trunk's pass-on-retry [4]); counts on all branches.
 - **Flip:** on protected branches only, a pass/fail change between consecutive runs ordered by commit time, or by run time when any run on that branch has no commit time. This follows Apple's flipRate [18]. Protected branches default to `main` and `master` and are set with `-protected`.
 - **Score:** take `p = k/n`, where `k` is the weighted count of mixed commits plus flips and `n` is the weighted count of commits observed. The score is the Wilson lower bound, `(p + z²/2n - z*sqrt(p(1-p)/n + z²/4n²)) / (1 + z²/n)` with `z = 1.96`. Rank by score x runs it turned red.
 
@@ -126,7 +126,7 @@ Scores are computed per test and variant over a 14-day window. Each observation 
 | NEW | Fewer than 5 runs. Reported, not classified |
 | INACTIVE | No runs in the 14-day window: the test was deleted, renamed or always skipped. Overrides every other state, so a FLAKY or BROKEN test that stops running ages out instead of staying flagged forever |
 
-**Keeping broken tests out of FLAKY:** PR branches count only same-SHA evidence (fix-across-commits is not a flake); uploads with 80%+ failures among 10+ tests are `infra_excluded` [4], also when the tests passed on a retry; cancelled runs are ignored; single-variant flakes get a variant-scoped status.
+**Keeping broken tests out of FLAKY:** PR branches count only same-code evidence (same SHA or same git tree) (fix-across-commits is not a flake); uploads with 80%+ failures among 10+ tests are `infra_excluded` [4], also when the tests passed on a retry; cancelled runs are ignored; single-variant flakes get a variant-scoped status.
 
 **Reruns:** off by default. With `run -rerun`, the failed tests that quarantine does not mute run again through the runner's own selection arguments.
 - The run is green only when each of them is in a new report as passed. A crash, a missing report or a package that does not build keeps the first status. Above 20 failures nothing runs again.
@@ -260,6 +260,7 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 8. Quarantine mutes known errors only, by default: hiding a real bug is worse than one more red build, and a rerun on the same commit teaches flaketrap the new error.
 9. Reruns select tests with the runner's own arguments and a command that the user writes: a general rerun of the whole command would cost a full run, and guessing the command would break on every custom setup.
 10. Quarantine ends by itself once a test is stable: the state is measured anyway, and people rarely come back to remove an entry.
+11. The git tree identifies the code, not the commit: squash and rebase merges give the same files a new SHA. The command asks git for the tree of the stated commit, never of HEAD, because the directory can belong to other code than the reports. It is optional, and one upload in the scoring window that knows the tree is enough for all uploads of that commit in the suite. Commits with one tree are merged only when they failed and passed together but none of them did alone, so a tree adds evidence and never removes any.
 
 ## 12. Workflow
 

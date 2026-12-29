@@ -1,0 +1,78 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
+
+func TestIngestReadsTheTreeOfTheCommit(t *testing.T) {
+	dir := t.TempDir()
+	repo, db := filepath.Join(dir, "repo"), filepath.Join(dir, "ft.db")
+	git := func(args ...string) string {
+		t.Helper()
+		args = append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)
+		out, err := exec.Command("git", args...).CombinedOutput()
+		if err != nil {
+			t.Skipf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	base := git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "change")
+	change, tree := git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
+	git("reset", "-q", "--soft", base)
+	git("commit", "-q", "-m", "squashed")
+	squashed := git("rev-parse", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "later")
+	if change == squashed {
+		t.Fatal("the squashed commit is not a new one")
+	}
+
+	xml := filepath.Join(dir, "r.xml")
+	if err := os.WriteFile(xml, []byte(`<testsuite><testcase classname="p" name="TestA"/></testsuite>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	for _, sha := range []string{change, squashed, strings.Repeat("0", 40), "--help", "HEAD"} {
+		if r := runCLI(t, nil, "ingest", "-db", db, "-suite", "api", "-sha="+sha, xml); r.code != exitOK {
+			t.Fatalf("ingest %s: %+v", sha, r)
+		}
+	}
+	conn, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var got string
+	if err := conn.QueryRow(`SELECT group_concat(tree, ',') FROM (SELECT tree FROM runs ORDER BY id)`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := tree + "," + tree + ",,,"; got != want {
+		t.Errorf("trees = %q, want %q", got, want)
+	}
+
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	if got := gitTree(context.Background(), change); got != tree {
+		t.Errorf("tree %q in a checkout of another user, want %q", got, tree)
+	}
+	t.Chdir(dir)
+	if got := gitTree(context.Background(), change); got != "" {
+		t.Errorf("tree %q outside the repository", got)
+	}
+}

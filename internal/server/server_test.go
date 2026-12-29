@@ -205,6 +205,7 @@ func TestUploadRejects(t *testing.T) {
 		{"no suite", `{}`, [][]byte{[]byte(reportXML)}, "", http.StatusBadRequest},
 		{"bad meta", `{`, [][]byte{[]byte(reportXML)}, "", http.StatusBadRequest},
 		{"no reports", `{"suite":"api"}`, nil, "", http.StatusBadRequest},
+		{"tree of a failed git command", `{"suite":"api","tree":"^{tree}"}`, [][]byte{[]byte(reportXML)}, "", http.StatusBadRequest},
 		{"unparseable", `{"suite":"api"}`, [][]byte{[]byte("not xml")}, "", http.StatusBadRequest},
 		{"too large compressed", `{"suite":"api"}`, [][]byte{big}, "", http.StatusRequestEntityTooLarge},
 		{"too large decompressed", `{"suite":"api"}`, [][]byte{gz(big)}, "", http.StatusRequestEntityTooLarge},
@@ -552,5 +553,24 @@ func TestUploadReruns(t *testing.T) {
 	}
 	if resp, body := upload([2]string{"rerun-1", suite(failed)}); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("only a rerun: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestUploadsWithOneTreeAreOneCommit(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, nil)
+	for i, body := range []string{`<failure message="boom"/>`, ``} {
+		file := writeReport(t, `<testsuite name="s"><testcase classname="pkg" name="TestA">`+body+`</testcase></testsuite>`)
+		meta := api.UploadMeta{Suite: "api", SHA: "sha" + itoa(int64(i)), Tree: strings.Repeat("a", 40), Branch: "main", StartedAt: now.Add(-time.Hour)}
+		if _, err := e.client(e.ingest).Upload(ctx, meta, []string{file}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.srv.scorePending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.st.Statuses(ctx, store.Filter{})
+	if err != nil || len(rows) != 1 || rows[0].Commits != 1 || rows[0].MixedCommits != 1 {
+		t.Fatalf("statuses = %+v, %v; want one mixed commit", rows, err)
 	}
 }

@@ -9,6 +9,10 @@ flaketrap looks at the last 14 days of each test. Newer results count more: the 
 
 **Mixed commit.** One commit on which the test both failed and passed, in one run or in several. The code was the same, so the test is unreliable. This counts on every branch, pull requests included.
 
+Commits with exactly the same files are the same code. So if a test failed in a pull request and passes after you squash or rebase it, that is a mixed commit too. This works when nothing else was merged in between, because otherwise the files differ. `flaketrap run` and `flaketrap ingest` read this from git (the tree of the commit). They need the `git` command and must run inside the checkout. Without that, flaketrap compares commits by their SHA alone.
+
+A test that checks the commit itself, such as its message, can look flaky because of this: a new message does not change the files. Keep such checks out of the uploaded reports.
+
 **Flip.** The result changed between two runs in a row on a protected branch (`main` and `master`, or what you set with `-protected`). Flips on pull requests do not count, because there a change of result usually comes from a change of code.
 
 ## States

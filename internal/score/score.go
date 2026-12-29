@@ -3,7 +3,9 @@
 package score
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -25,6 +27,9 @@ const (
 type Observation struct {
 	RunID string
 	SHA   string
+	// Tree is the git tree of SHA, if known. A squashed or rebased commit with
+	// the same files has the same tree, so it is the same code.
+	Tree string
 	// Branch orders flips; flips are only counted within one branch.
 	Branch string
 	// Protected is true for runs on a protected branch (not a PR). Only
@@ -44,6 +49,9 @@ type Observation struct {
 // red reports whether the test failed on every attempt, which is what
 // turns a build red.
 func (o Observation) red() bool { return o.Attempts > 0 && o.FailedAttempts >= o.Attempts }
+
+// code identifies the code under test, or is "" if nothing is known about it.
+func (o Observation) code() string { return cmp.Or(o.Tree, o.SHA) }
 
 // Config holds the thresholds from the design. Use DefaultConfig.
 type Config struct {
@@ -133,6 +141,49 @@ func clamp01(x float64) float64 {
 	return x
 }
 
+// commit sums up the runs of one commit.
+type commit struct {
+	code             string
+	attempts, failed int
+	w                float64
+	latest           time.Time
+}
+
+func (c *commit) mixed() bool { return c.failed > 0 && c.failed < c.attempts }
+
+// mergeSameCode turns commits with the same code into one if only together
+// they failed and passed. Otherwise they stay apart, so that knowing the tree
+// never takes evidence away.
+func mergeSameCode(commits map[string]*commit, keys []string) []*commit {
+	groups := map[string][]*commit{}
+	var codes []string
+	for _, key := range keys {
+		c := commits[key]
+		if groups[c.code] == nil {
+			codes = append(codes, c.code)
+		}
+		groups[c.code] = append(groups[c.code], c)
+	}
+	var out []*commit
+	for _, code := range codes {
+		group := groups[code]
+		all := &commit{code: code}
+		for _, c := range group {
+			all.attempts += c.attempts
+			all.failed += c.failed
+			all.w = math.Max(all.w, c.w)
+			if c.latest.After(all.latest) {
+				all.latest = c.latest
+			}
+		}
+		if all.mixed() && !slices.ContainsFunc(group, (*commit).mixed) {
+			group = []*commit{all}
+		}
+		out = append(out, group...)
+	}
+	return out
+}
+
 // Evaluate classifies one test and variant. prev is the stored status, or
 // nil for a test never evaluated; it provides hysteresis for FLAKY.
 // Evaluate does not modify obs and its result does not depend on the order
@@ -157,11 +208,6 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 
 	// Mixed commits: a SHA with at least one failed and one passed attempt,
 	// within or across runs, on any branch.
-	type commit struct {
-		attempts, failed int
-		w                float64
-		latest           time.Time
-	}
 	commits := map[string]*commit{}
 	var commitKeys []string
 	for _, o := range runs {
@@ -169,13 +215,10 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 		if o.red() {
 			st.RedRuns++
 		}
-		key := o.SHA
-		if key == "" {
-			key = "run:" + o.RunID
-		}
+		key := cmp.Or(o.SHA, o.Tree, "run:"+o.RunID)
 		c := commits[key]
 		if c == nil {
-			c = &commit{}
+			c = &commit{code: cmp.Or(o.code(), key)}
 			commits[key] = c
 			commitKeys = append(commitKeys, key)
 		}
@@ -187,11 +230,10 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 		}
 	}
 	var nW, kW float64
-	for _, key := range commitKeys {
-		c := commits[key]
+	for _, c := range mergeSameCode(commits, commitKeys) {
 		st.Commits++
 		nW += c.w
-		if c.failed > 0 && c.failed < c.attempts {
+		if c.mixed() {
 			st.MixedCommits++
 			kW += c.w
 			note(c.latest)
@@ -298,8 +340,8 @@ func Flakes(obs []Observation, st Status, now time.Time, cfg Config) map[string]
 	passed := map[string]bool{}
 	byBranch := map[string][]Observation{}
 	for _, o := range runs {
-		if o.SHA != "" && o.FailedAttempts < o.Attempts {
-			passed[o.SHA] = true
+		if o.code() != "" && o.FailedAttempts < o.Attempts {
+			passed[o.code()] = true
 		}
 		if o.Protected && st.byFlips {
 			byBranch[o.Branch] = append(byBranch[o.Branch], o)
@@ -320,7 +362,7 @@ func Flakes(obs []Observation, st Status, now time.Time, cfg Config) map[string]
 		}
 	}
 	for _, o := range runs {
-		if o.FailedAttempts > 0 && (!o.red() || passed[o.SHA]) {
+		if o.FailedAttempts > 0 && (!o.red() || passed[o.code()]) {
 			out[o.RunID] = Proven
 		}
 	}

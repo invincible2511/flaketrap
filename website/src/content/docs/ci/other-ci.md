@@ -19,7 +19,7 @@ flaketrap run -suite api -junit 'reports/*.xml' -ingest \
 
 | Flag | Why it matters |
 |---|---|
-| `-sha` | **Most important.** Lets flaketrap see that one commit both failed and passed. |
+| `-sha` | **Most important.** Lets flaketrap see that one commit both failed and passed. Run flaketrap inside the checkout, so that it also [recognises the same code](/flaketrap/reference/how-scoring-works/#evidence) after a squash or rebase. |
 | `-branch` | Runs on `main` and `master` also count pass and fail flips. |
 | `-repo` | Needed when one server holds several repositories. |
 | `-pr` | Marks pull request runs. Use `0` for branch builds; an empty value is an error. |

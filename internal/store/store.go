@@ -3,6 +3,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -209,14 +210,16 @@ func (s *Store) tryTx(ctx context.Context, fn func(*transaction) error) error {
 type Run struct {
 	Repo, Suite string
 	SHA, Branch string
-	PR          int
-	CIRunID     string
-	CIJob       string
-	CIAttempt   int
-	Variant     string
-	StartedAt   time.Time
-	CommitTime  time.Time
-	Cancelled   bool
+	// Tree is the git tree of SHA, if known.
+	Tree       string
+	PR         int
+	CIRunID    string
+	CIJob      string
+	CIAttempt  int
+	Variant    string
+	StartedAt  time.Time
+	CommitTime time.Time
+	Cancelled  bool
 	// IdemKey makes ingest idempotent: a second upload with the same key
 	// is ignored.
 	IdemKey string
@@ -273,11 +276,11 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 			commit = run.CommitTime.UnixMilli()
 		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO runs
-			(suite_id, sha, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed,
+			(suite_id, sha, tree, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed,
 			 infra_excluded, cancelled, started_at, commit_time, created_at, idem_key)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (idem_key) DO NOTHING RETURNING id`,
-			suiteID, run.SHA, run.Branch, run.PR, run.CIRunID, run.CIJob, run.CIAttempt, run.Variant,
+			suiteID, run.SHA, run.Tree, run.Branch, run.PR, run.CIRunID, run.CIJob, run.CIAttempt, run.Variant,
 			res.Total, res.Failed, res.InfraExcluded, run.Cancelled, started, commit, now, run.IdemKey,
 		).Scan(&res.RunID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -396,7 +399,7 @@ const maxName = 1000
 // CheckNames returns an error when a name in run is too long to store.
 func CheckNames(run Run) error {
 	for _, n := range [][2]string{
-		{"repository", run.Repo}, {"suite", run.Suite}, {"commit", run.SHA}, {"variant", run.Variant},
+		{"repository", run.Repo}, {"suite", run.Suite}, {"commit", run.SHA}, {"tree", run.Tree}, {"variant", run.Variant},
 		{"branch", run.Branch}, {"CI run", run.CIRunID}, {"CI job", run.CIJob},
 	} {
 		if len(n[1]) > maxName {
@@ -657,21 +660,29 @@ func (s *Store) runsBetween(ctx context.Context, from, to time.Time, protected P
 		where, args = ` AND suite_id IN (SELECT suite_id FROM runs WHERE id `+in+`)`, append(args, ids...)
 	}
 	// Older versions stored branches of any length.
-	rows, err := s.db.QueryContext(ctx, `SELECT id, sha, substr(branch, 1, ?), pr, started_at, commit_time, infra_excluded, cancelled
+	rows, err := s.db.QueryContext(ctx, `SELECT id, suite_id, sha, tree, substr(branch, 1, ?), pr, started_at, commit_time, infra_excluded, cancelled
 		FROM runs WHERE started_at >= ? AND started_at <= ?`+where, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: runs to score: %w", err)
 	}
 	defer rows.Close()
 	runs, first := map[int64]score.Observation{}, int64(math.MaxInt64)
+	// Not every upload of a commit knows its tree. Suites are kept apart, so
+	// that an upload cannot change what a commit of another repository means.
+	type commitOf struct {
+		suite int64
+		sha   string
+	}
+	commits, trees := map[int64]commitOf{}, map[commitOf]string{}
 	for rows.Next() {
 		var (
 			o           score.Observation
 			id, started int64
 			pr          int
 			commit      sql.NullInt64
+			c           commitOf
 		)
-		if err := rows.Scan(&id, &o.SHA, &o.Branch, &pr, &started, &commit, &o.InfraExcluded, &o.Cancelled); err != nil {
+		if err := rows.Scan(&id, &c.suite, &o.SHA, &o.Tree, &o.Branch, &pr, &started, &commit, &o.InfraExcluded, &o.Cancelled); err != nil {
 			return nil, 0, fmt.Errorf("store: scan run to score: %w", err)
 		}
 		o.RunID = strconv.FormatInt(id, 10)
@@ -681,6 +692,15 @@ func (s *Store) runsBetween(ctx context.Context, from, to time.Time, protected P
 			o.CommitTime = time.UnixMilli(commit.Int64).UTC()
 		}
 		runs[id], first = o, min(first, id)
+		c.sha = o.SHA
+		if commits[id] = c; o.Tree != "" && o.SHA != "" {
+			trees[c] = o.Tree
+		}
+	}
+	for id, c := range commits {
+		o := runs[id]
+		o.Tree = cmp.Or(o.Tree, trees[c])
+		runs[id] = o
 	}
 	return runs, first, rows.Err()
 }

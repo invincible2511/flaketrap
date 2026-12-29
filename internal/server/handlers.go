@@ -181,10 +181,13 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 		return out, http.StatusBadRequest, errors.New("meta: suite is required")
 	}
 	if err := store.CheckNames(store.Run{
-		Repo: meta.Repo, Suite: meta.Suite, SHA: meta.SHA, Variant: meta.Variant,
+		Repo: meta.Repo, Suite: meta.Suite, SHA: meta.SHA, Tree: meta.Tree, Variant: meta.Variant,
 		Branch: meta.Branch, CIRunID: meta.RunID, CIJob: meta.Job,
 	}); err != nil {
 		return out, http.StatusBadRequest, fmt.Errorf("meta: %w", err)
+	}
+	if meta.Tree != "" && !api.ValidTree(meta.Tree) {
+		return out, http.StatusBadRequest, errors.New("meta: tree must be the full git tree ID")
 	}
 	if first == 0 {
 		return out, http.StatusBadRequest, errors.New("no report files")
@@ -214,7 +217,7 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 		return out, http.StatusBadRequest, errors.New("meta: started_at is older than the retention period")
 	}
 	res, err := s.st.Ingest(r.Context(), store.Run{
-		Repo: meta.Repo, Suite: meta.Suite, SHA: meta.SHA, Branch: meta.Branch, PR: meta.PR,
+		Repo: meta.Repo, Suite: meta.Suite, SHA: meta.SHA, Tree: meta.Tree, Branch: meta.Branch, PR: meta.PR,
 		CIRunID: meta.RunID, CIJob: meta.Job, CIAttempt: meta.Attempt, Variant: meta.Variant,
 		StartedAt: meta.StartedAt.UTC(), CommitTime: meta.CommitTime, Cancelled: meta.Cancelled,
 		IdemKey: api.IdemKey(meta, sums),

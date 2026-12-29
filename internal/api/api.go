@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,10 +40,12 @@ const MaxReruns = 10
 
 // UploadMeta describes the CI run an upload came from.
 type UploadMeta struct {
-	Repo       string    `json:"repo,omitempty"`
-	Suite      string    `json:"suite"`
-	Variant    string    `json:"variant,omitempty"`
-	SHA        string    `json:"sha,omitempty"`
+	Repo    string `json:"repo,omitempty"`
+	Suite   string `json:"suite"`
+	Variant string `json:"variant,omitempty"`
+	SHA     string `json:"sha,omitempty"`
+	// Tree is the git tree of SHA. Commits with the same files share it.
+	Tree       string    `json:"tree,omitempty"`
 	Branch     string    `json:"branch,omitempty"`
 	PR         int       `json:"pr,omitempty"`
 	RunID      string    `json:"run_id,omitempty"`
@@ -52,6 +55,12 @@ type UploadMeta struct {
 	CommitTime time.Time `json:"commit_time,omitzero"`
 	Cancelled  bool      `json:"cancelled,omitempty"`
 }
+
+var treeID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// ValidTree reports whether s is a full git object ID. A wrong tree that many
+// commits share would make them look like one.
+func ValidTree(s string) bool { return treeID.MatchString(s) }
 
 // IdemKey identifies one upload: its CI coordinates plus the SHA-256 of
 // every report. The contents are always part of it because a CI job name is
