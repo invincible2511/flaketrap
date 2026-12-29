@@ -10,7 +10,7 @@ This guide starts a server, sends it one test run and opens the web UI. You need
 ```sh
 docker run -d --name flaketrap -p 8080:8080 \
   -v flaketrap:/home/nonroot \
-  ghcr.io/invincible2511/flaketrap:0.0.3
+  ghcr.io/invincible2511/flaketrap:0.0.4
 ```
 
 The database lives in the `flaketrap` volume, so it survives restarts and upgrades.
