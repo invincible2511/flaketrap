@@ -134,7 +134,7 @@ jobs:
             echo '<testsuite><testcase classname="pkg" name="TestNew"><failure>timeout</failure></testcase></testsuite>' >out/r.xml
             exit 1
           rerun-command: |
-            test "$*" = '-run ^TestNew$ pkg' || exit 3
+            test "$*" = '-count=1 -run ^TestNew$ pkg' || exit 3
             echo '<testsuite><testcase classname="pkg" name="TestNew"/></testsuite>' >out/r.xml
           rerun-format: go
       - name: the rerun turned the build green

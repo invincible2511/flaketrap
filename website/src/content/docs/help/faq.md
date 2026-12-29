@@ -27,10 +27,11 @@ Only if you ask it to. With `-rerun` it [runs the failed tests again](/flaketrap
 
 ## Can quarantine hide a real bug?
 
-It is built to avoid that. Only errors a test is [known for](/flaketrap/tasks/quarantine/#known-and-new-errors) are muted, so a new error breaks the build. The server never mutes a test that fails every time (BROKEN), a failed build without a failing test stays failed, and entries expire after 28 days unless you choose otherwise. Three cases remain:
+It is built to avoid that. Only errors a test is [known for](/flaketrap/tasks/quarantine/#known-and-new-errors) are muted, so a new error breaks the build. The server never mutes a test that fails every time (BROKEN), a failed build without a failing test stays failed, and entries expire after 28 days unless you choose otherwise. Four cases remain:
 
 - **A test that is flaky because of a real bug**, such as a race condition. That is why every entry can have an owner, and why quarantine should be short.
 - **A build error next to quarantined failures.** flaketrap sees only what the reports contain. If one module does not compile and writes no report, while the only failing tests elsewhere are quarantined, the build passes. Compile in a separate step before the tests to rule this out.
+- **Tests that never ran.** A quarantined Go test that panics ends the tests after it, and Playwright leaves out tests that depend on a failed one. With [reruns](/flaketrap/tasks/rerun/) turned on, flaketrap runs those tests before it lets the build pass.
 - **An old quarantine file.** The committed file knows only which tests were BROKEN and which errors were known when you exported it. Refresh it from time to time.
 
 ## Do I need a server?

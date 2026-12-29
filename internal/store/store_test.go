@@ -150,6 +150,13 @@ func TestIngestMarksInfraFailures(t *testing.T) {
 	if !got.InfraExcluded {
 		t.Fatalf("got %+v, want infra excluded", got)
 	}
+	// The outage was over when the tests ran again.
+	for i := range rs {
+		rs[i].Outcome, rs[i].Attempts = junit.Passed, 2
+	}
+	if got, err = s.Ingest(context.Background(), run(2, "t"), rs); err != nil || !got.InfraExcluded || got.Failed != 0 {
+		t.Fatalf("after a rerun: %+v, %v; want infra excluded", got, err)
+	}
 }
 
 func TestFailureSamplesAreCapped(t *testing.T) {

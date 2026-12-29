@@ -64,7 +64,7 @@ case $runner in
     ;;
   dotnet)
     dotnet build Sample.Tests
-    test='dotnet test Sample.Tests --no-build --logger "junit;LogFilePath='$PWD'/reports/report.xml"'
+    test='dotnet test Sample.Tests --no-build --logger "junit;LogFilePath='$PWD'/reports/{assembly}.xml;MethodFormat=Class"'
     check 'reports/*.xml' "$test" "$test \"\$@\""
     ;;
   rspec)

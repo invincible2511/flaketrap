@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 		if os.Getenv("FT_HELPER_ENVCHECK") != "" && (os.Getenv("FLAKETRAP_TOKEN") != "" || os.Getenv("GH_TOKEN") != "" || os.Getenv("FLAKETRAP_DB") != "") {
 			os.Exit(42)
 		}
+		if p := os.Getenv("FT_HELPER_REPORT2"); p != "" {
+			_ = os.WriteFile(p, []byte(os.Getenv("FT_HELPER_XML2")), 0o644)
+		}
 		if p := os.Getenv("FT_HELPER_REPORT"); p != "" {
 			if err := os.WriteFile(p, []byte(os.Getenv("FT_HELPER_XML")), 0o644); err != nil {
 				os.Exit(99)

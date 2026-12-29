@@ -17,7 +17,8 @@ var SelectFormats = []string{"go", "pytest", "jest", "vitest", "playwright", "su
 
 // Select returns the arguments that make a runner run the given tests, and
 // the tests that cannot be selected. The arguments may select more than was
-// asked for, such as a whole class, but never less.
+// asked for, such as a whole class, but never less. After a Go test that
+// crashed they select its whole package, because other tests did not run.
 func Select(format string, tests []junit.Result) (args []string, left []junit.Result, err error) {
 	if !slices.Contains(SelectFormats, format) {
 		return nil, nil, fmt.Errorf("quarantine: unknown rerun format %q (want one of %s)", format, strings.Join(SelectFormats, ", "))
@@ -35,11 +36,18 @@ func Select(format string, tests []junit.Result) (args []string, left []junit.Re
 	}
 	switch format {
 	case "go":
-		args = selectGo(entries)
+		// A cached result is not a rerun.
+		args = []string{"-count=1"}
+		if !slices.ContainsFunc(tests, func(t junit.Result) bool { return t.Crashed }) {
+			args = append(args, "-run", goTops(entries))
+		}
+		args = append(args, unique(entries, func(e store.QuarantineEntry) string { return e.Classname })...)
 	case "pytest":
 		args = pytestIDs(entries)
 	case "jest":
-		args = append([]string{"--testNamePattern=^" + jsNames(entries, false) + "$"}, jestFiles(entries)...)
+		// Without the files of the tests: jest-junit leaves out a file that
+		// does not load, so Jest has to stumble over it again.
+		args = []string{"--testNamePattern=^" + jsNames(entries, false) + "$"}
 	case "vitest":
 		args = append([]string{"--testNamePattern=^" + jsNames(entries, true) + "$"}, vitestFiles(entries)...)
 	case "playwright":
@@ -47,6 +55,7 @@ func Select(format string, tests []junit.Result) (args []string, left []junit.Re
 	case "surefire":
 		args = []string{"-Dtest=" + strings.Join(javaSelectors(entries, "#"), ",")}
 	case "gradle":
+		args = []string{"--rerun"} // not from the build cache
 		for _, s := range javaSelectors(entries, ".") {
 			args = append(args, "--tests", s)
 		}
@@ -100,30 +109,20 @@ func allFiles(entries []store.QuarantineEntry) []string {
 	return files
 }
 
-// selectGo runs whole top-level tests: a pattern with subtests would also
+// goTops matches whole top-level tests: a pattern with subtests would also
 // have to fit every other test in it.
-func selectGo(entries []store.QuarantineEntry) []string {
+func goTops(entries []store.QuarantineEntry) string {
 	var tops []string
 	for _, n := range unique(entries, func(e store.QuarantineEntry) string { top, _, _ := strings.Cut(e.Name, "/"); return top }) {
 		tops = append(tops, "^"+regexp.QuoteMeta(n)+"$")
 	}
-	return append([]string{"-run", goAlt(tops)}, unique(entries, func(e store.QuarantineEntry) string { return e.Classname })...)
-}
-
-// jestFiles limits the run to the files of the tests. Jest matches them as
-// patterns against absolute paths.
-func jestFiles(entries []store.QuarantineEntry) []string {
-	files := allFiles(entries)
-	for i, f := range files {
-		files[i] = regexp.QuoteMeta(f)
-	}
-	return files
+	return goAlt(tops)
 }
 
 var jsFile = regexp.MustCompile(`^\.[cm]?[jt]sx?$`)
 
-// vitestFiles does the same for Vitest, which writes the file as the
-// classname unless it is configured to write something else.
+// vitestFiles limits the run to the files of the tests. Vitest writes them as
+// the classname unless it is configured to write something else.
 func vitestFiles(entries []store.QuarantineEntry) []string {
 	files := unique(entries, func(e store.QuarantineEntry) string { return e.Classname })
 	if slices.ContainsFunc(files, func(f string) bool { return !jsFile.MatchString(path.Ext(f)) }) {

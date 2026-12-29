@@ -101,7 +101,7 @@ curl -H "Authorization: Bearer $FLAKETRAP_TOKEN" \
   https://flaketrap.example.com/api/v1/uploads
 ```
 
-If you ran the failed tests again, send those reports as `rerun-1`, the ones of a second rerun as `rerun-2`, up to `rerun-10`. They count only for tests that failed before, and a test that passes then is stored as passed on retry.
+If you ran the failed tests again, send those reports as `rerun-1`, the ones of a second rerun as `rerun-2`, up to `rerun-10`. A test that failed before and passes then is stored as passed on retry, and a new failure counts as a failure.
 
 `suite` is required. `meta` can also have `variant`, `pr`, `job`, `attempt`, `started_at`, `commit_time` and `cancelled`. The answer is 202:
 

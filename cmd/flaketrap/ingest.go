@@ -117,6 +117,9 @@ func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, rep re
 		if err != nil {
 			return stored{}, fmt.Errorf("upload: %w", err)
 		}
+		if len(rep.reruns) > 0 && res.Files <= len(rep.files) {
+			a.log.Warn("the server is too old to record reruns; it shows these tests as failed until you upgrade it")
+		}
 		return stored{res.RunID, res.Duplicate, res.Files, res.Skipped, res.Total, res.Failed, res.InfraExcluded}, nil
 	}
 	files := slices.Concat(append([][]string{rep.files}, rep.reruns...)...)

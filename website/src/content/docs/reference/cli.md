@@ -25,7 +25,7 @@ or no server is set, from the committed -quarantine file. With neither,
 the original status stands. Reports are uploaded when -ingest is set.
 
 With -rerun, the failed tests that quarantine does not mute run again, and
-run exits 0 when each of them passes. A test that passes this way is still
+run exits 0 when each of them passes and nothing new fails. A test that passes this way is still
 recorded as flaky. For example:
 
   flaketrap run -suite api -junit 'reports/*.xml' -ingest \

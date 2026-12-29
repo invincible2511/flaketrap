@@ -40,7 +40,7 @@ or no server is set, from the committed -quarantine file. With neither,
 the original status stands. Reports are uploaded when -ingest is set.
 
 With -rerun, the failed tests that quarantine does not mute run again, and
-run exits 0 when each of them passes. A test that passes this way is still
+run exits 0 when each of them passes and nothing new fails. A test that passes this way is still
 recorded as flaky. For example:
 
   flaketrap run -suite api -junit 'reports/*.xml' -ingest \
@@ -80,7 +80,7 @@ recorded as flaky. For example:
 	defer rep.cleanUp()
 	var perr error
 	rep.files, rep.results, rep.skipped, perr = a.freshReports(*junitGlob, before, m.opt, true)
-	firstFailed := countFailed(rep.results)
+	firstFailed := failedTests(rep.results)
 	var (
 		rules  map[string]muteRule
 		source string
@@ -118,17 +118,21 @@ recorded as flaky. For example:
 	if perr != nil {
 		return keep("no usable JUnit report (" + perr.Error() + ")")
 	}
-	if firstFailed == 0 {
+	if len(firstFailed) == 0 {
 		return keep("the command failed but no test case did (build error or crash?)")
 	}
+	strict := *again.command != ""
 	var failing []junit.Result
+	passed := 0
 	for _, r := range rep.results {
-		if r.Outcome == junit.Failed {
+		if r.Outcome == junit.Failed || strict && r.NotRun {
 			failing = append(failing, r)
+		} else if r.Outcome == junit.Passed && firstFailed[testVariant{r.Key, r.Variant}] {
+			passed++
 		}
 	}
-	if n := firstFailed - len(failing); n > 0 {
-		fmt.Fprintf(a.stderr, "flaketrap: %d of %d failed tests passed when run again\n", n, firstFailed)
+	if len(rep.reruns) > 0 {
+		fmt.Fprintf(a.stderr, "flaketrap: %d of %d failed tests passed when run again\n", passed, len(firstFailed))
 	}
 	if len(failing) == 0 {
 		fmt.Fprintf(a.stderr, "flaketrap: exiting 0 instead of %d\n", code)
@@ -148,11 +152,12 @@ recorded as flaky. For example:
 	}
 	var open []string
 	for _, r := range failing {
-		switch rule, ok := rules[r.Key]; {
-		case !ok:
+		switch why := unresolved(r, rules, strict); why {
+		case "":
+		case "failed":
 			open = append(open, r.Key)
-		case !rule.covers(r):
-			open = append(open, r.Key+" (quarantined, but this error is new)")
+		default:
+			open = append(open, r.Key+" ("+why+")")
 		}
 	}
 	if len(open) > 0 {
@@ -170,14 +175,16 @@ recorded as flaky. For example:
 	return nil
 }
 
-func countFailed(results []junit.Result) int {
-	n := 0
+type testVariant struct{ key, variant string }
+
+func failedTests(results []junit.Result) map[testVariant]bool {
+	out := map[testVariant]bool{}
 	for _, r := range results {
 		if r.Outcome == junit.Failed {
-			n++
+			out[testVariant{r.Key, r.Variant}] = true
 		}
 	}
-	return n
+	return out
 }
 
 // exec runs the command with this process's standard streams and returns

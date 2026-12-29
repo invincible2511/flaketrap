@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,6 +46,12 @@ type Result struct {
 	// FailureFP holds the fingerprints of the errors of all failed attempts,
 	// see Fingerprints.
 	FailureFP string `json:"failure_fp,omitempty"`
+	// NotRun marks a skipped test that should have run: Playwright gives up
+	// on tests that depend on a failed one.
+	NotRun bool `json:"-"`
+	// Crashed marks a failed Go test that ended the test process, so the
+	// tests after it did not run and may be missing.
+	Crashed bool `json:"-"`
 }
 
 // Limits bound the work done on one report.
@@ -117,6 +124,9 @@ type rawCase struct {
 	outcome               Outcome
 	failures              int
 	flaky, reruns         int
+	// skipReason is set when the report says that the test itself, not a
+	// failure elsewhere, caused the skip.
+	skipReason, crashed bool
 	// msg is the text of the first failure that has one.
 	msg string
 	fps []string
@@ -127,12 +137,26 @@ type rawCase struct {
 func (c *rawCase) endFailure() {
 	raw := c.text.string()
 	c.text = boundedText{}
+	c.crashed = goCrashed(raw)
 	if c.msg == "" {
 		c.msg = raw
 	}
 	if fp := Fingerprint(raw); !slices.Contains(c.fps, fp) && len(c.fps) < maxFingerprints {
 		c.fps = append(c.fps, fp)
 	}
+}
+
+var (
+	goPanic = regexp.MustCompile(`(?m)^(panic|fatal error): `)
+	goRun   = regexp.MustCompile(`(?m)^=== RUN `)
+)
+
+// goCrashed reports whether the text of a failed Go test shows that the test
+// process ended before the test did.
+func goCrashed(raw string) bool {
+	return strings.HasPrefix(raw, "No test result found") || // go-junit-report
+		goRun.MatchString(raw) && !strings.Contains(raw, "--- FAIL: ") || // gotestsum, for example after os.Exit
+		goPanic.MatchString(raw) && strings.Contains(raw, "\ngoroutine ")
 }
 
 // Parse reads one JUnit XML document, optionally gzip-compressed. It never
@@ -193,6 +217,9 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 		name, hostname string
 		// declared errors and failures, and test cases seen inside
 		declared, cases int
+		// first is the index of the first case of this suite.
+		first   int
+		crashed bool
 	}
 	var (
 		suites []suite
@@ -234,7 +261,7 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 			case name == "testsuite":
 				errs, _ := strconv.Atoi(strings.TrimSpace(attr(t, "errors")))
 				fails, _ := strconv.Atoi(strings.TrimSpace(attr(t, "failures")))
-				suites = append(suites, suite{name: attr(t, "name"), hostname: attr(t, "hostname"), declared: errs + fails})
+				suites = append(suites, suite{name: attr(t, "name"), hostname: attr(t, "hostname"), declared: errs + fails, first: len(cases)})
 				// mocha-junit-reporter puts the spec file only on the
 				// "Root Suite" element that precedes the real suites.
 				if docFile == "" {
@@ -279,6 +306,11 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 				if len(suites) > 0 {
 					su := suites[len(suites)-1]
 					suites = suites[:len(suites)-1]
+					if su.crashed {
+						for _, c := range cases[su.first:] {
+							c.crashed = c.crashed || c.outcome == Failed
+						}
+					}
 					// A suite that failed before running anything, such as a
 					// spec file that does not import, reports errors but has
 					// no test case. Keep it as a failure so it is never
@@ -301,6 +333,11 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 				}
 			}
 		case xml.CharData:
+			if cur == nil && len(suites) > 0 && stack[len(stack)-1] == "system-out" {
+				// go-junit-report puts a panic here, not into the test.
+				su := &suites[len(suites)-1]
+				su.crashed = su.crashed || goPanic.Match(t) && bytes.Contains(t, []byte("\ngoroutine "))
+			}
 			if cur == nil || capture == 0 {
 				continue
 			}
@@ -325,6 +362,11 @@ func startInCase(c *rawCase, t xml.StartElement, depth int, capture *int) {
 	case "skipped":
 		if c.outcome != Failed {
 			c.outcome = Skipped
+		}
+		failure = false
+	case "property":
+		if n := attr(t, "name"); n == "skip" || n == "fixme" {
+			c.skipReason = true
 		}
 		failure = false
 	case "flakyFailure", "flakyError":
@@ -427,7 +469,9 @@ func fold(cases []*rawCase, hostIsVariant bool, opt Options) []Result {
 		r.Key = identity.Key(cn, n, r.IdentityFile)
 		if hostIsVariant {
 			r.Variant = c.hostname
+			r.NotRun = c.outcome == Skipped && !c.skipReason
 		}
+		r.Crashed = c.outcome == Failed && c.crashed
 		switch c.outcome {
 		case Passed:
 			r.Attempts, r.FailedAttempts = 1+c.flaky, c.flaky
@@ -469,17 +513,17 @@ func Combine(rs []Result) []Result {
 }
 
 // Rerun adds the results of running failed tests again to those of the first
-// run. Only tests that failed count: a runner may have to run others along
-// with them. Both arguments are combined, see Combine.
+// run. A runner may have to run other tests along with them: a pass of a test
+// that passed before adds nothing, but a failure counts, and so does a test
+// that the first run did not get to. Both arguments are combined, see
+// Combine.
 func Rerun(first, again []Result) []Result {
 	type name struct{ classname, name, variant string }
-	failed := map[name][]int{}
+	index := map[name][]int{}
 	out := slices.Clone(first)
 	for i, r := range out {
-		if r.Outcome == Failed {
-			n := name{r.Classname, r.Name, r.Variant}
-			failed[n] = append(failed[n], i)
-		}
+		n := name{r.Classname, r.Name, r.Variant}
+		index[n] = append(index[n], i)
 	}
 	for _, r := range again {
 		if r.Outcome == Skipped {
@@ -488,13 +532,18 @@ func Rerun(first, again []Result) []Result {
 		// Not by key: whether the file is part of it depends on the other
 		// tests in the report.
 		var match []int
-		for _, i := range failed[name{r.Classname, r.Name, r.Variant}] {
+		for _, i := range index[name{r.Classname, r.Name, r.Variant}] {
 			if !otherFile(out[i].File, r.File) {
 				match = append(match, i)
 			}
 		}
-		if len(match) == 1 {
-			merge(&out[match[0]], r)
+		switch {
+		case len(match) == 1:
+			if prev := &out[match[0]]; prev.Outcome != Passed || r.FailedAttempts > 0 {
+				merge(prev, r)
+			}
+		case len(match) == 0 || r.Outcome == Failed:
+			out = append(out, r)
 		}
 	}
 	return out
@@ -511,7 +560,7 @@ func normFile(f string) string {
 // executed occurrence decides the outcome; skips never override a run.
 func merge(prev *Result, next Result) {
 	if next.Outcome != Skipped {
-		prev.Outcome = next.Outcome
+		prev.Outcome, prev.NotRun, prev.Crashed = next.Outcome, false, next.Crashed
 	}
 	prev.Attempts += next.Attempts
 	prev.FailedAttempts += next.FailedAttempts

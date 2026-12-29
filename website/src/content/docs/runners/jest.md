@@ -18,12 +18,15 @@ Configure it in `package.json`:
   "jest-junit": {
     "outputDirectory": "reports",
     "outputName": "unit.xml",
-    "addFileAttribute": "true"
+    "addFileAttribute": "true",
+    "reportTestSuiteErrors": "true"
   }
 }
 ```
 
 `addFileAttribute` is important. With it, two tests that have the same title in different files stay two tests, and failures can be annotated in the pull request.
+
+`reportTestSuiteErrors` matters too. Without it, a test file that does not load is missing from the report, and flaketrap cannot tell that something else failed.
 
 Then run:
 

@@ -244,7 +244,11 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 	}
 	results = junit.Combine(results)
 	var res IngestResult
+	failedOnce := 0
 	for _, r := range results {
+		if r.FailedAttempts > 0 {
+			failedOnce++
+		}
 		if r.Outcome == junit.Skipped {
 			continue
 		}
@@ -253,7 +257,8 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 			res.Failed++
 		}
 	}
-	res.InfraExcluded = score.InfraExcluded(res.Total, res.Failed)
+	// An outage that ended before the retries is still an outage.
+	res.InfraExcluded = score.InfraExcluded(res.Total, failedOnce)
 	started := run.StartedAt.UnixMilli()
 	now := time.Now().UnixMilli()
 

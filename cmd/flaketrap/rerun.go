@@ -82,13 +82,21 @@ func (a *app) rerun(ctx context.Context, f *rerunFlags, glob string, opt junit.O
 		return err
 	}
 	rep.dir = dir
+	if err := a.checkReports(rep.files, opt); err != nil {
+		return err
+	}
 	for try := 1; try <= *f.attempts && ctx.Err() == nil; try++ {
-		tests := notMuted(rep.results, rules)
+		var tests []junit.Result
+		for _, r := range rep.results {
+			if why := unresolved(r, rules, true); why != "" {
+				tests = append(tests, r)
+			}
+		}
 		if len(tests) == 0 {
 			return nil
 		}
 		if len(tests) > *f.limit {
-			fmt.Fprintf(a.stderr, "flaketrap: %d tests failed, more than -rerun-limit %d; not running them again\n", len(tests), *f.limit)
+			fmt.Fprintf(a.stderr, "flaketrap: %d tests failed or did not run, more than -rerun-limit %d; not running them again\n", len(tests), *f.limit)
 			return nil
 		}
 		args, left, err := quarantine.Select(*f.format, tests)
@@ -108,7 +116,7 @@ func (a *app) rerun(ctx context.Context, f *rerunFlags, glob string, opt junit.O
 			}
 			rep.files = first
 		}
-		fmt.Fprintf(a.stderr, "flaketrap: running %d failed tests again (%d of %d)\n", len(tests)-len(left), try, *f.attempts)
+		fmt.Fprintf(a.stderr, "flaketrap: running %d tests again (%d of %d)\n", len(tests)-len(left), try, *f.attempts)
 		script := filepath.Join(dir, "rerun-"+strconv.Itoa(try)+".sh")
 		if err := os.WriteFile(script, []byte(rerunScript(*f.command, args)), 0o600); err != nil {
 			return err
@@ -120,6 +128,9 @@ func (a *app) rerun(ctx context.Context, f *rerunFlags, glob string, opt junit.O
 		}
 		files, again, _, err := a.freshReports(glob, before, opt, false)
 		if err != nil {
+			return err
+		}
+		if err := a.checkReports(files, opt); err != nil {
 			return err
 		}
 		if code != 0 && !slices.ContainsFunc(again, func(r junit.Result) bool { return r.Outcome == junit.Failed }) {
@@ -146,15 +157,47 @@ func rerunScript(command string, args []string) string {
 	return b.String() + "\n" + command + "\n"
 }
 
-// notMuted returns the failed tests that keep the build red.
-func notMuted(results []junit.Result, rules map[string]muteRule) []junit.Result {
-	var out []junit.Result
-	for _, r := range results {
-		if rule, ok := rules[r.Key]; r.Outcome == junit.Failed && (!ok || !rule.covers(r)) {
-			out = append(out, r)
+// unresolved says why a result keeps the build red, or returns "". When
+// strict, which reruns need, tests that did not run count too.
+func unresolved(r junit.Result, rules map[string]muteRule, strict bool) string {
+	rule, quarantined := rules[r.Key]
+	switch {
+	case strict && r.NotRun:
+		return "did not run"
+	case r.Outcome != junit.Failed:
+		return ""
+	case strict && r.Crashed:
+		return "crashed, so other tests may not have run"
+	case !quarantined:
+		return "failed"
+	case !rule.covers(r):
+		return "quarantined, but this error is new"
+	}
+	return ""
+}
+
+// checkReports refuses reports that disagree about a test. They come from
+// different environments, and a rerun could not tell which one it repeats.
+func (a *app) checkReports(files []string, opt junit.Options) error {
+	type test struct{ key, file, variant string }
+	seen := map[test]junit.Outcome{}
+	for _, f := range files {
+		rs, err := parseFile(f, opt)
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			if r.Outcome == junit.Skipped {
+				continue
+			}
+			t := test{r.Key, r.File, r.Variant}
+			if old, ok := seen[t]; ok && old != r.Outcome {
+				return fmt.Errorf("%s failed in one report and passed in another; use one flaketrap run per environment", r.Key)
+			}
+			seen[t] = r.Outcome
 		}
 	}
-	return out
+	return nil
 }
 
 // saveReports copies files into the new directory dir, each to its own

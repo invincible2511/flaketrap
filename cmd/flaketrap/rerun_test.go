@@ -41,6 +41,9 @@ func writesReports(t *testing.T, dir, status string, xmls ...string) string {
 
 func TestRerun(t *testing.T) {
 	flaky, broken := xmlCase("TestA", "timeout"), xmlCase("TestB", "nil pointer")
+	crash := xmlCase("TestA", "=== RUN   TestA\npanic: boom\n\ngoroutine 7 [running]:")
+	notRun := `<testcase classname="pkg" name="TestB"><skipped/></testcase>`
+	playwright := func(cases ...string) string { return `<testsuites id="">` + xmlSuite(cases...) + `</testsuites>` }
 	cases := []struct {
 		name   string
 		first  string
@@ -52,27 +55,39 @@ func TestRerun(t *testing.T) {
 		args   string
 	}{
 		{"passes", xmlSuite(xmlCase("TestOK", ""), flaky), []string{xmlSuite(xmlCase("TestA", ""))}, "0", nil,
-			0, "1 of 1 failed tests passed when run again", "-run\n^TestA$\npkg\n"},
+			0, "1 of 1 failed tests passed when run again", "-count=1\n-run\n^TestA$\npkg\n"},
 		{"fails again", xmlSuite(flaky), []string{xmlSuite(flaky)}, "1", nil,
-			1, "1 of 1 failing tests are not muted", "-run\n^TestA$\npkg\n"},
+			1, "1 of 1 failing tests are not muted", "-count=1\n-run\n^TestA$\npkg\n"},
 		{"one of two passes", xmlSuite(flaky, broken), []string{xmlSuite(xmlCase("TestA", ""), broken)}, "1", nil,
-			1, "  pkg::TestB\n", "-run\n^(TestA|TestB)$\npkg\n"},
+			1, "  pkg::TestB\n", "-count=1\n-run\n^(TestA|TestB)$\npkg\n"},
 		{"second attempt passes", xmlSuite(flaky, broken), []string{xmlSuite(xmlCase("TestA", ""), broken), xmlSuite(xmlCase("TestB", ""))}, "0",
-			[]string{"-rerun-attempts", "2"}, 0, "2 of 2 failed tests passed", "-run\n^(TestA|TestB)$\npkg\n-run\n^TestB$\npkg\n"},
+			[]string{"-rerun-attempts", "2"}, 0, "2 of 2 failed tests passed", "-count=1\n-run\n^(TestA|TestB)$\npkg\n-count=1\n-run\n^TestB$\npkg\n"},
 		{"no new report", xmlSuite(flaky), nil, "0", nil,
-			1, "could not run the failed tests again", "-run\n^TestA$\npkg\n"},
+			1, "could not run the failed tests again", "-count=1\n-run\n^TestA$\npkg\n"},
 		{"crash after the tests", xmlSuite(flaky), []string{xmlSuite(xmlCase("TestA", ""))}, "2", nil,
-			1, "failed with status 2 but no test case did", "-run\n^TestA$\npkg\n"},
+			1, "failed with status 2 but no test case did", "-count=1\n-run\n^TestA$\npkg\n"},
 		{"test missing from the new report", xmlSuite(flaky), []string{xmlSuite(xmlCase("TestOK", ""))}, "0", nil,
-			1, "  pkg::TestA\n", "-run\n^TestA$\npkg\n"},
+			1, "  pkg::TestA\n", "-count=1\n-run\n^TestA$\npkg\n"},
 		{"test skipped the second time", xmlSuite(flaky), []string{xmlSuite(`<testcase classname="pkg" name="TestA"><skipped/></testcase>`)}, "0", nil,
-			1, "  pkg::TestA\n", "-run\n^TestA$\npkg\n"},
+			1, "  pkg::TestA\n", "-count=1\n-run\n^TestA$\npkg\n"},
 		{"another test fails the second time", xmlSuite(xmlCase("TestOK", ""), flaky), []string{xmlSuite(xmlCase("TestA", ""), xmlCase("TestOK", "oops"))}, "1", nil,
-			0, "1 of 1 failed tests passed", "-run\n^TestA$\npkg\n"},
+			1, "  pkg::TestOK\n", "-count=1\n-run\n^TestA$\npkg\n"},
+		{"the test process fails after the tests", xmlSuite(flaky), []string{xmlSuite(xmlCase("TestA", ""), xmlCase("TestMain", "leak"))}, "1", nil,
+			1, "  pkg::TestMain\n", "-count=1\n-run\n^TestA$\npkg\n"},
+		{"a crash hid a test that passes", xmlSuite(crash), []string{xmlSuite(xmlCase("TestA", ""), xmlCase("TestB", ""))}, "0", nil,
+			0, "1 of 1 failed tests passed", "-count=1\npkg\n"},
+		{"a crash hid a broken test", xmlSuite(crash), []string{xmlSuite(xmlCase("TestA", ""), broken)}, "1", nil,
+			1, "  pkg::TestB\n", "-count=1\npkg\n"},
+		{"tests that did not run pass", playwright(flaky, notRun), []string{playwright(xmlCase("TestA", ""), xmlCase("TestB", ""))}, "0", nil,
+			0, "running 2 tests again", "-count=1\n-run\n^(TestA|TestB)$\npkg\n"},
+		{"tests that did not run fail", playwright(flaky, notRun), []string{playwright(xmlCase("TestA", ""), broken)}, "1", nil,
+			1, "  pkg::TestB\n", "-count=1\n-run\n^(TestA|TestB)$\npkg\n"},
+		{"tests that did not run again", playwright(flaky, notRun), []string{playwright(xmlCase("TestA", ""), notRun)}, "0", nil,
+			1, "pkg::TestB (did not run)", "-count=1\n-run\n^(TestA|TestB)$\npkg\n"},
 		{"too many failures", xmlSuite(flaky, broken), nil, "0", []string{"-rerun-limit", "1"},
-			1, "2 tests failed, more than -rerun-limit 1", ""},
+			1, "2 tests failed or did not run, more than -rerun-limit 1", ""},
 		{"package does not build", xmlSuite(flaky, xmlCase("TestMain", "undefined: x")), []string{xmlSuite(xmlCase("TestA", ""))}, "0", nil,
-			1, "cannot run pkg::TestMain on its own", "-run\n^TestA$\npkg\n"},
+			1, "cannot run pkg::TestMain on its own", "-count=1\n-run\n^TestA$\npkg\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -114,7 +129,7 @@ func TestRerunLeavesMutedTestsAlone(t *testing.T) {
 	script := writesReports(t, e.dir, "0", xmlSuite(xmlCase("TestA", "")))
 	r := e.wrap(1, xmlSuite(xmlCase("TestFlaky", "lock timeout"), xmlCase("TestA", "timeout")), "-server", e.url, "-rerun", script, "-rerun-format", "go")
 	args, _ := os.ReadFile(filepath.Join(e.dir, "args"))
-	if r.code != 0 || string(args) != "-run\n^TestA$\npkg\n" || !strings.Contains(r.stderr, "muted pkg::TestFlaky") {
+	if r.code != 0 || string(args) != "-count=1\n-run\n^TestA$\npkg\n" || !strings.Contains(r.stderr, "muted pkg::TestFlaky") {
 		t.Errorf("args %q, %+v", args, r)
 	}
 }
@@ -152,5 +167,37 @@ func TestRerunPassesNamesThrough(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join(dir, "args"))
 	if want := strings.Join(names, "\n") + "\n"; string(got) != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestRerunNeedsOneReportPerEnvironment(t *testing.T) {
+	e := newWrapperEnv(t)
+	dir := filepath.Join(e.dir, "out")
+	script := writesReports(t, e.dir, "0", xmlSuite(xmlCase("TestA", "")))
+	// The helper writes one report; this one appears while it runs.
+	other := filepath.Join(dir, "z.xml")
+	e.t.Setenv("FT_HELPER_REPORT2", other)
+	e.t.Setenv("FT_HELPER_XML2", xmlSuite(xmlCase("TestA", "timeout"), xmlCase("TestB", "")))
+	r := e.wrap(1, xmlSuite(xmlCase("TestA", "timeout"), xmlCase("TestB", "only here")), "-rerun", script, "-rerun-format", "go")
+	if r.code != 1 || !strings.Contains(r.stderr, "TestB failed in one report and passed in another") {
+		t.Errorf("%+v", r)
+	}
+}
+
+// With -rerun, a muted test that crashed runs again too: it may have hidden
+// others.
+func TestRerunOfAMutedCrash(t *testing.T) {
+	e := newWrapperEnv(t)
+	qfile := filepath.Join(e.dir, "q.yaml")
+	if err := os.WriteFile(qfile, []byte("version: 1\nsuite: api\ntests:\n  - key: pkg::TestA\n    mode: mute\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	crash := xmlSuite(xmlCase("TestA", "fatal error: x\n\ngoroutine 7 [running]:"))
+	script := writesReports(t, e.dir, "1", crash)
+	if r := e.wrap(1, crash, "-quarantine", qfile, "-rerun", script, "-rerun-format", "go"); r.code != 1 || !strings.Contains(r.stderr, "other tests may not have run") {
+		t.Errorf("%+v", r)
+	}
+	if r := e.wrap(1, crash, "-quarantine", qfile); r.code != 0 {
+		t.Errorf("without -rerun: %+v", r)
 	}
 }

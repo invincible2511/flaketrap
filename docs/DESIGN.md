@@ -126,10 +126,12 @@ Scores are computed per test and variant over a 14-day window. Each observation 
 | NEW | Fewer than 5 runs. Reported, not classified |
 | INACTIVE | No runs in the 14-day window: the test was deleted, renamed or always skipped. Overrides every other state, so a FLAKY or BROKEN test that stops running ages out instead of staying flagged forever |
 
-**Keeping broken tests out of FLAKY:** PR branches count only same-SHA evidence (fix-across-commits is not a flake); uploads with 80%+ failures among 10+ tests are `infra_excluded` [4]; cancelled runs are ignored; single-variant flakes get a variant-scoped status.
+**Keeping broken tests out of FLAKY:** PR branches count only same-SHA evidence (fix-across-commits is not a flake); uploads with 80%+ failures among 10+ tests are `infra_excluded` [4], also when the tests passed on a retry; cancelled runs are ignored; single-variant flakes get a variant-scoped status.
 
 **Reruns:** off by default. With `run -rerun`, the failed tests that quarantine does not mute run again through the runner's own selection arguments.
 - The run is green only when each of them is in a new report as passed. A crash, a missing report or a package that does not build keeps the first status. Above 20 failures nothing runs again.
+- Every failure in a rerun counts, also of a test that was not asked for.
+- Tests that the first run did not get to have to pass too: the whole package after a Go test that ended the process, and Playwright tests skipped without a skip annotation. Other gaps, such as modules that Maven leaves out, are invisible in the reports and only documented.
 - Attempts merge into one result, so a pass after a failure is a mixed commit. The upload sends each attempt as its own form field (`rerun-1`, ...), and the server merges them with the same function as the command.
 - `fixtures/rerun` checks the selection arguments with all ten runners in the `fixtures` workflow.
 
