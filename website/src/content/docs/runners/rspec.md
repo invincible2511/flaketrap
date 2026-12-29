@@ -19,7 +19,7 @@ flaketrap run -suite app -junit 'reports/*.xml' -ingest -- \
 
 ## rspec-retry hides flakes
 
-With rspec-retry, an example that fails and then passes looks like a plain pass in the report. To find flaky tests, retry the **CI job** instead. The second attempt runs on the same commit, so flaketrap sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
+With rspec-retry, an example that fails and then passes looks like a plain pass in the report. To find flaky tests, let flaketrap [run the failed tests again](/flaketrap/tasks/rerun/) instead, or retry the CI job. Either way it sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
 
 ## Skip a quarantined test
 

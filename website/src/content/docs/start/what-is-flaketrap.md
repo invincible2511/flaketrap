@@ -34,4 +34,4 @@ You can also [use it without a server](/flaketrap/start/without-a-server/).
 
 ## What it does not do
 
-flaketrap does not run or retry your tests, measure coverage, or explain why a test is flaky. It tells you which tests are flaky, shows the evidence, and keeps them from blocking your team.
+flaketrap does not replace your test runner, measure coverage, or explain why a test is flaky. It tells you which tests are flaky, shows the evidence, and keeps them from blocking your team.

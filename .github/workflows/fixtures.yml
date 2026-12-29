@@ -3,6 +3,8 @@ name: fixtures
 # Regenerates the JUnit XML in testdata/junit/{gradle,rspec,dotnet,cypress} from real runs.
 # Each sample suite fails on purpose, so test commands end in `|| true` and the copy step
 # fails instead when no report was written.
+#
+# The rerun job checks that every test runner accepts the arguments of "flaketrap run -rerun".
 
 on:
   workflow_dispatch:
@@ -121,3 +123,50 @@ jobs:
           name: fixtures-cypress
           path: out
           if-no-files-found: error
+
+  rerun:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [go, pytest, jest, vitest, playwright, surefire, gradle, dotnet, rspec, cypress]
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - if: contains(fromJSON('["jest", "vitest", "playwright", "cypress"]'), matrix.runner)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+      - if: contains(fromJSON('["surefire", "gradle"]'), matrix.runner)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: matrix.runner == 'gradle'
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: '9.9.4'
+          cache-disabled: true
+      - if: matrix.runner == 'dotnet'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.428'
+      - if: matrix.runner == 'rspec'
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.4.13'
+      - if: matrix.runner == 'pytest'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -r fixtures/pytest/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: go build -o "$RUNNER_TEMP/flaketrap" ./cmd/flaketrap
+      - run: fixtures/rerun/check.sh "$RUNNER" "$RUNNER_TEMP/flaketrap"
+        env:
+          RUNNER: ${{ matrix.runner }}

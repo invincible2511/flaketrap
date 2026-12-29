@@ -92,6 +92,8 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 		meta      api.UploadMeta
 		haveMeta  bool
 		results   []junit.Result
+		reruns    [api.MaxReruns + 1][]junit.Result
+		first     int
 		sums      []string
 		firstErr  error
 		budget    = s.cfg.MaxDecompressedBytes
@@ -105,7 +107,14 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 		if err != nil {
 			return out, http.StatusBadRequest, fmt.Errorf("read multipart: %w", err)
 		}
-		switch part.FormName() {
+		field, rerun := part.FormName(), 0
+		if n, ok := strings.CutPrefix(field, api.FieldRerun); ok {
+			if rerun, err = strconv.Atoi(n); err != nil || rerun < 1 || rerun > api.MaxReruns {
+				return out, http.StatusBadRequest, fmt.Errorf("field %q: want %s1 to %s%d", field, api.FieldRerun, api.FieldRerun, api.MaxReruns)
+			}
+			field = api.FieldReport
+		}
+		switch field {
 		case api.FieldMeta:
 			body, err := io.ReadAll(io.LimitReader(part, maxMetaBytes+1))
 			if err != nil || len(body) > maxMetaBytes {
@@ -123,6 +132,9 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 			sum := sha256.Sum256(raw)
 			sums = append(sums, hex.EncodeToString(sum[:]))
 			out.Files++
+			if rerun == 0 {
+				first++
+			}
 			// The limits cover the whole upload. A zero limit would mean
 			// "default" to the parser, so an exhausted budget stops here.
 			if budget <= 0 || casesLeft <= 0 {
@@ -153,7 +165,11 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 				continue
 			}
 			casesLeft -= len(rs)
-			results = append(results, rs...)
+			if rerun > 0 {
+				reruns[rerun] = append(reruns[rerun], rs...)
+			} else {
+				results = append(results, rs...)
+			}
 		default:
 			_, _ = io.Copy(io.Discard, part)
 		}
@@ -170,7 +186,7 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 	}); err != nil {
 		return out, http.StatusBadRequest, fmt.Errorf("meta: %w", err)
 	}
-	if out.Files == 0 {
+	if first == 0 {
 		return out, http.StatusBadRequest, errors.New("no report files")
 	}
 	if out.Skipped == out.Files {
@@ -183,6 +199,10 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 		if meta.Repo != p.token.Repo {
 			return out, http.StatusForbidden, fmt.Errorf("this token may only upload to %s", p.token.Repo)
 		}
+	}
+	results = junit.Combine(results)
+	for _, again := range reruns {
+		results = junit.Rerun(results, junit.Combine(again))
 	}
 	// A client clock that is off, or a forged time, must not escape
 	// retention or reorder history, and scoring skips runs in the future.

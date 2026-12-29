@@ -123,6 +123,24 @@ jobs:
           test "$(jq -r .conclusion <<<"$check")" = success
           note="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$(jq -r .id <<<"$check")/annotations" --jq '.[0]')"
           test "$(jq -r '"\(.annotation_level) \(.path):\(.start_line)"' <<<"$note")" = 'warning cmd/flaketrap/main_test.go:1'
+      - name: run the action with a rerun
+        id: rerun
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/flaketrap
+          suite: ci
+          junit: out/*.xml
+          command: |
+            echo '<testsuite><testcase classname="pkg" name="TestNew"><failure>timeout</failure></testcase></testsuite>' >out/r.xml
+            exit 1
+          rerun-command: |
+            test "$*" = '-run ^TestNew$ pkg' || exit 3
+            echo '<testsuite><testcase classname="pkg" name="TestNew"/></testsuite>' >out/r.xml
+          rerun-format: go
+      - name: the rerun turned the build green
+        env:
+          EXIT_CODE: ${{ steps.rerun.outputs.exit-code }}
+        run: test "$EXIT_CODE" = 0
       - name: server log
         if: failure()
         run: cat "$RUNNER_TEMP/serve.log"

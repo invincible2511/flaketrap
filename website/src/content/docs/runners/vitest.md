@@ -14,7 +14,7 @@ flaketrap run -suite web -junit 'reports/*.xml' -ingest -- \
 
 ## Retries hide flakes
 
-With `retry` set in the Vitest config, a test that fails and then passes looks like a plain pass in the report. To find flaky tests, retry the **CI job** instead. The second attempt runs on the same commit, so flaketrap sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
+With `retry` set in the Vitest config, a test that fails and then passes looks like a plain pass in the report. To find flaky tests, let flaketrap [run the failed tests again](/flaketrap/tasks/rerun/) instead, or retry the CI job. Either way it sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
 
 ## Test names
 

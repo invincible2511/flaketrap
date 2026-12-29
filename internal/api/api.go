@@ -29,7 +29,13 @@ import (
 const (
 	FieldMeta   = "meta"
 	FieldReport = "report"
+	// FieldRerun, followed by a number from 1 to MaxReruns, holds the reports
+	// of running the failed tests again.
+	FieldRerun = "rerun-"
 )
+
+// MaxReruns is how often one upload may have run the failed tests again.
+const MaxReruns = 10
 
 // UploadMeta describes the CI run an upload came from.
 type UploadMeta struct {
@@ -185,7 +191,7 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, co
 // Upload sends report files, each gzip-compressed, with the run metadata.
 // It tries again when the server is busy or the connection fails: a lost
 // upload is lost history, and the server ignores one it already has.
-func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string) (UploadResponse, error) {
+func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string, reruns ...[]string) (UploadResponse, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	mj, err := json.Marshal(meta)
@@ -196,8 +202,15 @@ func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string) (U
 		return UploadResponse{}, fmt.Errorf("api: %w", err)
 	}
 	for _, f := range files {
-		if err := addReport(mw, f); err != nil {
+		if err := addReport(mw, FieldReport, f); err != nil {
 			return UploadResponse{}, err
+		}
+	}
+	for i, files := range reruns {
+		for _, f := range files {
+			if err := addReport(mw, FieldRerun+strconv.Itoa(i+1), f); err != nil {
+				return UploadResponse{}, err
+			}
 		}
 	}
 	if err := mw.Close(); err != nil {
@@ -219,13 +232,13 @@ func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string) (U
 	}
 }
 
-func addReport(mw *multipart.Writer, path string) error {
+func addReport(mw *multipart.Writer, field, path string) error {
 	in, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("api: open report: %w", err)
 	}
 	defer in.Close()
-	part, err := mw.CreateFormFile(FieldReport, filepath.Base(path)+".gz")
+	part, err := mw.CreateFormFile(field, filepath.Base(path)+".gz")
 	if err != nil {
 		return fmt.Errorf("api: %w", err)
 	}

@@ -23,7 +23,7 @@ All of them, as long as the test runner can write JUnit XML. See the [list of ru
 
 ## Does it rerun my tests?
 
-No. Your test runner or your CI does that. flaketrap uses the results of [retries](/flaketrap/tasks/retries/) as evidence.
+Only if you ask it to. With `-rerun` it [runs the failed tests again](/flaketrap/tasks/rerun/), and a test that passes then still counts as flaky. Retries by your test runner or CI work as [evidence](/flaketrap/tasks/retries/) too.
 
 ## Can quarantine hide a real bug?
 

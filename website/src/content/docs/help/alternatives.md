@@ -23,12 +23,12 @@ There are good tools in this field. This page should help you pick, also when th
 - test names and failure messages must stay on your own servers,
 - you use several languages or CI systems and want one place for all,
 - you want quarantine that really changes the result of the build, but lets a new error through,
+- you want reruns of failed tests that still record the first failure,
 - you prefer one small program over a platform.
 
 ## Choose something else when
 
 - you want somebody else to run it for you,
-- you need test selection or detailed test analytics,
-- you want the tool to rerun failed tests by itself.
+- you need test selection or detailed test analytics.
 
 Is something here wrong or out of date? Please [open an issue](https://github.com/invincible2511/flaketrap/issues).

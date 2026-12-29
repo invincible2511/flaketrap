@@ -103,6 +103,10 @@ This holds when the action has a `command`. An upload-only step fails without th
         if: always() && github.event.pull_request.head.repo.fork != true
 ```
 
+## Rerun only the failed tests
+
+With `rerun-command` and `rerun-format` the action runs failed tests again in the same step. See [Rerun only the failed tests](/flaketrap/tasks/rerun/).
+
 ## Re-run failed jobs
 
 When you click **Re-run failed jobs**, flaketrap sees a second attempt on the same commit. If a test failed first and passes now, that is evidence of a flake.

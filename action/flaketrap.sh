@@ -88,6 +88,8 @@ run() {
   if [[ -n "${FT_COMMAND:-}" ]]; then
     args+=(-junit "$FT_JUNIT" -quarantine "$FT_QUARANTINE")
     [[ -n "${FLAKETRAP_SERVER:-}" ]] && args+=(-ingest)
+    [[ -n "${FT_RERUN:-}" ]] && args+=(-rerun "$FT_RERUN" -rerun-format "$FT_RERUN_FORMAT"
+      -rerun-attempts "$FT_RERUN_ATTEMPTS" -rerun-limit "$FT_RERUN_LIMIT")
     flaketrap run "${args[@]}" -- bash -c "$FT_COMMAND" || code=$?
   else
     [[ -n "${FLAKETRAP_SERVER:-}" ]] || die "without a command, server-url is needed to upload the reports"

@@ -16,6 +16,22 @@ inputs:
     description: Test command to run through "flaketrap run". Leave empty to only upload reports written by an earlier step.
     required: false
     default: ""
+  rerun-command:
+    description: Shell command that runs the failed tests again; it gets them as "$@". Empty means no rerun.
+    required: false
+    default: ""
+  rerun-format:
+    description: Test runner that rerun-command uses, for example pytest. Required with rerun-command.
+    required: false
+    default: ""
+  rerun-attempts:
+    description: Run failed tests again at most this many times.
+    required: false
+    default: "1"
+  rerun-limit:
+    description: Do not run tests again when more than this number failed.
+    required: false
+    default: "20"
   server-url:
     description: URL of your flaketrap server. Without it the action uses the committed quarantine file and posts no report.
     required: false
@@ -93,6 +109,10 @@ runs:
         FT_SUITE: ${{ inputs.suite }}
         FT_JUNIT: ${{ inputs.junit }}
         FT_COMMAND: ${{ inputs.command }}
+        FT_RERUN: ${{ inputs.rerun-command }}
+        FT_RERUN_FORMAT: ${{ inputs.rerun-format }}
+        FT_RERUN_ATTEMPTS: ${{ inputs.rerun-attempts }}
+        FT_RERUN_LIMIT: ${{ inputs.rerun-limit }}
         FT_VARIANT: ${{ inputs.variant }}
         FT_QUARANTINE: ${{ inputs.quarantine-file }}
         FLAKETRAP_SERVER: ${{ inputs.server-url }}

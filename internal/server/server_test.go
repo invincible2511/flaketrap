@@ -521,3 +521,36 @@ func TestQuarantineListRefusesAmbiguousSuite(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUploadReruns(t *testing.T) {
+	e := newEnv(t, nil)
+	suite := func(cases string) string { return "<testsuite>" + cases + "</testsuite>" }
+	failed := `<testcase classname="pkg" name="TestA"><failure>timeout</failure></testcase>`
+	upload := func(parts ...[2]string) (*http.Response, string) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField(api.FieldMeta, `{"suite":"api"}`)
+		for _, p := range parts {
+			w, _ := mw.CreateFormFile(p[0], "r.xml")
+			_, _ = w.Write([]byte(p[1]))
+		}
+		_ = mw.Close()
+		return e.do("POST", "/api/v1/uploads", e.ingest, &buf, mw.FormDataContentType())
+	}
+	// The order of the fields does not matter, only their numbers do.
+	resp, body := upload(
+		[2]string{"rerun-2", suite(`<testcase classname="pkg" name="TestA"/>`)},
+		[2]string{"rerun-1", suite(failed)},
+		[2]string{"report", suite(failed + `<testcase classname="pkg" name="TestOK"/>`)})
+	if resp.StatusCode != http.StatusAccepted || !strings.Contains(strings.Join(strings.Fields(body), ""), `"total":2,"failed":0`) {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	for _, field := range []string{"rerun-0", "rerun-11", "rerun-x", "rerun-"} {
+		if resp, body := upload([2]string{"report", suite(failed)}, [2]string{field, suite(failed)}); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", field, resp.StatusCode, body)
+		}
+	}
+	if resp, body := upload([2]string{"rerun-1", suite(failed)}); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("only a rerun: %d %s", resp.StatusCode, body)
+	}
+}

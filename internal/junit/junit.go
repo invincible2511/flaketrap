@@ -468,6 +468,38 @@ func Combine(rs []Result) []Result {
 	return out
 }
 
+// Rerun adds the results of running failed tests again to those of the first
+// run. Only tests that failed count: a runner may have to run others along
+// with them. Both arguments are combined, see Combine.
+func Rerun(first, again []Result) []Result {
+	type name struct{ classname, name, variant string }
+	failed := map[name][]int{}
+	out := slices.Clone(first)
+	for i, r := range out {
+		if r.Outcome == Failed {
+			n := name{r.Classname, r.Name, r.Variant}
+			failed[n] = append(failed[n], i)
+		}
+	}
+	for _, r := range again {
+		if r.Outcome == Skipped {
+			continue
+		}
+		// Not by key: whether the file is part of it depends on the other
+		// tests in the report.
+		var match []int
+		for _, i := range failed[name{r.Classname, r.Name, r.Variant}] {
+			if !otherFile(out[i].File, r.File) {
+				match = append(match, i)
+			}
+		}
+		if len(match) == 1 {
+			merge(&out[match[0]], r)
+		}
+	}
+	return out
+}
+
 func otherFile(a, b string) bool { return a != "" && b != "" && a != b }
 
 func normFile(f string) string {

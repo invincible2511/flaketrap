@@ -8,7 +8,7 @@ CI volume is exploding: Anthropic saw CI jobs grow 25x in six months, and its pe
 
 **Users:** teams of 5 to 200 engineers who already emit JUnit XML and want test data kept in-house. GitHub Actions is first-class; other CI systems work through flags.
 
-**Non-goals:** running or retrying tests (runners already do that), test management, coverage reports, root-cause analysis, ML.
+**Non-goals:** replacing test runners, test management, coverage reports, root-cause analysis, ML.
 
 ## 2. Landscape
 
@@ -128,6 +128,11 @@ Scores are computed per test and variant over a 14-day window. Each observation 
 
 **Keeping broken tests out of FLAKY:** PR branches count only same-SHA evidence (fix-across-commits is not a flake); uploads with 80%+ failures among 10+ tests are `infra_excluded` [4]; cancelled runs are ignored; single-variant flakes get a variant-scoped status.
 
+**Reruns:** off by default. With `run -rerun`, the failed tests that quarantine does not mute run again through the runner's own selection arguments.
+- The run is green only when each of them is in a new report as passed. A crash, a missing report or a package that does not build keeps the first status. Above 20 failures nothing runs again.
+- Attempts merge into one result, so a pass after a failure is a mixed commit. The upload sends each attempt as its own form field (`rerun-1`, ...), and the server merges them with the same function as the command.
+- `fixtures/rerun` checks the selection arguments with all ten runners in the `fixtures` workflow.
+
 **Auto-quarantine:** opt-in, FLAKY only, 28 days, capped at 2% of the suite or 50 tests; above the cap it alerts instead, since that signals a systemic failure.
 
 **Quarantine modes:**
@@ -244,6 +249,7 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 6. Flags and env only in v0.1, no config file: every setting fits on the `serve` command line, and a file can be added later without breaking anyone.
 7. The first release is v0.0.1: the API and schema may still change, which a 0.0.x version says plainly.
 8. Quarantine mutes known errors only, by default: hiding a real bug is worse than one more red build, and a rerun on the same commit teaches flaketrap the new error.
+9. Reruns select tests with the runner's own arguments and a command that the user writes: a general rerun of the whole command would cost a full run, and guessing the command would break on every custom setup.
 
 ## 12. Workflow
 

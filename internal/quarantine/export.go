@@ -55,8 +55,8 @@ func Export(w io.Writer, format string, entries []store.QuarantineEntry) error {
 	return nil
 }
 
-// shellQuote wraps s in single quotes for POSIX shells.
-func shellQuote(s string) string {
+// ShellQuote wraps s in single quotes for POSIX shells.
+func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
@@ -69,7 +69,7 @@ func shellArg(s string) string {
 	if safe {
 		return s
 	}
-	return shellQuote(s)
+	return ShellQuote(s)
 }
 
 func alternation(parts []string) string {
@@ -114,7 +114,7 @@ func goSkip(entries []store.QuarantineEntry) []string {
 		if pkg != "" {
 			target = pkg
 		}
-		out = append(out, "go test -skip "+shellQuote(fit)+" "+shellArg(target))
+		out = append(out, "go test -skip "+ShellQuote(fit)+" "+shellArg(target))
 		for _, p := range rest {
 			out = append(out, "# cannot also skip "+pkg+" "+strings.Join(p, "/")+"; keep it in mute mode")
 		}
@@ -177,6 +177,14 @@ func goAlt(anchored []string) string {
 // (xunit2) the module path is rebuilt from the dotted classname, taking the
 // first segment that starts with "Test" as the class.
 func pytest(entries []store.QuarantineEntry) []string {
+	ids := pytestIDs(entries)
+	for i, id := range ids {
+		ids[i] = "--deselect " + ShellQuote(id)
+	}
+	return ids
+}
+
+func pytestIDs(entries []store.QuarantineEntry) []string {
 	var out []string
 	for _, e := range entries {
 		segs := strings.Split(e.Classname, ".")
@@ -195,7 +203,7 @@ func pytest(entries []store.QuarantineEntry) []string {
 		for _, c := range segs[classStart:] {
 			id += "::" + c
 		}
-		out = append(out, "--deselect "+shellQuote(id+"::"+e.Name))
+		out = append(out, id+"::"+e.Name)
 	}
 	sort.Strings(out)
 	return out
@@ -209,6 +217,10 @@ func jsNamePattern(entries []store.QuarantineEntry, vitest bool) []string {
 	if len(entries) == 0 {
 		return nil
 	}
+	return []string{"-t " + ShellQuote("^(?!"+jsNames(entries, vitest)+"$)")}
+}
+
+func jsNames(entries []store.QuarantineEntry, vitest bool) string {
 	var names []string
 	for _, e := range entries {
 		if !vitest {
@@ -221,7 +233,7 @@ func jsNamePattern(entries []store.QuarantineEntry, vitest bool) []string {
 		}
 		names = append(names, strings.Join(levels, "(?: > | )"))
 	}
-	return []string{"-t " + shellQuote("^(?!"+alternation(names)+"$)")}
+	return alternation(names)
 }
 
 // playwright writes --grep-invert. Playwright greps the title path joined
@@ -232,6 +244,10 @@ func playwright(entries []store.QuarantineEntry) []string {
 	if len(entries) == 0 {
 		return nil
 	}
+	return []string{"--grep-invert " + ShellQuote(playwrightPattern(entries))}
+}
+
+func playwrightPattern(entries []store.QuarantineEntry) string {
 	var names []string
 	for _, e := range entries {
 		title := strings.ReplaceAll(e.Name, " › ", " ")
@@ -240,7 +256,7 @@ func playwright(entries []store.QuarantineEntry) []string {
 		}
 		names = append(names, regexp.QuoteMeta(title))
 	}
-	return []string{"--grep-invert " + shellQuote(`(?:^| )`+alternation(names)+`(?: @\S+)*$`)}
+	return `(?:^| )` + alternation(names) + `(?: @\S+)*$`
 }
 
 // javaMethod strips parameters and invocation indexes: "sums(int)[1]" and
@@ -309,16 +325,19 @@ func dotnet(entries []store.QuarantineEntry) []string {
 	}
 	var conds []string
 	for _, e := range entries {
-		name := e.Name
-		// Drop a theory's argument list, but keep parentheses that are
-		// part of a display name in the middle.
-		if i := strings.IndexByte(name, '('); i >= 0 && strings.HasSuffix(name, ")") {
-			name = name[:i]
-		}
-		conds = append(conds, "FullyQualifiedName!="+dotnetEscape(dotnetFQN(e.Classname, name)))
+		conds = append(conds, "FullyQualifiedName!="+dotnetEscape(dotnetFQN(e.Classname, dotnetMethod(e.Name))))
 	}
 	sort.Strings(conds)
-	return []string{"--filter " + shellQuote(strings.Join(dedupe(conds), "&"))}
+	return []string{"--filter " + ShellQuote(strings.Join(dedupe(conds), "&"))}
+}
+
+// dotnetMethod drops a theory's argument list, but keeps parentheses that are
+// part of a display name in the middle.
+func dotnetMethod(name string) string {
+	if i := strings.IndexByte(name, '('); i >= 0 && strings.HasSuffix(name, ")") {
+		return name[:i]
+	}
+	return name
 }
 
 // dotnetFQN joins class and method. A MethodFormat=Class name starts with

@@ -26,7 +26,7 @@ Reports converted from `.trx` files with [trx2junit](https://github.com/gfoidl/t
 
 ## Retries
 
-`dotnet test` has no retries of its own. To find flaky tests, retry the **CI job**. The second attempt runs on the same commit, so flaketrap sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
+`dotnet test` has no retries of its own. To find flaky tests, let flaketrap [run the failed tests again](/flaketrap/tasks/rerun/), or retry the CI job. Either way it sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
 
 ## Skip a quarantined test
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -106,18 +107,19 @@ type stored struct {
 // storeRun saves a run. With -server the reports are uploaded and parsed
 // there; otherwise results, already parsed by the caller, go to the local
 // database.
-func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, files []string, results []junit.Result, skipped int) (stored, error) {
+func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, rep reports) (stored, error) {
 	if *f.server != "" {
 		res, err := a.client(*f.server, *f.token).Upload(ctx, api.UploadMeta{
 			Repo: m.ci.Repo, Suite: *f.suite, Variant: *f.variant, SHA: m.ci.SHA, Branch: m.ci.Branch, PR: m.ci.PR,
 			RunID: m.ci.RunID, Job: m.ci.Job, Attempt: m.ci.Attempt, StartedAt: m.started, CommitTime: m.committed,
 			Cancelled: *f.cancelled,
-		}, files)
+		}, rep.files, rep.reruns...)
 		if err != nil {
 			return stored{}, fmt.Errorf("upload: %w", err)
 		}
 		return stored{res.RunID, res.Duplicate, res.Files, res.Skipped, res.Total, res.Failed, res.InfraExcluded}, nil
 	}
+	files := slices.Concat(append([][]string{rep.files}, rep.reruns...)...)
 	sums := make([]string, 0, len(files))
 	for _, file := range files {
 		sum, err := hashFile(file)
@@ -137,11 +139,11 @@ func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, files 
 		Repo: m.ci.Repo, Suite: *f.suite, SHA: m.ci.SHA, Branch: m.ci.Branch, PR: m.ci.PR,
 		CIRunID: m.ci.RunID, CIJob: m.ci.Job, CIAttempt: m.ci.Attempt, Variant: *f.variant,
 		StartedAt: m.started, CommitTime: m.committed, Cancelled: *f.cancelled, IdemKey: key,
-	}, results)
+	}, rep.results)
 	if err != nil {
 		return stored{}, err
 	}
-	return stored{res.RunID, res.Duplicate, len(files), skipped, res.Total, res.Failed, res.InfraExcluded}, nil
+	return stored{res.RunID, res.Duplicate, len(files), rep.skipped, res.Total, res.Failed, res.InfraExcluded}, nil
 }
 
 func (a *app) reportStored(f *uploadFlags, s stored) error {
@@ -199,7 +201,7 @@ override them. Uploading the same run twice is a no-op.`)
 			return fmt.Errorf("ingest: %w", err)
 		}
 	}
-	s, err := a.storeRun(ctx, f, m, files, results, skipped)
+	s, err := a.storeRun(ctx, f, m, reports{files: files, results: results, skipped: skipped})
 	if err != nil {
 		return fmt.Errorf("ingest: %w", err)
 	}

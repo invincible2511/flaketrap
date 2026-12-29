@@ -24,6 +24,14 @@ The quarantine list comes from -server; if the server cannot be reached,
 or no server is set, from the committed -quarantine file. With neither,
 the original status stands. Reports are uploaded when -ingest is set.
 
+With -rerun, the failed tests that quarantine does not mute run again, and
+run exits 0 when each of them passes. A test that passes this way is still
+recorded as flaky. For example:
+
+  flaketrap run -suite api -junit 'reports/*.xml' -ingest \
+    -rerun 'pytest --junitxml=reports/unit.xml "$@"' -rerun-format pytest \
+    -- pytest --junitxml=reports/unit.xml
+
 Flags:
   -attempt number
         CI run attempt number
@@ -49,6 +57,14 @@ Flags:
         extra regexp redacted from failure messages (repeatable)
   -repo owner/name
         repository owner/name
+  -rerun command
+        shell command that runs the failed tests again; it gets them as "$@"
+  -rerun-attempts times
+        run failed tests again at most this many times, up to 10 (default 1)
+  -rerun-format runner
+        test runner that "$@" is for: go, pytest, jest, vitest, playwright, surefire, gradle, dotnet, rspec, cypress
+  -rerun-limit number
+        do not run tests again when more than this number failed (default 20)
   -run-id ID
         CI run ID
   -run-id-file file

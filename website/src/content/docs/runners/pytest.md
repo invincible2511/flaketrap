@@ -16,7 +16,7 @@ flaketrap run -suite api -junit 'reports/*.xml' -ingest -- \
 
 With `--reruns`, a test that fails and then passes looks like a plain pass in the report. flaketrap cannot see that it was flaky.
 
-To find flaky tests, retry the **CI job** instead of the test. The second attempt runs on the same commit, so flaketrap sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
+To find flaky tests, let flaketrap [run the failed tests again](/flaketrap/tasks/rerun/) instead, or retry the CI job. Either way it sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
 
 ## Get file names for annotations
 

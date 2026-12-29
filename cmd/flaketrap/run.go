@@ -37,12 +37,21 @@ from the command's environment.
 
 The quarantine list comes from -server; if the server cannot be reached,
 or no server is set, from the committed -quarantine file. With neither,
-the original status stands. Reports are uploaded when -ingest is set.`)
+the original status stands. Reports are uploaded when -ingest is set.
+
+With -rerun, the failed tests that quarantine does not mute run again, and
+run exits 0 when each of them passes. A test that passes this way is still
+recorded as flaky. For example:
+
+  flaketrap run -suite api -junit 'reports/*.xml' -ingest \
+    -rerun 'pytest --junitxml=reports/unit.xml "$@"' -rerun-format pytest \
+    -- pytest --junitxml=reports/unit.xml`)
 	f := a.addUploadFlags(fs)
 	var (
 		junitGlob = fs.String("junit", "", "`glob` of the JUnit reports the command writes (required)")
 		qfile     = fs.String("quarantine", quarantine.DefaultPath, "committed quarantine `file` used without a reachable server")
 		ingest    = fs.Bool("ingest", false, "also store the run (in -db, or on -server)")
+		again     = addRerunFlags(fs)
 	)
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -57,6 +66,9 @@ the original status stands. Reports are uploaded when -ingest is set.`)
 	if fs.NArg() == 0 {
 		return usagef("run: no command given; put it after --")
 	}
+	if err := again.check(); err != nil {
+		return err
+	}
 
 	before := snapshot(*junitGlob)
 	code, err := a.exec(ctx, fs.Args())
@@ -64,7 +76,11 @@ the original status stands. Reports are uploaded when -ingest is set.`)
 		return fmt.Errorf("run: %w", err)
 	}
 
-	files, results, skipped, perr := a.freshReports(*junitGlob, before, m.opt)
+	var rep reports
+	defer rep.cleanUp()
+	var perr error
+	rep.files, rep.results, rep.skipped, perr = a.freshReports(*junitGlob, before, m.opt, true)
+	firstFailed := countFailed(rep.results)
 	var (
 		rules  map[string]muteRule
 		source string
@@ -75,8 +91,17 @@ the original status stands. Reports are uploaded when -ingest is set.`)
 		// known.
 		rules, source, rerr = a.muteRules(ctx, f, m, *qfile)
 	}
-	if *ingest && len(files) > 0 {
-		s, err := a.storeRun(ctx, f, m, files, results, skipped)
+	if code != 0 && perr == nil && *again.command != "" {
+		if errors.Is(rerr, errNoList) {
+			// Rerunning works without quarantine too.
+			rerr = nil
+		}
+		if err := a.rerun(ctx, again, *junitGlob, m.opt, rules, &rep); err != nil {
+			a.log.Warn("could not run the failed tests again; they stay failed", "err", err)
+		}
+	}
+	if *ingest && len(rep.files) > 0 {
+		s, err := a.storeRun(ctx, f, m, rep)
 		if err != nil {
 			a.log.Warn("could not store the run; the exit status is unaffected", "err", err)
 		} else if err := a.reportStored(f, s); err != nil {
@@ -93,14 +118,21 @@ the original status stands. Reports are uploaded when -ingest is set.`)
 	if perr != nil {
 		return keep("no usable JUnit report (" + perr.Error() + ")")
 	}
+	if firstFailed == 0 {
+		return keep("the command failed but no test case did (build error or crash?)")
+	}
 	var failing []junit.Result
-	for _, r := range results {
+	for _, r := range rep.results {
 		if r.Outcome == junit.Failed {
 			failing = append(failing, r)
 		}
 	}
+	if n := firstFailed - len(failing); n > 0 {
+		fmt.Fprintf(a.stderr, "flaketrap: %d of %d failed tests passed when run again\n", n, firstFailed)
+	}
 	if len(failing) == 0 {
-		return keep("the command failed but no test case did (build error or crash?)")
+		fmt.Fprintf(a.stderr, "flaketrap: exiting 0 instead of %d\n", code)
+		return nil
 	}
 	if rerr != nil {
 		return keep(rerr.Error())
@@ -136,6 +168,16 @@ the original status stands. Reports are uploaded when -ingest is set.`)
 		fmt.Fprintf(a.stderr, "  muted %s\n", r.Key)
 	}
 	return nil
+}
+
+func countFailed(results []junit.Result) int {
+	n := 0
+	for _, r := range results {
+		if r.Outcome == junit.Failed {
+			n++
+		}
+	}
+	return n
 }
 
 // exec runs the command with this process's standard streams and returns
@@ -190,7 +232,7 @@ func snapshot(glob string) map[string]fileState {
 // freshReports parses the reports matching glob that this run created or
 // rewrote. A report left unchanged from an earlier run would make the
 // decision about the wrong tests.
-func (a *app) freshReports(glob string, before map[string]fileState, opt junit.Options) ([]string, []junit.Result, int, error) {
+func (a *app) freshReports(glob string, before map[string]fileState, opt junit.Options, warn bool) ([]string, []junit.Result, int, error) {
 	all, err := expand([]string{glob})
 	if err != nil {
 		return nil, nil, 0, err
@@ -202,7 +244,9 @@ func (a *app) freshReports(glob string, before map[string]fileState, opt junit.O
 			continue
 		}
 		if old, ok := before[p]; ok && old.size == info.Size() && old.modTime.Equal(info.ModTime()) {
-			a.log.Warn("ignoring report this run did not write", "file", p)
+			if warn {
+				a.log.Warn("ignoring report this run did not write", "file", p)
+			}
 			continue
 		}
 		files = append(files, p)
@@ -255,6 +299,8 @@ func (a *app) serverRules(ctx context.Context, f *uploadFlags, m uploadMeta) (ma
 	return rules, fromServer, nil
 }
 
+var errNoList = errors.New("no quarantine list")
+
 // muteRules returns the rules by test key, and where they came from.
 func (a *app) muteRules(ctx context.Context, f *uploadFlags, m uploadMeta, qfile string) (map[string]muteRule, string, error) {
 	if *f.server != "" {
@@ -266,7 +312,7 @@ func (a *app) muteRules(ctx context.Context, f *uploadFlags, m uploadMeta, qfile
 	}
 	qf, err := quarantine.ReadFile(qfile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, "", errors.New("no quarantine list: no reachable server and no " + qfile)
+		return nil, "", fmt.Errorf("%w: no reachable server and no %s", errNoList, qfile)
 	}
 	if err != nil {
 		return nil, "", err

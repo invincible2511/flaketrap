@@ -29,7 +29,7 @@ flaketrap run -suite e2e -junit 'results/*.xml' -ingest -- npx cypress run
 
 ## Retries hide flakes
 
-With `retries` set, the reporter sees only the last attempt, so a test that fails and then passes looks like a plain pass. To find flaky tests, retry the **CI job** instead. The second attempt runs on the same commit, so flaketrap sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
+With `retries` set, the reporter sees only the last attempt, so a test that fails and then passes looks like a plain pass. To find flaky tests, let flaketrap [run the failed tests again](/flaketrap/tasks/rerun/) instead, or retry the CI job. Either way it sees both results. See [Make retries visible](/flaketrap/tasks/retries/).
 
 ## Skipping tests
 
