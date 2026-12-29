@@ -131,6 +131,10 @@ type Server struct {
 	// uploads bounds how many uploads are parsed at once; one of the largest
 	// allowed size needs about a gigabyte.
 	uploads chan struct{}
+	// searches bounds how many searches run at once, so that they leave
+	// database connections for the uploads. One waits at most searchWait.
+	searches   chan struct{}
+	searchWait time.Duration
 	// unrecorded holds, per sink, events that were delivered but could not
 	// be recorded as sent. Only notifyPending uses it.
 	unrecorded map[string][]string
@@ -151,6 +155,9 @@ func New(cfg Config) (*Server, error) {
 		bg:      bg,
 		stopBG:  stopBG,
 		uploads: make(chan struct{}, maxParallelUploads),
+
+		searches:   make(chan struct{}, maxParallelSearches),
+		searchWait: 10 * time.Second,
 
 		cfg:     cfg,
 		st:      cfg.Store,
@@ -641,7 +648,7 @@ func (m *metrics) observeRescore(d time.Duration, err error) {
 // serveMetrics writes Prometheus text format. It exposes counts only, no
 // test names.
 func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
-	counts, err := s.st.StateCounts(r.Context())
+	counts, err := s.st.StateCounts(r.Context(), store.Filter{}, s.cfg.Now())
 	if err != nil {
 		s.log.Error("metrics: state counts", "err", err)
 	}

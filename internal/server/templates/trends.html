@@ -1,8 +1,8 @@
 {{define "content"}}
 {{with .Data}}
-<h1>Trends{{if .Suite}} of {{.Suite}}{{end}}</h1>
+<h1>Trends{{if or .Repo .Suite}} of {{.Repo}}{{if and .Repo .Suite}} / {{end}}{{.Suite}}{{end}}</h1>
 <form class="filters" method="get" action="/trends">
-  <label>Suite <input name="suite" value="{{.Suite}}" placeholder="all"></label>
+  {{template "scope" .}}
   <label>Period
     <select name="days">
       {{range .Periods}}<option value="{{.Days}}"{{if eq .Days $.Data.Days}} selected{{end}}>{{.Name}}</option>

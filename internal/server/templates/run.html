@@ -1,7 +1,7 @@
 {{define "content"}}
 {{with .Data}}
 {{with .Run}}
-<p class="crumb"><a href="/?suite={{.Suite}}">{{.Suite}}</a></p>
+<p class="crumb"><a href="/?repo={{.Repo}}&amp;suite={{.Suite}}">{{.Suite}}</a></p>
 <h1>Run #{{.ID}}</h1>
 <p class="meta">{{if .Repo}}{{.Repo}} · {{end}}{{if .PR}}PR #{{.PR}}{{else}}{{.Branch}}{{end}} · <code>{{short .SHA}}</code>{{if .Variant}} · {{.Variant}}{{end}} · {{ago .StartedAt}}{{if .CIRunID}} · CI run {{.CIRunID}}{{if .CIJob}} / {{.CIJob}}{{end}}{{end}}</p>
 <p>{{.Total}} tests, {{.Failed}} failed.{{if .InfraExcluded}} <strong>80% or more failed, so this run is treated as an infrastructure failure and not scored.</strong>{{end}}{{if .Cancelled}} Cancelled; not scored.{{end}}</p>

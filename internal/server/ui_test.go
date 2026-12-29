@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -507,8 +509,8 @@ func TestTrendsInUI(t *testing.T) {
 		"/trends?days=364":            {"Builds broken <strong>5 of 10</strong>"},
 		"/trends?days=x":              {`<option value="30" selected>`},
 		"/trends?suite=none":          {"No builds in this period."},
-		"/":                           {`<a href="/trends?suite=">`},
-		"/?suite=a%26b":               {`<a href="/trends?suite=a%26b">`},
+		"/":                           {`<a href="/trends?repo=&amp;suite=">`},
+		"/?suite=a%26b":               {`<a href="/trends?repo=&amp;suite=a%26b">`, `<option value="a&amp;b" selected>a&amp;b</option>`},
 		"/tests/1":                    {"Runs with a failure in the last 30 days <strong>5 of 10</strong>", "<title>" + today + ": 5 failed, 0 passed after retry, of 10 runs</title>", `<path class="mark-fail" d="M`, "<td>" + today + `</td><td class="num">10</td><td class="num">5</td><td class="num">0</td>`},
 	} {
 		resp, body := admin.get(path)
@@ -534,5 +536,132 @@ func TestTrendsInUI(t *testing.T) {
 	}
 	if resp, _ := e.do("GET", "/api/v1/trends", e.ingest, nil, ""); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("an ingest token reads trends: %d", resp.StatusCode)
+	}
+}
+
+func TestListPagesAndFilters(t *testing.T) {
+	e := newEnv(t, nil)
+	var b strings.Builder
+	b.WriteString("<testsuite>")
+	for i := range 230 {
+		fmt.Fprintf(&b, `<testcase classname="pkg" name="Test%03d"/>`, i)
+	}
+	b.WriteString(`<testcase classname="pkg" name="TestLock"><failure message="connection refused by 100% of hosts"/></testcase></testsuite>`)
+	for _, suite := range []string{"api", "e2e"} {
+		if _, err := e.client(e.ingest).Upload(context.Background(), api.UploadMeta{Suite: suite, SHA: "abc"}, []string{writeReport(t, b.String())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.srv.scorePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	admin := e.browser()
+	admin.login(e.admin)
+	for path, want := range map[string][]string{
+		"/":                                      {"No tests match.", `<a href="/?state=new"><span class="badge state-new">NEW</span> 462</a>`, `<option value="flaky,broken" selected>`},
+		"/?state=all":                            {"1 to 100 of 462", `<a rel="next" href="/?page=2&amp;state=all">`, `<option value="all" selected>`},
+		"/?state=all&page=5&suite=":              {"401 to 462 of 462", `<a rel="prev" href="/?page=4&amp;state=all">`},
+		"/?state=all&page=99":                    {"401 to 462 of 462"},
+		"/?state=all&page=-1":                    {"1 to 100 of 462"},
+		"/?state=new&suite=api&sort=name&page=2": {"101 to 200 of 231", `<a rel="next" href="/?page=3&amp;sort=name&amp;state=new&amp;suite=api">`, `<option value="api" selected>api</option>`, `<option value="name" selected>`},
+		"/?state=all&q=REFUSED+testlock":         {"1 to 2 of 2", "TestLock", `value="REFUSED testlock"`, `NEW</span> 2</a>`},
+		"/?state=all&q=100%25":                   {"1 to 2 of 2"},
+		"/?state=all&q=%22%3E%3Cb%3E":            {"No tests match.", `value="&#34;&gt;&lt;b&gt;"`},
+		"/?state=all&owner=none&quarantined=0":   {"1 to 100 of 462", `<option value="false" selected>`},
+		"/?state=flaky,new":                      {"1 to 100 of 462", `<option value="flaky,new" selected>FLAKY,NEW</option>`},
+		"/?suite=gone":                           {`<option value="gone" selected>gone</option>`},
+	} {
+		resp, body := admin.get(path)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: status %d", path, resp.StatusCode)
+		}
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s does not show %q", path, w)
+			}
+		}
+	}
+	if _, body := admin.get("/?state=all&q=lock"); strings.Contains(body, "In the last") {
+		t.Error("shows the cost of the suite above a list with a filter")
+	}
+	for _, q := range []string{"sort=bogus", "quarantined=maybe", "state=bogus", "q=" + strings.Repeat("a", 201), "q=" + strings.Repeat("a+", 11), "owner=" + strings.Repeat("a", 1001)} {
+		if resp, _ := admin.get("/?" + q); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("/?%s: status %d", q, resp.StatusCode)
+		}
+		if resp, _ := e.do("GET", "/api/v1/tests?"+q, e.read, nil, ""); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("API %s: status %d", q, resp.StatusCode)
+		}
+	}
+	if resp, _ := e.do("GET", "/api/v1/tests?offset=-1", e.read, nil, ""); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("negative offset: status %d", resp.StatusCode)
+	}
+	var list api.TestList
+	_, body := e.do("GET", "/api/v1/tests?limit=2&offset=1&sort=name&suite=api&q=pkg", e.read, nil, "")
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Total != 231 || len(list.Tests) != 2 || list.Tests[0].Name != "Test001" {
+		t.Errorf("API: %d of %d, %+v", len(list.Tests), list.Total, list.Tests)
+	}
+}
+
+func TestOwnerLinkKeepsFilters(t *testing.T) {
+	e := newEnv(t, nil)
+	xml := `<testsuite><testcase classname="pkg" name="TestA"><failure message="race"/></testcase></testsuite>`
+	for _, repo := range []string{"acme/api", ""} {
+		meta := api.UploadMeta{Repo: repo, Suite: "api", SHA: "abc"}
+		token := e.ingest
+		if repo == "" {
+			token = e.admin
+		}
+		if _, err := e.client(token).Upload(context.Background(), meta, []string{writeReport(t, xml)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.srv.scorePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Two spaces, which a CODEOWNERS file cannot have.
+	req := store.QuarantineRequest{TestRef: store.TestRef{Repo: "acme/api", Suite: "api", Key: "pkg::TestA"}, Owner: "Jane  Doe", Actor: "me"}
+	if err := e.st.Quarantine(context.Background(), req, now); err != nil {
+		t.Fatal(err)
+	}
+	admin := e.browser()
+	admin.login(e.admin)
+	_, body := admin.get("/?state=new&suite=api&sort=score&page=1&quarantined=true")
+	link := "/?owner=Jane++Doe&quarantined=true&sort=score&state=new&suite=api"
+	if !strings.Contains(html.UnescapeString(body), `href="`+link+`"`) {
+		t.Errorf("no link %s", link)
+	}
+	if _, body := admin.get(link); !strings.Contains(body, "1 to 1 of 1") || !strings.Contains(body, `value="Jane  Doe"`) {
+		t.Error("the link of an owner does not find the test")
+	}
+	if _, body := admin.get("/?state=all&owner=NONE"); !strings.Contains(body, "1 to 1 of 1") || !strings.Contains(body, "(no repository) / api") {
+		t.Error("does not find the test without an owner and a repository")
+	}
+}
+
+func TestSearchesWaitForEachOther(t *testing.T) {
+	e := newEnv(t, nil)
+	for range maxParallelSearches {
+		e.srv.searches <- struct{}{}
+	}
+	e.srv.searchWait = 10 * time.Millisecond
+	admin := e.browser()
+	admin.login(e.admin)
+	if resp, body := admin.get("/?q=lock"); resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, busySearching) || !strings.Contains(body, `value="lock"`) {
+		t.Errorf("page: %d", resp.StatusCode)
+	}
+	if resp, _ := e.do("GET", "/api/v1/tests?q=lock", e.read, nil, ""); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("API: %d", resp.StatusCode)
+	}
+	if resp, _ := admin.get("/"); resp.StatusCode != http.StatusOK {
+		t.Errorf("a list without a search waits: %d", resp.StatusCode)
+	}
+	<-e.srv.searches
+	for range 3 {
+		if resp, _ := admin.get("/?q=lock"); resp.StatusCode != http.StatusOK {
+			t.Errorf("with a free place: %d", resp.StatusCode)
+		}
 	}
 }

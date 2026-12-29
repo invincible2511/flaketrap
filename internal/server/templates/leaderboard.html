@@ -1,29 +1,48 @@
 {{define "content"}}
 {{with .Data}}
-<h1>Flaky and broken tests</h1>
+<h1>Tests</h1>
 <ul class="counts">
-  <li><span class="badge state-flaky">FLAKY</span> {{index .Counts "FLAKY"}}</li>
-  <li><span class="badge state-broken">BROKEN</span> {{index .Counts "BROKEN"}}</li>
-  <li><span class="badge state-healthy">HEALTHY</span> {{index .Counts "HEALTHY"}}</li>
-  <li><span class="badge state-new">NEW</span> {{index .Counts "NEW"}}</li>
-  <li><span class="badge state-inactive">INACTIVE</span> {{index .Counts "INACTIVE"}}</li>
+  {{range .Counts}}<li><a href="{{.URL}}"><span class="badge {{stateClass .State}}">{{.State}}</span> {{.Count}}</a></li>
+  {{end}}
 </ul>
 <form class="filters" method="get" action="/">
-  <label>Suite <input name="suite" value="{{.Suite}}" placeholder="all"></label>
-  <label>States <input name="state" value="{{.State}}"></label>
-  <button type="submit">Filter</button>
+  <label class="wide">Search <input type="search" name="q" value="{{.Search}}" maxlength="200" placeholder="name, file or error text"></label>
+  {{template "scope" .}}
+  <label>State
+    <select name="state">
+      {{range .StateChoices}}<option value="{{.Value}}"{{if eq .Value $.Data.State}} selected{{end}}>{{.Name}}</option>
+      {{end}}
+    </select>
+  </label>
+  <label>Owner <input name="owner" value="{{.Owner}}" placeholder="@team, or none"></label>
+  <label>Quarantine
+    <select name="quarantined">
+      <option value="">all</option>
+      <option value="true"{{if eq .Quarantined "true"}} selected{{end}}>in quarantine</option>
+      <option value="false"{{if eq .Quarantined "false"}} selected{{end}}>not in quarantine</option>
+    </select>
+  </label>
+  <label>Sort by
+    <select name="sort">
+      {{range .SortChoices}}<option value="{{.Value}}"{{if eq .Value $.Data.Sort}} selected{{end}}>{{.Name}}</option>
+      {{end}}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+  <a href="/">Reset</a>
 </form>
-{{with .Costs}}{{if .Builds}}
-<p>In the last {{$.Data.Days}} days, <strong>{{.BuildsBroken}} of {{.Builds}} builds</strong> failed only because of flaky or already broken tests.{{with .Lost}} Time lost: <strong>{{.}}</strong>.{{end}} <a href="/trends?suite={{$.Data.Suite}}">See the trend</a></p>
-{{end}}{{end}}
+{{if not .Filtered}}{{with .Costs}}{{if .Builds}}
+<p>In the last {{$.Data.Days}} days, <strong>{{.BuildsBroken}} of {{.Builds}} builds</strong> failed only because of tests that were flaky or already broken at that time.{{with .Lost}} Time lost: <strong>{{.}}</strong>.{{end}} <a href="/trends?repo={{$.Data.Repo}}&amp;suite={{$.Data.Suite}}">See the trend</a></p>
+{{end}}{{end}}{{end}}
 {{if .Tests}}
 <div class="scroll">
 <table>
-  <thead><tr><th>State</th><th class="num" title="Builds that failed although the change was not to blame">Builds broken</th><th class="num" title="Failed attempts and repeated runs; ~ marks an estimate">Time lost</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Suite</th><th>Variant</th><th>Test</th><th>Owner</th><th>Last failure</th></tr></thead>
+  <thead><tr><th>State</th><th>Test</th><th class="num" title="Builds that failed although the change was not to blame">Builds broken</th><th class="num" title="Failed attempts and repeated runs; ~ marks an estimate">Time lost</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Owner</th><th>Last failure</th></tr></thead>
   <tbody>
   {{range .Tests}}
   <tr>
-    <td><span class="badge {{stateClass .State}}">{{.State}}</span></td>
+    <td><span class="badge {{stateClass .State}}">{{.State}}</span>{{if .Quarantine}} <span class="sub" title="In quarantine: {{.Quarantine}}">quarantined</span>{{end}}</td>
+    <td class="key"><a href="/tests/{{.TestID}}">{{.Key}}</a><div class="sub">{{if $.Data.ManyRepos}}{{or .Repo "(no repository)"}} / {{end}}{{.Suite}}{{if .Variant}} · {{.Variant}}{{end}}</div></td>
     <td class="num">{{.BuildsBroken}}</td>
     <td class="num">{{or .Lost "-"}}</td>
     <td class="num">{{pct .Score}}</td>
@@ -31,16 +50,18 @@
     <td class="num">{{.RedRuns}}</td>
     <td class="num">{{.MixedCommits}}</td>
     <td class="num">{{.Flips}}</td>
-    <td>{{.Suite}}</td>
-    <td>{{or .Variant "-"}}</td>
-    <td class="key"><a href="/tests/{{.TestID}}">{{.Key}}</a></td>
-    <td>{{or .Owner "-"}}</td>
+    <td>{{if .Owner}}<a href="{{$.Data.OwnerURL .Owner}}">{{.Owner}}</a>{{else}}-{{end}}</td>
     <td class="msg">{{firstLine .LastFailure}}</td>
   </tr>
   {{end}}
   </tbody>
 </table>
 </div>
+<nav class="pages" aria-label="Pages">
+  <span>{{.From}} to {{.To}} of {{.Total}}</span>
+  {{if .Previous}}<a rel="prev" href="{{.Previous}}">Previous</a>{{end}}
+  {{if .Next}}<a rel="next" href="{{.Next}}">Next</a>{{end}}
+</nav>
 {{else}}
 <p class="empty">No tests match.</p>
 {{end}}

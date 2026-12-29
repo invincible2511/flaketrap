@@ -4,6 +4,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -119,6 +120,8 @@ type QuarantineList struct {
 // TestList is the body of GET tests.
 type TestList struct {
 	Tests []store.TestStatus `json:"tests"`
+	// Total counts the matches on all pages. Older servers do not send it.
+	Total int `json:"total"`
 }
 
 // Trends is the body of GET trends. Days without data are left out.
@@ -343,15 +346,51 @@ func (c *Client) RunSummary(ctx context.Context, runID int64) (store.RunSummary,
 	return out, err
 }
 
-// Tests lists test statuses. An empty states list means all states.
+// Tests lists test statuses, those that broke the most builds first. An empty
+// states list means all states.
 func (c *Client) Tests(ctx context.Context, repo, suite string, states []string) ([]store.TestStatus, error) {
 	q := url.Values{}
 	setIf(q, "repo", repo)
 	setIf(q, "suite", suite)
 	setIf(q, "state", strings.Join(states, ","))
-	var out TestList
-	err := c.do(ctx, http.MethodGet, "/api/v1/tests?"+q.Encode(), nil, "", &out)
-	return out.Tests, err
+	q.Set("limit", "5000")
+	// By name, because the costs can change between two pages.
+	q.Set("sort", string(store.SortName))
+	type row struct {
+		id           int64
+		key, variant string
+	}
+	seen := map[row]bool{}
+	read := 0
+	var all []store.TestStatus
+	for {
+		var page TestList
+		if err := c.do(ctx, http.MethodGet, "/api/v1/tests?"+q.Encode(), nil, "", &page); err != nil {
+			return nil, err
+		}
+		for _, t := range page.Tests {
+			if k := (row{t.TestID, t.Key, t.Variant}); !seen[k] {
+				seen[k] = true
+				all = append(all, t)
+			}
+		}
+		read += len(page.Tests)
+		if len(page.Tests) == 0 || read >= page.Total {
+			break
+		}
+		q.Set("offset", strconv.Itoa(read))
+	}
+	slices.SortStableFunc(all, func(a, b store.TestStatus) int {
+		var x, y store.Cost
+		if a.Cost != nil {
+			x = *a.Cost
+		}
+		if b.Cost != nil {
+			y = *b.Cost
+		}
+		return cmp.Or(cmp.Compare(y.BuildsBroken, x.BuildsBroken), cmp.Compare(y.LostMS, x.LostMS), cmp.Compare(b.Rank, a.Rank), cmp.Compare(b.Status.Score, a.Status.Score))
+	})
+	return all, nil
 }
 
 func setIf(q url.Values, k, v string) {

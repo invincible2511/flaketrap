@@ -27,7 +27,7 @@ type period struct {
 var periods = []period{{30, "30 days"}, {91, "3 months"}, {364, "1 year"}}
 
 type trendsData struct {
-	Suite   string
+	scope
 	Days    int
 	Periods []period
 	Weekly  bool
@@ -41,15 +41,20 @@ type trendsData struct {
 
 func (s *Server) trendsPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	d := trendsData{Suite: q.Get("suite"), Days: periods[0].Days, Periods: periods}
+	d := trendsData{Days: periods[0].Days, Periods: periods}
 	for _, p := range periods {
 		if q.Get("days") == strconv.Itoa(p.Days) {
 			d.Days = p.Days
 		}
 	}
+	var err error
+	if d.scope, err = s.scope(r.Context(), q.Get("repo"), q.Get("suite")); err != nil {
+		s.internalError(w, err)
+		return
+	}
 	now := s.cfg.Now()
 	slots := newSlots(now, d.Days)
-	days, err := s.st.Trend(r.Context(), "", d.Suite, slots.start(0))
+	days, err := s.st.Trend(r.Context(), d.Repo, d.Suite, slots.start(0))
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -62,11 +67,7 @@ func (s *Server) trendsPage(w http.ResponseWriter, r *http.Request) {
 			d.CountedFrom = days[i].Date
 		}
 	}
-	title := "Trends"
-	if d.Suite != "" {
-		title += " of " + d.Suite
-	}
-	s.render(w, r, http.StatusOK, "trends", pageData{Title: title, Data: d})
+	s.render(w, r, http.StatusOK, "trends", pageData{Title: "Trends", Data: d})
 }
 
 // slots divides a period that ends today into days or weeks.

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -343,14 +344,40 @@ func TestTestsQueryStrings(t *testing.T) {
 	if _, err := c.Tests(context.Background(), "acme/api", "api", nil); err != nil {
 		t.Fatal(err)
 	}
-	if got.URL.Path != "/api/v1/tests" || got.URL.RawQuery != "repo=acme%2Fapi&suite=api" {
+	if got.URL.Path != "/api/v1/tests" || got.URL.RawQuery != "limit=5000&repo=acme%2Fapi&sort=name&suite=api" {
 		t.Fatalf("tests empty states = %s %s", got.URL.Path, got.URL.RawQuery)
 	}
 	if _, err := c.Tests(context.Background(), "", "api", []string{"new", "retried"}); err != nil {
 		t.Fatal(err)
 	}
-	if got.URL.RawQuery != "suite=api&state=new%2Cretried" && got.URL.RawQuery != "state=new%2Cretried&suite=api" {
+	if got.URL.RawQuery != "limit=5000&sort=name&state=new%2Cretried&suite=api" {
 		t.Fatalf("tests states = %s", got.URL.RawQuery)
+	}
+}
+
+func TestTestsReadsAllPages(t *testing.T) {
+	for name, total := range map[string]string{"with total": `,"total":5`, "older server": ""} {
+		var offsets []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			offsets = append(offsets, r.URL.Query().Get("offset"))
+			w.Header().Set("Content-Type", "application/json")
+			// b moved to the second page between the two requests.
+			rows := []string{`{"key":"a"},{"key":"b","builds_broken":1}`, `{"key":"b","builds_broken":1},{"key":"c","builds_broken":7}`, `{"key":"d"}`}[len(offsets)-1]
+			fmt.Fprint(w, `{"tests":[`+rows+`]`+total+`}`)
+		}))
+		rows, err := freshClient(t, srv.URL, "tok", "").Tests(context.Background(), "", "", nil)
+		srv.Close()
+		wantRows, wantOffsets := "cbad", []string{"", "2", "4"}
+		if total == "" {
+			wantRows, wantOffsets = "ba", []string{""}
+		}
+		var got string
+		for _, r := range rows {
+			got += r.Key
+		}
+		if err != nil || got != wantRows || !slices.Equal(offsets, wantOffsets) {
+			t.Errorf("%s: %q, offsets %q, %v", name, got, offsets, err)
+		}
 	}
 }
 

@@ -16,6 +16,7 @@ Before version 1.0 the API may still change. The release notes say when it does.
 |---|---|---|
 | `GET /tests` | read, admin | List tests with their state |
 | `GET /tests/{id}` | read, admin | One test with its history |
+| `GET /trends` | read, admin | What flaky tests cost on each day |
 | `GET /runs` | read, admin | List recent runs |
 | `GET /runs/{id}/summary` | ingest, read, admin | Failing tests of one run |
 | `GET /quarantine` | ingest, read, admin | List quarantined tests |
@@ -29,7 +30,19 @@ An ingest token sees only its own repository.
 
 `GET /api/v1/tests?repo=acme/api&suite=api&state=flaky,broken&limit=100`
 
-All parameters are optional. `limit` is 500 by default and 5,000 at most. The tests that broke the most builds come first.
+All parameters are optional:
+
+| Parameter | Meaning |
+|---|---|
+| `repo`, `suite` | Only this repository or suite |
+| `state` | One or more states, such as `flaky,broken`. All by default. |
+| `q` | Words that must all be in the name, the file or a stored error of the test, in any case. At most 10 words and 200 characters. |
+| `owner` | Only tests of this owner, such as `@acme/storage`. `none` finds tests without an owner. |
+| `quarantined` | `true` or `false` |
+| `sort` | `builds` (default): broke the most builds first. `time`: cost the most time. `score`: highest score. `since`: latest change of state. `name`: by suite and name. |
+| `limit`, `offset` | `limit` is 500 by default and 5,000 at most. `offset` skips tests, to read the next page. |
+
+`total` in the answer counts the matches on all pages. A test with several variants counts once for each.
 
 ```json
 {
@@ -57,11 +70,12 @@ All parameters are optional. `limit` is 500 by default and 5,000 at most. The te
       "last_evidence": "2026-12-23T10:05:00Z",
       "since": "2026-12-23T10:06:00Z"
     }
-  ]
+  ],
+  "total": 1
 }
 ```
 
-`builds_broken` and `lost_ms` are [what the test cost](/flaketrap/tasks/costs/) in the last 14 days. `"lost_estimated": true` means that a part of the time is an estimate.
+`builds_broken` and `lost_ms` are [what the test cost](/flaketrap/tasks/costs/) in the last 14 days. `"lost_estimated": true` means that a part of the time is an estimate. A test in quarantine also has `quarantine` with the mode, such as `"mute-known"`.
 
 ## One test
 

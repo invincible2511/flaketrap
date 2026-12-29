@@ -1,6 +1,6 @@
 {{define "content"}}
 {{with .Data}}
-<p class="crumb"><a href="/?suite={{.Suite}}">{{.Suite}}</a></p>
+<p class="crumb"><a href="/?repo={{.Repo}}&amp;suite={{.Suite}}">{{.Suite}}</a></p>
 <h1 class="key">{{.Key}}</h1>
 <p class="meta">{{if .File}}{{.File}} · {{end}}{{if .Owner}}owner {{.Owner}} · {{end}}first seen {{ago .FirstSeen}} · last seen {{ago .LastSeen}}</p>
 

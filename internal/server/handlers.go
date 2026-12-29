@@ -19,7 +19,6 @@ import (
 	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/quarantine"
-	"github.com/invincible2511/flaketrap/internal/score"
 	"github.com/invincible2511/flaketrap/internal/store"
 )
 
@@ -476,47 +475,6 @@ func (s *Server) storeError(w http.ResponseWriter, err error) bool {
 		s.internalError(w, err)
 	}
 	return true
-}
-
-func parseStates(v string) ([]score.State, error) {
-	var out []score.State
-	for _, p := range strings.Split(v, ",") {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		switch st := score.State(strings.ToUpper(p)); st {
-		case score.Flaky, score.Broken, score.Healthy, score.New, score.Inactive:
-			out = append(out, st)
-		case "ALL":
-			return nil, nil
-		default:
-			return nil, fmt.Errorf("unknown state %q", p)
-		}
-	}
-	return out, nil
-}
-
-func (s *Server) listTests(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	states, err := parseStates(q.Get("state"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 {
-		limit = 500
-	}
-	rows, err := s.st.Statuses(r.Context(), store.Filter{Repo: q.Get("repo"), Suite: q.Get("suite"), States: states, Limit: min(limit, 5000)}, s.cfg.Now())
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	if rows == nil {
-		rows = []store.TestStatus{}
-	}
-	writeJSON(w, http.StatusOK, api.TestList{Tests: rows})
 }
 
 func (s *Server) testDetail(w http.ResponseWriter, r *http.Request) {

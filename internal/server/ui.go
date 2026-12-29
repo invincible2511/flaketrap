@@ -78,7 +78,7 @@ var funcs = template.FuncMap{
 func newUI() (*ui, error) {
 	u := &ui{pages: map[string]*template.Template{}}
 	for _, page := range []string{"login", "leaderboard", "trends", "test", "run"} {
-		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/chart.html", "templates/"+page+".html")
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/chart.html", "templates/scope.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, fmt.Errorf("server: parse template %s: %w", page, err)
 		}
@@ -236,54 +236,6 @@ func setCookie(w http.ResponseWriter, r *http.Request, name, value string, maxAg
 
 func withPrincipal(r *http.Request, p principal) context.Context {
 	return context.WithValue(r.Context(), ctxKey{}, p)
-}
-
-type leaderboardData struct {
-	Suite  string
-	State  string
-	Tests  []store.TestStatus
-	Runs   []store.RunInfo
-	Counts map[string]int
-	// Costs are those of the last Days days.
-	Costs store.CostSummary
-	Days  int
-}
-
-func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	state := q.Get("state")
-	if state == "" {
-		state = "flaky,broken"
-	}
-	states, err := parseStates(state)
-	if err != nil {
-		s.render(w, r, http.StatusBadRequest, "leaderboard", pageData{Title: "Flaky tests", Error: err.Error(), Data: leaderboardData{}})
-		return
-	}
-	d := leaderboardData{Suite: q.Get("suite"), State: state}
-	if d.Tests, err = s.st.Statuses(r.Context(), store.Filter{Suite: d.Suite, States: states, Limit: 500}, s.cfg.Now()); err != nil {
-		s.internalError(w, err)
-		return
-	}
-	if d.Runs, err = s.st.Runs(r.Context(), store.RunFilter{Suite: d.Suite, Limit: 20}); err != nil {
-		s.internalError(w, err)
-		return
-	}
-	d.Days = int(s.cfg.Score.Window / (24 * time.Hour))
-	if d.Costs, err = s.st.Costs(r.Context(), "", d.Suite, s.cfg.Now().Add(-s.cfg.Score.Window)); err != nil {
-		s.internalError(w, err)
-		return
-	}
-	counts, err := s.st.StateCounts(r.Context())
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	d.Counts = map[string]int{}
-	for st, n := range counts {
-		d.Counts[string(st)] = n
-	}
-	s.render(w, r, http.StatusOK, "leaderboard", pageData{Title: "Flaky tests", Data: d})
 }
 
 type testData struct {

@@ -322,26 +322,5 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 	return d, nil
 }
 
-// StateCounts returns the number of statuses in each state.
-func (s *Store) StateCounts(ctx context.Context) (map[score.State]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT state, COUNT(*) FROM test_status GROUP BY state`)
-	if err != nil {
-		return nil, fmt.Errorf("store: state counts: %w", err)
-	}
-	defer rows.Close()
-	out := map[score.State]int{}
-	for rows.Next() {
-		var (
-			st string
-			n  int
-		)
-		if err := rows.Scan(&st, &n); err != nil {
-			return nil, err
-		}
-		out[score.State(st)] = n
-	}
-	return out, rows.Err()
-}
-
 // Ping checks that the database answers.
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }

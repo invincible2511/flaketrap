@@ -1,0 +1,18 @@
+{{define "scope"}}
+  {{if .ManyRepos}}
+  <label>Repository
+    <select name="repo">
+      <option value="">all</option>
+      {{range .Repos}}<option value="{{.}}"{{if eq . $.Repo}} selected{{end}}>{{.}}</option>
+      {{end}}
+    </select>
+  </label>
+  {{else if .Repo}}<input type="hidden" name="repo" value="{{.Repo}}">{{end}}
+  <label>Suite
+    <select name="suite">
+      <option value="">all</option>
+      {{range .Suites}}<option value="{{.}}"{{if eq . $.Suite}} selected{{end}}>{{.}}</option>
+      {{end}}
+    </select>
+  </label>
+{{end}}
