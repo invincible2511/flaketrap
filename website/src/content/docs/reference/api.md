@@ -104,7 +104,7 @@ curl -H "Authorization: Bearer $FLAKETRAP_TOKEN" \
 
 If you ran the failed tests again, send those reports as `rerun-1`, the ones of a second rerun as `rerun-2`, up to `rerun-10`. A test that failed before and passes then is stored as passed on retry, and a new failure counts as a failure.
 
-To send [the owners](/flaketrap/tasks/owners/) of tests, add a field `owners` with JSON such as `{"example.com/api/store::TestLock": "@acme/storage"}`. An empty text means that a test has no owner. Tests that you leave out keep the owner they had.
+To send [the owners](/flaketrap/tasks/owners/) of tests, add one field `owners` with JSON, plain or compressed with gzip, such as `{"example.com/api/store::TestLock": "@acme/storage"}`. An empty text means that a test has no owner. Tests that you leave out keep the owner they had.
 
 `suite` is required. `meta` can also have `tree` (the output of `git rev-parse --verify --quiet "$SHA^{tree}"`, so that commits with the same files [are compared](/flaketrap/reference/how-scoring-works/#evidence)), `variant`, `pr`, `job`, `attempt`, `started_at`, `commit_time` and `cancelled`. The answer is 202:
 

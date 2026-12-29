@@ -184,13 +184,17 @@ func multipartBody(t *testing.T, meta string, reports ...[]byte) (*bytes.Buffer,
 
 func TestUploadRefusesBadOwners(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.MaxUploadBytes = 32 << 20 })
-	for name, owners := range map[string]string{
-		"not JSON": "* @me", "not text": `{"a":["@me"]}`, "too large": `{"a":"` + strings.Repeat("x", api.MaxOwnersBytes) + `"}`,
+	large := `{"a":"` + strings.Repeat("x", api.MaxOwnersBytes) + `"}`
+	for name, fields := range map[string][]string{
+		"not JSON": {"* @me"}, "not text": {`{"a":["@me"]}`}, "too large": {large}, "too large, compressed": {string(gz([]byte(large)))},
+		"cut off": {string(gz([]byte(`{"a":"@me"}`))[:20])}, "twice": {`{"a":"@me"}`, `{"b":"@me"}`},
 	} {
 		var buf bytes.Buffer
 		mw := multipart.NewWriter(&buf)
 		_ = mw.WriteField(api.FieldMeta, `{"suite":"api"}`)
-		_ = mw.WriteField(api.FieldOwners, owners)
+		for _, owners := range fields {
+			_ = mw.WriteField(api.FieldOwners, owners)
+		}
 		w, _ := mw.CreateFormFile(api.FieldReport, "r.xml")
 		_, _ = w.Write([]byte(reportXML))
 		_ = mw.Close()
@@ -587,7 +591,7 @@ func TestUploadsWithOneTreeAreOneCommit(t *testing.T) {
 	if err := e.srv.scorePending(ctx); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := e.st.Statuses(ctx, store.Filter{})
+	rows, err := e.st.Statuses(ctx, store.Filter{}, time.Now())
 	if err != nil || len(rows) != 1 || rows[0].Commits != 1 || rows[0].MixedCommits != 1 {
 		t.Fatalf("statuses = %+v, %v; want one mixed commit", rows, err)
 	}

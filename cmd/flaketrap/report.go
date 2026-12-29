@@ -140,7 +140,7 @@ comes from a flaketrap server, which scores in the background.`)
 	}); err != nil {
 		return err
 	}
-	rows, err := st.Statuses(ctx, store.Filter{Repo: *repo, Suite: *suite, States: want})
+	rows, err := st.Statuses(ctx, store.Filter{Repo: *repo, Suite: *suite, States: want}, time.Now())
 	if err != nil {
 		return err
 	}

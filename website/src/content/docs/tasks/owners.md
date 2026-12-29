@@ -21,7 +21,9 @@ The command sends the owners of the tests that failed. A test gets its owner the
 | GitHub | `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS` |
 | GitLab | `CODEOWNERS`, `docs/CODEOWNERS`, `.gitlab/CODEOWNERS` |
 
-The rules are those of the host. On GitLab, a test can have owners from several sections, and flaketrap shows them all.
+The rules are those of the host. flaketrap knows the host from GitHub Actions or GitLab CI/CD. On other CI services it looks for `github` or `gitlab` in the address of the `origin` remote. If neither is there, a file with sections such as `[Backend]` is read like GitLab does, and any other file like GitHub does.
+
+On GitLab, a test can have owners from several sections, and flaketrap shows them all, up to 200 characters. The `CODEOWNERS` files of Gitea, Forgejo and Bitbucket work in another way and are not supported.
 
 ## How the file of a test is found
 
@@ -32,16 +34,18 @@ Some reports name the file of each test. For the others, flaketrap looks for it 
 | Cypress, RSpec | The file in the report |
 | Jest | The file in the report, with [`addFileAttribute`](/flaketrap/runners/jest/) set to `"true"` |
 | Playwright, Vitest | The path in the report |
-| pytest | The module, such as `tests.test_orders` |
+| pytest | The module, such as `tests.test_orders`. Its path must contain `test` |
 | Go | The package and the name of the test function |
 | Maven, Gradle | The class and its package |
-| .NET | The class. The file must have the same name, such as `OrderTests.cs` |
+| .NET | The class and its namespace. The file must have the name of the class, such as `OrderTests.cs` |
 
-If several files fit and they have different owners, the owner stays empty. flaketrap does not guess.
+If several files fit, those below the directory in which the command runs go first. If they still have different owners, the owner stays empty: flaketrap does not guess. In a monorepo it helps to run the command in the directory of the package.
+
+The search takes 10 seconds at most, so that it cannot hold up your build. When the time is up, the results are sent without owners.
 
 ## Set the owner yourself
 
-Give an owner when you [quarantine a test](/flaketrap/tasks/quarantine/), in the web UI or with `-owner`. It goes before the one from `CODEOWNERS` as long as the test is in quarantine.
+Give an owner when you [quarantine a test](/flaketrap/tasks/quarantine/), in the web UI or with `-owner`. It goes before the one from `CODEOWNERS` as long as the test is in quarantine. When the quarantine ends, the one from `CODEOWNERS` is shown again.
 
 ## The owner is missing
 

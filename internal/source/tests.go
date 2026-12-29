@@ -1,12 +1,15 @@
 package source
 
 import (
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // module is a Go module of the working tree.
@@ -36,9 +39,22 @@ func (l *Locator) index() {
 	}
 }
 
+// maxSource bounds what is read of a source file.
+const maxSource = 1 << 20
+
 // read returns the contents of a tracked file, or nothing if it is missing.
+// The repository may track a link to a device or a pipe, which never ends.
 func (l *Locator) read(f string) []byte {
-	b, _ := os.ReadFile(filepath.Join(filepath.FromSlash(l.co.Root), filepath.FromSlash(f)))
+	name := filepath.Join(filepath.FromSlash(l.co.Root), filepath.FromSlash(f))
+	if fi, err := os.Lstat(name); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	in, err := os.Open(name)
+	if err != nil {
+		return nil
+	}
+	defer in.Close()
+	b, _ := io.ReadAll(io.LimitReader(in, maxSource))
 	return b
 }
 
@@ -46,23 +62,19 @@ var (
 	goFunc     = regexp.MustCompile(`(?m)^func (\w+)\(`)
 	moduleLine = regexp.MustCompile(`(?m)^module\s+"?([^\s"]+)`)
 	identifier = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_]*$`)
+	// scopeLine is the package or namespace of a class. An F# module takes
+	// the place of the class.
+	scopeLine = regexp.MustCompile(`(?mi)^[\x{feff} \t]*(?:package|namespace|module)[ \t]+([\p{L}\p{N}_.` + "`" + `]+)[ \t]*[;{]?[ \t]*(?:=|//.*)?\r?$`)
 )
 
-// TestFiles returns the tracked files that can hold a test: the one its
-// report names, or else those that fit its classname. Several files mean
-// that the report does not say which one it is.
+// TestFiles returns the tracked files that can hold a test: those that fit
+// the path in its report, or else its classname. Several files mean that the
+// report does not say which one it is.
 func (l *Locator) TestFiles(reported, classname, name string) []string {
 	l.index()
 	// Some runners write the path of the file as the classname.
 	for _, p := range []string{reported, classname} {
-		if p == "" {
-			continue
-		}
-		if f, _ := l.resolve(p, classname+"::"); f != "" {
-			return []string{f}
-		}
-		p = cleanPath(p)
-		if fs := l.ending(l.byBase[path.Base(p)], p); len(fs) > 0 {
+		if fs := l.pathFiles(p, classname); len(fs) > 0 {
 			return fs
 		}
 	}
@@ -70,6 +82,53 @@ func (l *Locator) TestFiles(reported, classname, name string) []string {
 		return fs
 	}
 	return l.classFiles(classname)
+}
+
+// pathFiles returns the files that path p of a report can mean. In contrast
+// to resolve it does not prefer one of them: in a monorepo, a path is often
+// relative to a package that the report does not name.
+func (l *Locator) pathFiles(p, classname string) []string {
+	if p == "" {
+		return nil
+	}
+	p = cleanPath(p)
+	same := l.byBase[path.Base(p)]
+	if !strings.HasPrefix(p, "/") {
+		files := ending(same, p)
+		if own := keep(files, func(f string) bool { return ownsTest(f, classname+"::") }); len(own) > 0 {
+			return own
+		}
+		return l.nearest(files)
+	}
+	if rel, ok := strings.CutPrefix(p, l.root+"/"); ok && l.root != "" {
+		return keep(same, func(f string) bool { return f == rel })
+	}
+	if dependency.MatchString(p) {
+		return nil
+	}
+	// Another mount of the tree or of a directory in it, such as in a
+	// container. The name of the file alone says too little.
+	longest := 2
+	var files []string
+	for _, f := range same {
+		switch n := commonEnd(p, f); {
+		case n > longest:
+			longest, files = n, []string{f}
+		case n == longest:
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
+// commonEnd counts the names that two paths have in common at their end.
+func commonEnd(a, b string) int {
+	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+	n := 0
+	for n < len(as) && n < len(bs) && as[len(as)-1-n] == bs[len(bs)-1-n] {
+		n++
+	}
+	return n
 }
 
 // goFiles returns the test files of a Go package, or only the one that has
@@ -131,42 +190,73 @@ func (l *Locator) classFiles(class string) []string {
 	if slices.ContainsFunc(parts, func(p string) bool { return !identifier.MatchString(p) }) {
 		return nil
 	}
-	last := parts[len(parts)-1]
-	ext := func(files []string, exts ...string) []string {
-		return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return !slices.Contains(exts, path.Ext(f)) })
+	last := len(parts) - 1
+	var files []string
+	for _, f := range l.byStem[parts[last]] {
+		if path.Ext(f) != ".py" && l.declares(f, class) {
+			files = append(files, f)
+		}
 	}
-	if fs := l.ending(ext(l.byStem[last], ".java", ".kt", ".groovy", ".scala"), strings.Join(parts, "/")); len(fs) > 0 {
-		return fs
+	if len(files) > 0 {
+		return l.nearest(files)
 	}
 	// pytest appends the classes in a module to its name.
 	for n := len(parts); n > 0; n-- {
-		if n < len(parts) && !strings.Contains(parts[n-1], "test") {
-			continue
+		module := strings.Join(parts[:n], "/")
+		if !strings.Contains(strings.ToLower(module), "test") {
+			break
 		}
-		if fs := l.ending(ext(l.byStem[parts[n-1]], ".py"), strings.Join(parts[:n], "/")); len(fs) > 0 {
-			return fs
+		py := keep(l.byStem[parts[n-1]], func(f string) bool { return path.Ext(f) == ".py" })
+		if fs := ending(py, module+".py"); len(fs) > 0 {
+			return l.nearest(fs)
+		}
+		if r, _ := utf8.DecodeRuneInString(parts[n-1]); !unicode.IsUpper(r) {
+			break
 		}
 	}
-	// In these languages the directory does not have to follow the name.
-	return l.nearest(ext(l.byStem[last], ".kt", ".cs", ".fs", ".vb"))
+	return nil
 }
 
-// ending returns the files whose path, with or without extension, ends in p.
-func (l *Locator) ending(files []string, p string) []string {
-	var out []string
-	for _, f := range files {
-		if g := "/" + f; strings.HasSuffix(g, "/"+p) || strings.HasSuffix(strings.TrimSuffix(g, path.Ext(g)), "/"+p) {
-			out = append(out, f)
+// declares reports whether f, which has the name of a class, is in the
+// package or namespace of that class. Kotlin and .NET do not need the
+// directories to follow it.
+func (l *Locator) declares(f, class string) bool {
+	scope := ""
+	if i := strings.LastIndexByte(class, '.'); i > 0 {
+		scope = class[:i]
+	}
+	if scope != "" && strings.HasSuffix("/"+path.Dir(f), "/"+strings.ReplaceAll(scope, ".", "/")) {
+		return true
+	}
+	found := scopeLine.FindAllSubmatch(l.read(f), -1)
+	for _, m := range found {
+		if s := strings.ReplaceAll(string(m[1]), "`", ""); s == scope || s == class {
+			return true
 		}
 	}
-	return l.nearest(out)
+	return scope == "" && len(found) == 0
+}
+
+// ending returns the files whose path ends in p.
+func ending(files []string, p string) []string {
+	return keep(files, func(f string) bool { return strings.HasSuffix("/"+f, "/"+p) })
 }
 
 // nearest prefers the files below the directory the tests ran in.
 func (l *Locator) nearest(files []string) []string {
 	dir := strings.TrimSuffix(l.dir, "/") + "/"
-	if near := slices.DeleteFunc(slices.Clone(files), func(f string) bool { return !strings.HasPrefix(f, dir) }); len(near) > 0 {
+	if near := keep(files, func(f string) bool { return strings.HasPrefix(f, dir) }); len(near) > 0 {
 		return near
 	}
 	return files
+}
+
+func keep(files []string, ok func(string) bool) []string {
+	var out []string
+	for _, f := range files {
+		if ok(f) {
+			out = append(out, f)
+		}
+	}
+	return out
 }

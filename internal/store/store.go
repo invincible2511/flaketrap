@@ -229,7 +229,8 @@ type Run struct {
 	IdemKey string
 }
 
-// maxOwner bounds the owners of one test, which are shown in tables.
+// maxOwner bounds the owners of one test, which are shown in tables. The rest
+// becomes "...".
 const maxOwner = 200
 
 // owner returns the owner of the test with key as text for the database, or
@@ -242,6 +243,7 @@ func (r Run) owner(key string) *string {
 	var b strings.Builder
 	for _, w := range strings.FieldsFunc(strings.ToValidUTF8(o, ""), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		if b.Len()+1+len(w) > maxOwner {
+			b.WriteString(" ...")
 			break
 		}
 		if b.Len() > 0 {
@@ -249,13 +251,17 @@ func (r Run) owner(key string) *string {
 		}
 		b.WriteString(w)
 	}
-	o = b.String()
+	o = strings.TrimSpace(b.String())
 	return &o
 }
 
 // ownerSQL selects the owner of test t. One that a person gave with the
-// quarantine entry goes before the one from CODEOWNERS.
-const ownerSQL = `COALESCE((SELECT NULLIF(qo.owner, '') FROM quarantine qo WHERE qo.test_id = t.id), t.owner)`
+// quarantine entry q goes before the one from CODEOWNERS.
+const ownerSQL = `COALESCE(NULLIF(q.owner, ''), t.owner)`
+
+// activeJoin joins the quarantine entry of test t that is in force at the
+// time in its argument.
+const activeJoin = ` LEFT JOIN quarantine q ON q.test_id = t.id AND (q.expires_at IS NULL OR q.expires_at > ?)`
 
 // IngestResult reports what Ingest stored.
 type IngestResult struct {
@@ -831,7 +837,7 @@ type Filter struct {
 }
 
 // Statuses lists stored statuses, highest rank first.
-func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
+func (s *Store) Statuses(ctx context.Context, f Filter, now time.Time) ([]TestStatus, error) {
 	query := `SELECT t.id, re.name, su.name, t.key, t.classname, t.name, t.file, ` + ownerSQL + `, ts.variant, ts.state, ts.score, ts.rank,
 			ts.runs, ts.red_runs, ts.commits, ts.mixed_commits, ts.flips, ts.last_evidence, ts.since,
 			COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id
@@ -839,9 +845,9 @@ func (s *Store) Statuses(ctx context.Context, f Filter) ([]TestStatus, error) {
 		FROM test_status ts
 		JOIN tests t ON t.id = ts.test_id
 		JOIN suites su ON su.id = t.suite_id
-		JOIN repos re ON re.id = su.repo_id
+		JOIN repos re ON re.id = su.repo_id` + activeJoin + `
 		WHERE 1 = 1`
-	var args []any
+	args := []any{now.UnixMilli()}
 	if f.Repo != "" {
 		query += ` AND re.name = ?`
 		args = append(args, f.Repo)

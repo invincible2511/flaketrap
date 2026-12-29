@@ -258,7 +258,7 @@ func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := leaderboardData{Suite: q.Get("suite"), State: state}
-	if d.Tests, err = s.st.Statuses(r.Context(), store.Filter{Suite: d.Suite, States: states, Limit: 500}); err != nil {
+	if d.Tests, err = s.st.Statuses(r.Context(), store.Filter{Suite: d.Suite, States: states, Limit: 500}, time.Now()); err != nil {
 		s.internalError(w, err)
 		return
 	}

@@ -1,10 +1,12 @@
 package owners
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func check(t *testing.T, r *Rules, want map[string]string) {
@@ -37,7 +39,7 @@ a/**/z.py @deep
 [id].js @x
 broken.js not-an-owner
 /one/file?.c @q
-`), false)
+`), GitHub)
 	check(t, r, map[string]string{
 		"README":               "@global-owner1 @global-owner2",
 		"a/b/c.js":             "@js-owner",
@@ -64,7 +66,7 @@ broken.js not-an-owner
 		"deep/logs":            "@octologs",
 		"tests/büro/file.html": "@global-owner1 @global-owner2",
 	})
-	check(t, Parse([]byte("docs/* @d\n/* @root\nbüro/ @b\n"), false), map[string]string{
+	check(t, Parse([]byte("docs/* @d\n/* @root\nbüro/ @b\n"), GitHub), map[string]string{
 		"docs/a.md": "@d", "docs/deep/a.md": "", "a.md": "@root", "b/a.md": "", "büro/x": "@b",
 	})
 }
@@ -82,12 +84,19 @@ config/db/database-setup.md @docs-team
 ^[Documentation]
 *.md @docs
 !CHANGELOG.md
+!HISTORY.md
 CHANGELOG.md @never
 
 [DATABASE] @other
 sql/ 
+/raw/** @raw
+/app/[a-c]*/x[!0-9].tsx @web
+/\[id]/page.tsx @id
+
 [id]/page.tsx @web
-`), true)
+after/ 
+^[broken @x
+`), GitLab)
 	check(t, r, map[string]string{
 		"main.go":                     "@default",
 		"x/y/README.md":               "@readme @docs",
@@ -95,17 +104,52 @@ sql/
 		"x/internal/README.md":        "@internal @docs",
 		"model/db/a.rb":               "@default @dba @dba2",
 		"config/db/database-setup.md": "@default @docs-team @docs",
-		"CHANGELOG.md":                "@default",
+		"CHANGELOG.md":                "@default @never",
+		"HISTORY.md":                  "@default",
 		"sql/a.sql":                   "@default @other",
-		"app/[id]/page.tsx":           "@default @web",
+		"raw/a":                       "@default @raw",
+		"raw/a/b":                     "@default",
+		"app/beta/xy.tsx":             "@default @web",
+		"app/beta/x1.tsx":             "@default",
+		"app/delta/xy.tsx":            "@default",
+		"[id]/page.tsx":               "@default @id",
+		"i/page.tsx":                  "@default",
+		"after/a":                     "@default @web",
 	})
-	// A section shows that the file is for GitLab.
-	check(t, Parse([]byte("[Docs]\ninternal/README.md @docs\n"), false), map[string]string{"x/internal/README.md": "@docs"})
+}
+
+func TestHost(t *testing.T) {
+	file := []byte("internal/README.md @docs\n/docs @docs\n[Backend]\n*.go @go\n")
+	for host, want := range map[Host]map[string]string{
+		GitHub:  {"x/internal/README.md": "", "docs/a.md": "@docs"},
+		GitLab:  {"x/internal/README.md": "@docs", "docs/a.md": ""},
+		Unknown: {"x/internal/README.md": "@docs", "docs/a.md": ""},
+	} {
+		check(t, Parse(file, host), want)
+	}
+	check(t, Parse([]byte("/docs @docs\n[id].js @x\n"), Unknown), map[string]string{"docs/a.md": "@docs"})
+}
+
+// Every failed test asks for owners while its build waits.
+func TestLargeFile(t *testing.T) {
+	var b strings.Builder
+	for i := range 60000 {
+		fmt.Fprintf(&b, "/services/s%d/**/*_test.go @team%d\n", i, i)
+	}
+	b.WriteString(strings.Repeat("*", 1<<20) + "x @stars\n")
+	start := time.Now()
+	r := Parse([]byte(b.String()), GitHub)
+	for range 20 {
+		check(t, r, map[string]string{"services/s0/a/b/c_test.go": "@team0", "services/none/a_test.go": ""})
+	}
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("took %s", d)
+	}
 }
 
 func TestLoad(t *testing.T) {
 	root := t.TempDir()
-	if r, err := Load(root, false); r != nil || err != nil {
+	if r, err := Load(root, GitHub); r != nil || err != nil {
 		t.Fatalf("without a file: %v, %v", r, err)
 	}
 	put := func(dir, owner string) {
@@ -121,33 +165,50 @@ func TestLoad(t *testing.T) {
 		dir            string
 		github, gitlab string
 	}{
-		{".gitlab", "@.gitlab", "@.gitlab"},
+		{".gitlab", "", "@.gitlab"},
 		{"docs", "@docs", "@docs"},
 		{".", "@.", "@."},
 		{".github", "@.github", "@."},
 	} {
 		put(s.dir, "@"+s.dir)
-		for gitlab, want := range map[bool]string{false: s.github, true: s.gitlab} {
-			r, err := Load(root, gitlab)
+		for host, want := range map[Host]string{GitHub: s.github, GitLab: s.gitlab} {
+			r, err := Load(root, host)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Join(r.Of("a"), " "); got != want {
-				t.Errorf("after %s, gitlab %t: %q, want %q", s.dir, gitlab, got, want)
+			got := ""
+			if r != nil {
+				got = strings.Join(r.Of("a"), " ")
+			}
+			if got != want {
+				t.Errorf("after %s, host %d: %q, want %q", s.dir, host, got, want)
 			}
 		}
 	}
 	if err := os.WriteFile(filepath.Join(root, ".github", "CODEOWNERS"), make([]byte, maxBytes+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(root, false); err == nil {
+	if _, err := Load(root, GitHub); err == nil {
 		t.Error("read a file that is too large")
 	}
 }
 
+func TestLoadOddPlaces(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".github"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "CODEOWNERS"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Load(root, Unknown); r != nil || err != nil {
+		t.Errorf("a file instead of a directory and the other way round: %v, %v", r, err)
+	}
+}
+
 func FuzzParse(f *testing.F) {
-	f.Add("* @a\n[S] @b\n/x/**/y?\\ z/ @c # d\n", "x/y", true)
-	f.Fuzz(func(_ *testing.T, file, path string, gitlab bool) {
-		Parse([]byte(file), gitlab).Of(path)
+	f.Add("* @a\n[S] @b\n/x/**/y?\\ z/ @c # d\n", "x/y", 2)
+	f.Fuzz(func(_ *testing.T, file, path string, host int) {
+		Parse([]byte(file), Host(host)).Of(path)
 	})
 }

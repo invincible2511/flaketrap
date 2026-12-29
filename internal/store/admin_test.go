@@ -217,7 +217,7 @@ func TestRescoreRunsTouchesOnlyThatRun(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("rescored %d statuses, want 1", n)
 	}
-	rows, _ := s.Statuses(ctx, Filter{})
+	rows, _ := s.Statuses(ctx, Filter{}, t0)
 	if len(rows) != 1 || rows[0].Key != "c::b" || rows[0].TestID == 0 {
 		t.Fatalf("statuses = %+v", rows)
 	}
@@ -237,7 +237,7 @@ func TestRescoreRunsCountsARunFromAFastClock(t *testing.T) {
 	if _, err := s.RescoreRuns(ctx, []int64{got.RunID}, now, score.DefaultConfig(), ProtectedBranches(nil)); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := s.Statuses(ctx, Filter{}); err != nil || len(rows) != 1 || rows[0].Runs != 1 {
+	if rows, err := s.Statuses(ctx, Filter{}, t0); err != nil || len(rows) != 1 || rows[0].Runs != 1 {
 		t.Errorf("statuses = %+v, %v; want the run counted", rows, err)
 	}
 }
@@ -248,7 +248,7 @@ func TestRescoreRunsAgreesWithRescore(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
 	s := open(t)
 	states := func() map[string]score.State {
-		rows, err := s.Statuses(ctx, Filter{})
+		rows, err := s.Statuses(ctx, Filter{}, t0)
 		if err != nil {
 			t.Fatal(err)
 		}

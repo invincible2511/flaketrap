@@ -147,8 +147,7 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 	sum.Run = r
 	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.key, t.file, `+ownerSQL+`, r.variant, r.outcome, r.attempts, r.failed_attempts,
 			COALESCE(ts.state, ''),
-			COALESCE((SELECT q.mode FROM quarantine q WHERE q.test_id = t.id
-				AND (q.expires_at IS NULL OR q.expires_at > ?)), ''),
+			COALESCE(q.mode, ''),
 			`+brokenSQL+`,
 			r.failure_fp, ru.created_at,
 			CASE WHEN ROW_NUMBER() OVER (ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant) <= ?
@@ -157,9 +156,9 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 		FROM results r
 		JOIN runs ru ON ru.id = r.run_id
 		JOIN tests t ON t.id = r.test_id
-		LEFT JOIN test_status ts ON ts.test_id = r.test_id AND ts.variant = r.variant
+		LEFT JOIN test_status ts ON ts.test_id = r.test_id AND ts.variant = r.variant`+activeJoin+`
 		WHERE r.run_id = ? AND r.failed_attempts > 0
-		ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant`, now.UnixMilli(), summaryMessages, runID)
+		ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant`, summaryMessages, now.UnixMilli(), runID)
 	if err != nil {
 		return sum, fmt.Errorf("store: run %d tests: %w", runID, err)
 	}
@@ -246,7 +245,7 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 		first, last int64
 	)
 	err := s.db.QueryRowContext(ctx, `SELECT t.id, re.name, su.name, t.key, t.classname, t.name, t.file, `+ownerSQL+`, t.first_seen, t.last_seen
-		FROM tests t JOIN suites su ON su.id = t.suite_id JOIN repos re ON re.id = su.repo_id WHERE t.id = ?`, testID).
+		FROM tests t JOIN suites su ON su.id = t.suite_id JOIN repos re ON re.id = su.repo_id`+activeJoin+` WHERE t.id = ?`, now.UnixMilli(), testID).
 		Scan(&d.ID, &d.Repo, &d.Suite, &d.Key, &d.Classname, &d.Name, &d.File, &d.Owner, &first, &last)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, fmt.Errorf("%w: test %d", ErrNotFound, testID)
@@ -256,7 +255,7 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 	}
 	d.FirstSeen, d.LastSeen = time.UnixMilli(first).UTC(), time.UnixMilli(last).UTC()
 
-	if d.Statuses, err = s.Statuses(ctx, Filter{TestID: testID}); err != nil {
+	if d.Statuses, err = s.Statuses(ctx, Filter{TestID: testID}, now); err != nil {
 		return d, err
 	}
 	if limit <= 0 {

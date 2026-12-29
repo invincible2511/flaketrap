@@ -33,11 +33,12 @@ const (
 	// FieldRerun, followed by a number from 1 to MaxReruns, holds the reports
 	// of running the failed tests again.
 	FieldRerun = "rerun-"
-	// FieldOwners holds UploadMeta.Owners as JSON.
+	// FieldOwners holds UploadMeta.Owners as JSON, which may be compressed
+	// with gzip.
 	FieldOwners = "owners"
 )
 
-// MaxOwnersBytes bounds FieldOwners.
+// MaxOwnersBytes bounds FieldOwners, before compression.
 const MaxOwnersBytes = 8 << 20
 
 // MaxReruns is how often one upload may have run the failed tests again.
@@ -226,8 +227,16 @@ func (c *Client) Upload(ctx context.Context, meta UploadMeta, files []string, re
 		}
 		// Owners are not worth losing the upload for.
 		if len(b) <= MaxOwnersBytes {
-			if err := mw.WriteField(FieldOwners, string(b)); err != nil {
+			part, err := mw.CreateFormField(FieldOwners)
+			if err != nil {
 				return UploadResponse{}, fmt.Errorf("api: %w", err)
+			}
+			zw := gzip.NewWriter(part)
+			if _, err := zw.Write(b); err != nil {
+				return UploadResponse{}, fmt.Errorf("api: compress owners: %w", err)
+			}
+			if err := zw.Close(); err != nil {
+				return UploadResponse{}, fmt.Errorf("api: compress owners: %w", err)
 			}
 		}
 	}

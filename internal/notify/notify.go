@@ -232,7 +232,7 @@ func slackLine(e Event) string {
 	case TestFlaky:
 		line = fmt.Sprintf(":warning: %s is now FLAKY in %s%s", test, where, owner)
 	case TestBroken:
-		line = fmt.Sprintf(":red_circle: %s is now BROKEN in %s", test, where)
+		line = fmt.Sprintf(":red_circle: %s is now BROKEN in %s%s", test, where, owner)
 	case QuarantineBroken:
 		line = fmt.Sprintf(":red_circle: Quarantined test %s is now BROKEN in %s%s; its failures break the build again", test, where, owner)
 	case QuarantineExpiring:

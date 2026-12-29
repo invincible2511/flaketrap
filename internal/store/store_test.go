@@ -206,7 +206,7 @@ func TestRescoreAndStatuses(t *testing.T) {
 	if n != 3 {
 		t.Fatalf("rescored %d, want 3", n)
 	}
-	got, err := s.Statuses(ctx, Filter{Suite: "api", States: []score.State{score.Flaky, score.Broken}})
+	got, err := s.Statuses(ctx, Filter{Suite: "api", States: []score.State{score.Flaky, score.Broken}}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,11 +225,11 @@ func TestRescoreAndStatuses(t *testing.T) {
 	if _, err := s.Rescore(ctx, now.Add(time.Hour), score.DefaultConfig(), ProtectedBranches([]string{"main"})); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := s.Statuses(ctx, Filter{States: []score.State{score.Flaky}})
+	again, _ := s.Statuses(ctx, Filter{States: []score.State{score.Flaky}}, t0)
 	if len(again) != 1 || !again[0].Since.Equal(states["flaky"].Since) {
 		t.Errorf("since changed: %+v", again)
 	}
-	none, _ := s.Statuses(ctx, Filter{Suite: "other"})
+	none, _ := s.Statuses(ctx, Filter{Suite: "other"}, t0)
 	if len(none) != 0 {
 		t.Errorf("suite filter leaked %d rows", len(none))
 	}
@@ -239,11 +239,11 @@ func TestRescoreAndStatuses(t *testing.T) {
 	if _, err := s.Rescore(ctx, now.Add(30*24*time.Hour), score.DefaultConfig(), ProtectedBranches([]string{"main"})); err != nil {
 		t.Fatal(err)
 	}
-	stale, _ := s.Statuses(ctx, Filter{States: []score.State{score.Flaky, score.Broken}})
+	stale, _ := s.Statuses(ctx, Filter{States: []score.State{score.Flaky, score.Broken}}, t0)
 	if len(stale) != 0 {
 		t.Errorf("tests without runs kept their state: %+v", stale)
 	}
-	inactive, _ := s.Statuses(ctx, Filter{States: []score.State{score.Inactive}})
+	inactive, _ := s.Statuses(ctx, Filter{States: []score.State{score.Inactive}}, t0)
 	if len(inactive) != 3 {
 		t.Errorf("inactive = %d, want 3", len(inactive))
 	}

@@ -42,7 +42,7 @@ func TestSameTreeIsSameCode(t *testing.T) {
 			if _, err := s.Rescore(ctx, t0.Add(3*time.Hour), score.DefaultConfig(), ProtectedBranches([]string{"main"})); err != nil {
 				t.Fatal(err)
 			}
-			rows, err := s.Statuses(ctx, Filter{})
+			rows, err := s.Statuses(ctx, Filter{}, t0)
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("statuses = %+v, %v", rows, err)
 			}
@@ -73,7 +73,7 @@ func TestTreesStayInTheirSuite(t *testing.T) {
 	if _, err := s.Rescore(ctx, t0.Add(20*time.Hour), score.DefaultConfig(), ProtectedBranches([]string{"main"})); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.Statuses(ctx, Filter{Repo: "o/r"})
+	rows, err := s.Statuses(ctx, Filter{Repo: "o/r"}, t0)
 	if err != nil || len(rows) != 1 || rows[0].MixedCommits != 0 {
 		t.Fatalf("statuses = %+v, %v; want no mixed commit", rows, err)
 	}
@@ -99,7 +99,7 @@ func TestTreeTakesNoEvidenceAway(t *testing.T) {
 		if _, err := s.Rescore(ctx, t0.Add(7*time.Hour), score.DefaultConfig(), ProtectedBranches([]string{"main"})); err != nil {
 			t.Fatal(err)
 		}
-		rows, err := s.Statuses(ctx, Filter{})
+		rows, err := s.Statuses(ctx, Filter{}, t0)
 		if err != nil || len(rows) != 1 || rows[0].Commits != 4 || rows[0].MixedCommits != 2 || rows[0].State != score.Flaky {
 			t.Errorf("tree %q: statuses = %+v, %v; want FLAKY with 2 of 4 commits mixed", tree, rows, err)
 		}

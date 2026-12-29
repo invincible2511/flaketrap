@@ -126,9 +126,20 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 			}
 			haveMeta = true
 		case api.FieldOwners:
-			body, err := io.ReadAll(io.LimitReader(part, api.MaxOwnersBytes+1))
+			if owners != nil {
+				return out, http.StatusBadRequest, errors.New("more than one owners field")
+			}
+			raw, err := io.ReadAll(io.LimitReader(part, api.MaxOwnersBytes+1))
+			if err != nil {
+				return out, http.StatusBadRequest, fmt.Errorf("read owners: %w", err)
+			}
+			cr, err := decompressed(raw)
+			if err != nil {
+				return out, http.StatusBadRequest, fmt.Errorf("owners: %w", err)
+			}
+			body, err := io.ReadAll(io.LimitReader(cr, api.MaxOwnersBytes+1))
 			if err != nil || len(body) > api.MaxOwnersBytes {
-				return out, http.StatusBadRequest, errors.New("owners field missing or larger than 8 MB")
+				return out, http.StatusBadRequest, errors.New("owners field broken or larger than 8 MB")
 			}
 			if err := json.Unmarshal(body, &owners); err != nil {
 				return out, http.StatusBadRequest, fmt.Errorf("owners: %w", err)
@@ -489,7 +500,7 @@ func (s *Server) listTests(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 500
 	}
-	rows, err := s.st.Statuses(r.Context(), store.Filter{Repo: q.Get("repo"), Suite: q.Get("suite"), States: states, Limit: min(limit, 5000)})
+	rows, err := s.st.Statuses(r.Context(), store.Filter{Repo: q.Get("repo"), Suite: q.Get("suite"), States: states, Limit: min(limit, 5000)}, time.Now())
 	if err != nil {
 		s.internalError(w, err)
 		return

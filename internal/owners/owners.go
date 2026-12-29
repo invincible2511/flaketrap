@@ -8,14 +8,27 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // maxBytes is GitHub's limit for the file.
 const maxBytes = 3 << 20
+
+// Host is where a repository lives. The hosts look for the file in other
+// places and read patterns differently.
+type Host int
+
+// Unknown reads the file like GitHub, unless it has the sections of GitLab.
+const (
+	Unknown Host = iota
+	GitHub
+	GitLab
+)
 
 // Rules say who owns which file.
 type Rules struct {
@@ -25,29 +38,40 @@ type Rules struct {
 }
 
 type section struct {
-	name  string
-	rules []rule
+	name string
+	// rules start with the last one of the file, which goes before others.
+	rules    []rule
+	excludes [][]string
 }
 
 type rule struct {
-	path    *regexp.Regexp
+	// path is the pattern, split at slashes. "**" stands for any number of
+	// directories.
+	path    []string
 	owners  []string
 	exclude bool
 }
 
 // Load reads the CODEOWNERS file of the repository at root. It returns nil
-// if there is none. gitlab says which of the two hosts the repository is on;
-// they look in other places and read patterns differently.
-func Load(root string, gitlab bool) (*Rules, error) {
+// if there is none.
+func Load(root string, host Host) (*Rules, error) {
 	places := []string{".github", ".", "docs", ".gitlab"}
-	if gitlab {
-		places = []string{".", "docs", ".gitlab"}
+	switch host {
+	case GitHub:
+		places = places[:3]
+	case GitLab:
+		places = places[1:]
 	}
 	for _, dir := range places {
-		f, err := os.Open(filepath.Join(root, dir, "CODEOWNERS"))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
+		name := filepath.Join(root, dir, "CODEOWNERS")
+		// Opening a pipe would wait for a writer.
+		if fi, err := os.Stat(name); err != nil || !fi.Mode().IsRegular() {
+			if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				continue
+			}
+			return nil, fmt.Errorf("owners: %w", err)
 		}
+		f, err := os.Open(name)
 		if err != nil {
 			return nil, fmt.Errorf("owners: %w", err)
 		}
@@ -57,59 +81,86 @@ func Load(root string, gitlab bool) (*Rules, error) {
 			return nil, fmt.Errorf("owners: %w", err)
 		}
 		if len(b) > maxBytes {
-			return nil, fmt.Errorf("owners: %s is larger than 3 MB", f.Name())
+			return nil, fmt.Errorf("owners: %s is larger than 3 MB", name)
 		}
-		return Parse(b, gitlab || dir == ".gitlab"), nil
+		if dir == ".gitlab" {
+			host = GitLab
+		}
+		return Parse(b, host), nil
 	}
 	return nil, nil
 }
 
-// header is a GitLab section: [Name], ^[Optional] or [Name][2], with default
-// owners after it.
-var header = regexp.MustCompile(`^\^?\[([^\]]+)\](?:\[\d+\])?(?:\s+(.*))?$`)
+var (
+	// header is a GitLab section: [Name], ^[Optional] or [Name][2], with
+	// default owners after it. GitLab takes every line that starts like one
+	// for a header, also [id]/page.tsx.
+	header = regexp.MustCompile(`^\^?\[(.*?)\](?:\[[\s\d]*\])?([@\w.\-/\s]*)`)
+	// strictHeader is a header without mistakes.
+	strictHeader = regexp.MustCompile(`^\^?\[[^\]]+\](?:\[\d+\])?(?:\s+[@\w.\-/\s]+)?$`)
+)
 
 // Parse reads the contents of a CODEOWNERS file. Lines that the host would
 // ignore are ignored here too.
-func Parse(b []byte, gitlab bool) *Rules {
+func Parse(b []byte, host Host) *Rules {
 	var lines []string
 	for l := range bytes.Lines(bytes.TrimPrefix(b, []byte("\ufeff"))) {
 		if s := strings.TrimSpace(string(l)); s != "" && s[0] != '#' {
 			lines = append(lines, s)
-			// Only GitLab has sections.
-			gitlab = gitlab || header.MatchString(s)
+			if host == Unknown && strictHeader.MatchString(s) {
+				host = GitLab
+			}
 		}
 	}
 	current := &section{}
 	r := &Rules{sections: []*section{current}}
 	var defaults []string
 	for _, l := range lines {
-		if m := header.FindStringSubmatch(l); gitlab && m != nil {
-			defaults, _ = ownersIn(strings.Fields(m[2]))
-			current = r.section(m[1])
+		if host == GitLab && (l[0] == '[' || strings.HasPrefix(l, "^[")) {
+			if m := header.FindStringSubmatch(l); m != nil {
+				defaults, _ = ownersIn(strings.Fields(m[2]))
+				current = r.section(m[1])
+			}
 			continue
 		}
 		pattern, rest := cutPattern(l)
 		owners, valid := ownersIn(strings.Fields(rest))
-		if !valid && !gitlab {
-			continue
-		}
-		var ru rule
-		if gitlab {
+		ru := rule{owners: owners}
+		if host == GitLab {
 			if len(owners) == 0 {
-				owners = defaults
+				ru.owners = defaults
 			}
 			pattern, ru.exclude = strings.CutPrefix(pattern, "!")
 			ru.path = gitlabPattern(pattern)
-		} else {
+		} else if valid {
 			ru.path = githubPattern(pattern)
 		}
-		if ru.path == nil {
-			continue
+		if ru.path != nil {
+			current.rules = append(current.rules, ru)
 		}
-		ru.owners = owners
-		current.rules = append(current.rules, ru)
+	}
+	for _, s := range r.sections {
+		s.finish()
 	}
 	return r
+}
+
+// finish puts the last rule first and keeps only the last one of each
+// pattern, so that one can also replace an exclusion.
+func (s *section) finish() {
+	seen := map[string]bool{}
+	slices.Reverse(s.rules)
+	s.rules = slices.DeleteFunc(s.rules, func(r rule) bool {
+		key := strings.Join(r.path, "/")
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+		if r.exclude {
+			s.excludes = append(s.excludes, r.path)
+		}
+		return r.exclude
+	})
 }
 
 // section returns the section called name, which can appear several times.
@@ -124,12 +175,13 @@ func (r *Rules) section(name string) *section {
 	return s
 }
 
-// Of returns the owners of the file at path, which uses slashes and is
+// Of returns the owners of the file name, which uses slashes and is
 // relative to the root of the repository.
-func (r *Rules) Of(path string) []string {
+func (r *Rules) Of(name string) []string {
 	var out []string
+	parts := strings.Split(name, "/")
 	for _, s := range r.sections {
-		for _, o := range s.of(path) {
+		for _, o := range s.of(parts) {
 			if !slices.Contains(out, o) {
 				out = append(out, o)
 			}
@@ -138,19 +190,13 @@ func (r *Rules) Of(path string) []string {
 	return out
 }
 
-// of returns the owners in the last rule that matches.
-func (s *section) of(path string) []string {
-	var out []string
-	for _, r := range s.rules {
-		if !r.path.MatchString(path) {
-			continue
-		}
-		if r.exclude {
-			return nil
-		}
-		out = r.owners
+// of returns the owners in the last rule of the file that matches.
+func (s *section) of(name []string) []string {
+	i := slices.IndexFunc(s.rules, func(r rule) bool { return match(r.path, name) })
+	if i < 0 || slices.ContainsFunc(s.excludes, func(p []string) bool { return match(p, name) }) {
+		return nil
 	}
-	return out
+	return s.rules[i].owners
 }
 
 // ownersIn returns the owners before a comment. valid is false when
@@ -185,64 +231,67 @@ func cutPattern(l string) (pattern, rest string) {
 
 // githubPattern follows .gitignore, except that ! and [ ] have no meaning
 // and make the line invalid.
-func githubPattern(p string) *regexp.Regexp {
+func githubPattern(p string) []string {
 	if strings.HasPrefix(p, "!") || strings.ContainsAny(p, "[]") || p == "/" {
 		return nil
 	}
 	// A slash before the end ties the pattern to the root.
 	if !strings.Contains(strings.TrimSuffix(p, "/"), "/") {
-		p = "/**/" + p
+		p = "**/" + p
 	}
-	below := ""
 	switch {
 	case strings.HasSuffix(p, "/"):
-		p += "**"
+		p += "**/*"
+	case strings.HasSuffix(p, "/**"):
+		p += "/*"
 	case !strings.HasSuffix(p, "/*") || strings.HasSuffix(p, "/**/*"):
 		// The pattern can name a directory.
-		below = `(/.*)?`
+		p += "/**"
 	}
-	return compile(p, below)
+	return strings.Split(strings.TrimLeft(p, "/"), "/")
 }
 
 // gitlabPattern matches files only; a directory has to end in a slash.
-func gitlabPattern(p string) *regexp.Regexp {
+func gitlabPattern(p string) []string {
 	if !strings.HasPrefix(p, "/") {
-		p = "/**/" + p
+		p = "**/" + p
 	}
 	if strings.HasSuffix(p, "/") {
-		p += "**"
+		p += "**/*"
 	}
-	return compile(p, "")
+	// GitLab matches with Ruby, which negates [ ] with ! too.
+	parts := strings.Split(strings.ReplaceAll(strings.TrimLeft(p, "/"), "[!", "[^"), "/")
+	if last := len(parts) - 1; parts[last] == "**" {
+		parts[last] = "*"
+	}
+	return parts
 }
 
-// compile translates a pattern from the root and appends a regexp to it.
-func compile(p, end string) *regexp.Regexp {
-	p = strings.TrimLeft(p, "/")
-	var b strings.Builder
-	b.WriteString(`^`)
-	for i := 0; i < len(p); i++ {
-		rest := p[i:]
-		switch {
-		case (i == 0 || p[i-1] == '/') && strings.HasPrefix(rest, "**/"):
-			b.WriteString(`(.*/)?`)
-			i += 2
-		case (i == 0 || p[i-1] == '/') && rest == "**":
-			b.WriteString(`.+`)
-			i++
-		case p[i] == '*':
-			b.WriteString(`[^/]*`)
-		case p[i] == '?':
-			b.WriteString(`[^/]`)
-		case p[i] == '\\' && i+1 < len(p):
-			i++
-			b.WriteString(regexp.QuoteMeta(p[i : i+1]))
-		default:
-			b.WriteString(regexp.QuoteMeta(p[i : i+1]))
+// match reports whether name fits pattern. Both are split at slashes.
+func match(pattern, name []string) bool {
+	var p, n int
+	// stars is the last ** so far, which covers the names up to from.
+	stars, from := -1, 0
+	for n < len(name) {
+		if p < len(pattern) {
+			if pattern[p] == "**" {
+				stars, from = p, n
+				p++
+				continue
+			}
+			if ok, _ := path.Match(pattern[p], name[n]); ok {
+				p, n = p+1, n+1
+				continue
+			}
 		}
+		if stars < 0 {
+			return false
+		}
+		from++
+		p, n = stars+1, from
 	}
-	re, err := regexp.Compile(b.String() + end + `$`)
-	if err != nil {
-		return nil
+	for p < len(pattern) && pattern[p] == "**" {
+		p++
 	}
-	return re
+	return p == len(pattern)
 }

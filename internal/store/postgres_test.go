@@ -241,7 +241,7 @@ func TestLargeUpload(t *testing.T) {
 	if err != nil || written != n {
 		t.Fatalf("rescore = %d, %v", written, err)
 	}
-	list, err := s.Statuses(ctx, Filter{States: []score.State{score.New, score.Healthy}})
+	list, err := s.Statuses(ctx, Filter{States: []score.State{score.New, score.Healthy}}, t0)
 	if err != nil || len(list) != n {
 		t.Fatalf("%d statuses, %v", len(list), err)
 	}

@@ -45,7 +45,7 @@ func TestOwners(t *testing.T) {
 	upload(2, map[string]string{"c::b": ""})
 	want("one left out, one without an owner", "@a @b", "")
 	upload(3, map[string]string{"c::a": strings.Repeat("@toolong", 20) + " " + strings.Repeat("@x", 50), "c::b": "@b\x00\xff"})
-	want("text that does not fit", strings.Repeat("@toolong", 20), "@b")
+	want("text that does not fit", strings.Repeat("@toolong", 20)+" ...", "@b")
 
 	upload(4, map[string]string{"c::a": "@a", "c::b": "@b"})
 	if _, err := s.Rescore(ctx, t0.Add(5*time.Hour), score.DefaultConfig(), ProtectedBranches([]string{"main"})); err != nil {
@@ -74,7 +74,7 @@ func TestOwners(t *testing.T) {
 	}
 	want("given by hand", "@me", "@b")
 
-	rows, err := s.Statuses(ctx, Filter{})
+	rows, err := s.Statuses(ctx, Filter{}, t0)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("statuses = %+v, %v", rows, err)
 	}
@@ -93,6 +93,32 @@ func TestOwners(t *testing.T) {
 			if w := map[string]string{"c::a": "@me", "c::b": "@b"}[o[0]]; o[1] != w {
 				t.Errorf("%s of %s: owner %q, want %q", what, o[0], o[1], w)
 			}
+		}
+	}
+
+	ends := t0.Add(24 * time.Hour)
+	if err := s.Quarantine(ctx, QuarantineRequest{TestRef: ref, Owner: "@me", Actor: "me", ExpiresAt: ends}, t0); err != nil {
+		t.Fatal(err)
+	}
+	for now, w := range map[time.Time]string{ends.Add(-time.Second): "@me", ends: "@a"} {
+		rows, err := s.Statuses(ctx, Filter{}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		notices, err := s.StateNotices(ctx, t0, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := s.RunSummary(ctx, 1, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := s.Test(ctx, rows[0].TestID, 1, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows[0].Owner != w || notices[0].Owner != w || sum.Tests[0].Owner != w || d.Owner != w {
+			t.Errorf("at %s: owners %q, %q, %q, %q, want %q", now, rows[0].Owner, notices[0].Owner, sum.Tests[0].Owner, d.Owner, w)
 		}
 	}
 	if err := s.Unquarantine(ctx, ref, "me", t0); err != nil {

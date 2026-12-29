@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/invincible2511/flaketrap/internal/junit"
+	"github.com/invincible2511/flaketrap/internal/owners"
 	"github.com/invincible2511/flaketrap/internal/server"
 	"github.com/invincible2511/flaketrap/internal/store"
 	"github.com/invincible2511/flaketrap/internal/testdb"
@@ -99,4 +102,42 @@ func TestIngestSendsOwners(t *testing.T) {
 		t.Cleanup(ts.Close)
 		check(t, summary(t, map[string]string{"FLAKETRAP_TOKEN": token}, "-server", ts.URL))
 	})
+}
+
+func TestRemoteHost(t *testing.T) {
+	for remote, want := range map[string]owners.Host{
+		"https://github.com/acme/gitlab-tools.git\n":        owners.GitHub,
+		"https://x-token:abc@gitlab.example.com/acme/a.git": owners.GitLab,
+		"git@gitlab.com:acme/github.git":                    owners.GitLab,
+		"ssh://git@github.example.com:2222/acme/a":          owners.GitHub,
+		"https://bitbucket.org/github/a":                    owners.Unknown,
+		"../github":                                         owners.Unknown,
+		"":                                                  owners.Unknown,
+	} {
+		if got := remoteHost(remote); got != want {
+			t.Errorf("%q: %d, want %d", remote, got, want)
+		}
+	}
+}
+
+func TestOwnersGiveUp(t *testing.T) {
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Skipf("git init: %v %s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "CODEOWNERS"), []byte("* @me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	a := &app{log: slog.New(slog.DiscardHandler), getenv: func(string) string { return "" }}
+	ctx, cancel := context.WithCancel(t.Context())
+	called := false
+	got := a.testOwners(ctx, func() []junit.Result {
+		called = true
+		cancel()
+		return []junit.Result{{Name: "TestX", FailedAttempts: 1}}
+	})
+	if !called || got != nil {
+		t.Errorf("owners after the time was up: %v, asked for results: %t", got, called)
+	}
 }
