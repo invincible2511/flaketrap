@@ -5,6 +5,10 @@ name: load
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      compare:
+        description: release to measure first on the same machine, like v0.0.4
+        default: ""
 
 permissions:
   contents: read
@@ -23,17 +27,31 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: start PostgreSQL with its default settings
-        if: matrix.database == 'postgres'
-        run: |
-          docker run -d --name pg --shm-size 1g -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=test postgres:18
-          for _ in $(seq 30); do docker exec pg pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
-      - name: measure
+      - name: measure, with the default settings of PostgreSQL
+        shell: bash # with pipefail
         env:
           DB: ${{ matrix.database == 'postgres' && 'postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable' || 'load.db' }}
           SUITES: ${{ matrix.suites }}
+          COMPARE: ${{ inputs.compare }}
         run: |
-          go build -o flaketrap ./cmd/flaketrap
+          measure() {
+            if [ "${DB%%:*}" = postgres ]; then
+              docker rm -f -v pg 2>/dev/null || true
+              docker run -d --name pg --shm-size 1g -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=test postgres:18
+              for _ in $(seq 30); do docker exec pg pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
+            fi
+            go build -o flaketrap ./cmd/flaketrap
+            go run ./scripts/loadtest -bin ./flaketrap -db "$DB" -suites "$SUITES" | tee result.md
+            { echo "**$1, ${DB%%:*}**"; cat result.md; } >>"$GITHUB_STEP_SUMMARY"
+          }
           nproc; free -m | head -2; df -h . | tail -1
-          go run ./scripts/loadtest -bin ./flaketrap -db "$DB" -suites "$SUITES" | tee result.md
-          { echo "**$DB**" | sed 's#//.*#//...#'; cat result.md; } >>"$GITHUB_STEP_SUMMARY"
+          if [ -n "$COMPARE" ]; then
+            git fetch --depth 1 origin "refs/tags/$COMPARE:refs/tags/$COMPARE"
+            git worktree add ../compare "$COMPARE"
+            cp scripts/loadtest/main.go ../compare/scripts/loadtest/
+            cd ../compare
+            measure "$COMPARE"
+            rm -f load.db*
+            cd "$GITHUB_WORKSPACE"
+          fi
+          measure "this version"

@@ -5,6 +5,8 @@
 //	go build -o flaketrap ./cmd/flaketrap
 //	go run ./scripts/loadtest -bin ./flaketrap -db load.db -suites 1
 //
+// It also runs inside the source of an older version, to compare with it.
+//
 // One suite stands for 5,000 tests and 200 runs, so 1M results, a day.
 package main
 
@@ -43,18 +45,18 @@ func main() {
 	bin := flag.String("bin", "./flaketrap", "flaketrap `binary`")
 	db := flag.String("db", "load.db", "empty `database`, as for flaketrap serve")
 	suites := flag.Int("suites", 1, "number of suites; each adds 1M results a day")
-	uploads := flag.Int("uploads", 60, "reports to upload")
+	period := flag.Duration("for", time.Minute, "how long to upload reports")
 	flag.IntVar(&days, "days", 14, "days of history; scoring reads 14")
 	parallel := flag.Int("parallel", 4, "uploads at the same time")
 	flag.Parse()
-	if err := measure(context.Background(), *bin, *db, *suites, *uploads, *parallel); err != nil {
+	if err := measure(context.Background(), *bin, *db, *suites, *parallel, *period); err != nil {
 		log.Fatal(err)
 	}
 }
 
 func suiteName(i int) string { return fmt.Sprintf("suite-%d", i) }
 
-func measure(ctx context.Context, bin, db string, suites, uploads, parallel int) error {
+func measure(ctx context.Context, bin, db string, suites, parallel int, period time.Duration) error {
 	at := time.Now()
 	if err := seed(ctx, db, suites); err != nil {
 		return fmt.Errorf("seed: %w", err)
@@ -81,6 +83,19 @@ func measure(ctx context.Context, bin, db string, suites, uploads, parallel int)
 		return fmt.Errorf("first full rescore: %w", err)
 	}
 	row("Full rescore", "%.1f s", metric("flaketrap_rescore_last_seconds"))
+	// What comes after it at the first start must not slow down the uploads.
+	conn, err := open(db)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := until(ctx, 20*time.Minute, func() bool {
+		var n int
+		err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM background_jobs WHERE name = 'full_rescore'`).Scan(&n)
+		return err == nil && n > 0
+	}); err != nil {
+		return fmt.Errorf("end of the first full rescore: %w", err)
+	}
 
 	dir, err := os.MkdirTemp("", "loadtest")
 	if err != nil {
@@ -120,8 +135,9 @@ func measure(ctx context.Context, bin, db string, suites, uploads, parallel int)
 			}
 		})
 	}
-	for i := range uploads {
-		next <- i
+	uploads := 0
+	for ; time.Since(at) < period; uploads++ {
+		next <- uploads
 	}
 	close(next)
 	wg.Wait()
@@ -231,9 +247,12 @@ func seed(ctx context.Context, db string, suites int) error {
 			SELECT ru.id, r.test_id, ` + failed + `'failed' ELSE 'passed' END, 1, ` + failed + `1 ELSE 0 END, 12, ''
 			FROM runs ru JOIN runs f ON f.suite_id = ru.suite_id AND f.idem_key LIKE 'first-%' JOIN results r ON r.run_id = f.id
 			WHERE ru.idem_key LIKE 'seed-%' ORDER BY ru.id, r.test_id`,
-		`INSERT INTO failures (run_id, test_id, variant, red, lost_ms, failure_fp, muted)
-			SELECT run_id, test_id, variant, outcome = 'failed', duration_ms, failure_fp, FALSE FROM results WHERE failed_attempts > 0`,
 		`DELETE FROM pending_runs`,
+	}
+	// Versions before v0.0.5 have no such table.
+	if _, err := conn.ExecContext(ctx, `SELECT 1 FROM failures LIMIT 1`); err == nil {
+		queries = append(queries, `INSERT INTO failures (run_id, test_id, variant, red, lost_ms, failure_fp, muted)
+			SELECT run_id, test_id, variant, outcome = 'failed', duration_ms, failure_fp, FALSE FROM results WHERE failed_attempts > 0`)
 	}
 	if store.IsPostgres(db) {
 		queries = append(queries, `VACUUM ANALYZE`)
