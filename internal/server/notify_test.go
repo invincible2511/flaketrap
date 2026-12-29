@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -296,6 +297,59 @@ func TestSlowSinkDoesNotBlockScoring(t *testing.T) {
 	for deadline := time.Now().Add(20 * time.Second); e.srv.metrics.rescores.Load() == before; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("scoring waits for the receiver")
+		}
+	}
+}
+
+func TestEndQuarantine(t *testing.T) {
+	ctx := context.Background()
+	for _, on := range []bool{true, false} {
+		clock := now
+		slack := &fakeSink{name: "slack", max: 1000}
+		e := newEnv(t, func(c *Config) {
+			c.Now = func() time.Time { return clock }
+			c.Sinks = []notify.Sink{slack}
+			c.EndQuarantine = on
+		})
+		file := writeReport(t, `<testsuite name="s"><testcase classname="pkg" name="TestFlaky"/></testsuite>`)
+		upload := func(i int) {
+			t.Helper()
+			meta := api.UploadMeta{Suite: "api", Branch: "main", SHA: fmt.Sprintf("sha%d", i), RunID: fmt.Sprint(i),
+				StartedAt: now.Add(time.Duration(i+1) * time.Hour)}
+			if _, err := e.client(e.ingest).Upload(ctx, meta, []string{file}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clock = now.Add(8 * 24 * time.Hour)
+		upload(0)
+		if err := e.st.Quarantine(ctx, store.QuarantineRequest{TestRef: store.TestRef{Suite: "api", Key: "pkg::TestFlaky"}, Owner: "@db"}, now); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 20 {
+			upload(i + 1)
+		}
+		if err := e.srv.fullRescore(ctx, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := e.srv.notifyPending(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var want []string
+		if on {
+			want = []string{"quarantine.ended pkg::TestFlaky"}
+		}
+		if got := slack.take(); !slices.Equal(got, want) {
+			t.Fatalf("on=%v: got %q, want %q", on, got, want)
+		}
+		if left := len(e.quarantined()); left != 1-len(want) {
+			t.Fatalf("on=%v: %d entries left", on, left)
+		}
+		b := e.browser()
+		b.login(e.read)
+		if _, body := b.get(e.testPath()); strings.Contains(body, "stable for 21 runs") != on {
+			t.Fatalf("on=%v: the test page is wrong about the end of the quarantine", on)
 		}
 	}
 }

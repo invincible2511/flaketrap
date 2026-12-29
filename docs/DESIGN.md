@@ -137,6 +137,12 @@ Scores are computed per test and variant over a 14-day window. Each observation 
 
 **Auto-quarantine:** opt-in, FLAKY only, 28 days, capped at 2% of the suite or 50 tests; above the cap it alerts instead, since that signals a systemic failure.
 
+**End of quarantine:** on by default (`-end-quarantine`), checked in the hourly full rescore, for manual entries too, because a stable test in quarantine only hides the next bug.
+- Stable means HEALTHY in at least one variant and FLAKY or BROKEN in none, 7 days since the last failed attempt and since the quarantine began, and 20 clean runs in a row. A variant that failed at rate p needs ln(0.05)/ln(1-p) clean runs of its own, so a rare flake is not declared fixed after a lucky streak. The rate comes from stored results, so retention limits this rule; keeping the counts longer is not worth a second set of books, because a wrong end costs one red build.
+- Any failed attempt starts the count again, also one on a pull request: that costs a longer quarantine, the opposite costs red builds.
+- `skip` entries stay, since the test may not run.
+- The audit event is the record: the notification and the notice on the test page are read from it.
+
 **Quarantine modes:**
 - **`mute-known` (default).** Like `mute`, but only for known errors; a failure with a new error keeps the build red, because a flaky test can also catch a real bug.
   - An error is its fingerprint: a hash of the message without numbers, times, ids, directories, stack frames and source excerpts, plus the failing source line or function where the report has it. It ignores configured redaction, because the CLI and the server compare theirs. When in doubt two errors differ: that costs one red build, the opposite hides a bug. A retried test has one fingerprint per distinct error, and all must be known.
@@ -253,6 +259,7 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 7. The first release is v0.0.1: the API and schema may still change, which a 0.0.x version says plainly.
 8. Quarantine mutes known errors only, by default: hiding a real bug is worse than one more red build, and a rerun on the same commit teaches flaketrap the new error.
 9. Reruns select tests with the runner's own arguments and a command that the user writes: a general rerun of the whole command would cost a full run, and guessing the command would break on every custom setup.
+10. Quarantine ends by itself once a test is stable: the state is measured anyway, and people rarely come back to remove an entry.
 
 ## 12. Workflow
 

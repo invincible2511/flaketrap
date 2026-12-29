@@ -130,7 +130,7 @@ func eventIDs(events []notify.Event) []string {
 }
 
 // eventOrder ranks event types, most important first.
-var eventOrder = []string{notify.AutoQuarantineCap, notify.QuarantineBroken, notify.TestBroken, notify.QuarantineExpiring, notify.TestFlaky}
+var eventOrder = []string{notify.AutoQuarantineCap, notify.QuarantineBroken, notify.TestBroken, notify.QuarantineExpiring, notify.TestFlaky, notify.QuarantineEnded}
 
 // events lists everything worth announcing now, sent or not, most important
 // first.
@@ -158,6 +158,15 @@ func (s *Server) events(ctx context.Context) ([]notify.Event, error) {
 		// Not the type: quarantining a test after its BROKEN event went out
 		// must not announce the same failure again.
 		e.ID = notify.EventID("state", strconv.FormatInt(n.TestID, 10), n.Variant, string(n.State), millis(n.Since))
+		out = append(out, e)
+	}
+	ended, err := s.st.EndedNotices(ctx, now.Add(-stateNoticeWindow))
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range ended {
+		e := s.event(notify.QuarantineEnded, n)
+		e.ID = notify.EventID("ended", strconv.FormatInt(n.TestID, 10), millis(n.Since))
 		out = append(out, e)
 	}
 	if s.cfg.RemindBefore > 0 {

@@ -97,5 +97,6 @@ Everything is set with flags or environment variables. There is no config file.
 | `-protected` | | `main,master` |
 | `-retention` | | `720h` (30 days) |
 | `-auto-quarantine` | | off |
+| `-end-quarantine` | | on |
 
 Set `-protected 'main,release/*'` if your main branch has another name. The [command reference](/flaketrap/reference/cli/) lists every flag.

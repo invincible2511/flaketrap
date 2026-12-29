@@ -17,7 +17,8 @@ type Notice struct {
 	Key         string
 	Variant     string
 	State       score.State
-	// Since is when State began; zero for ExpiringNotices.
+	// Since is when State began, or when the quarantine ended for
+	// EndedNotices; zero for ExpiringNotices.
 	Since time.Time
 	// QuarantinedAt is zero when the test is not quarantined.
 	QuarantinedAt time.Time

@@ -282,6 +282,10 @@ type testData struct {
 	store.TestDetail
 	Form   quarantineFields
 	Broken bool
+	// Ended is when the test left quarantine because it was stable, after
+	// EndedRuns passed runs; zero if it did not.
+	Ended     time.Time
+	EndedRuns int
 }
 
 // quarantineFields are the values shown in the quarantine form.
@@ -324,6 +328,9 @@ func (s *Server) showTest(w http.ResponseWriter, r *http.Request, code int, msg 
 		if !q.ExpiresAt.IsZero() {
 			d.Form.Days = strconv.Itoa(int(math.Ceil(q.ExpiresAt.Sub(s.cfg.Now()).Hours() / 24)))
 		}
+	} else if d.Ended, d.EndedRuns, err = s.st.QuarantineEnded(r.Context(), id); err != nil {
+		s.internalError(w, err)
+		return
 	}
 	if form != nil {
 		d.Form = *form

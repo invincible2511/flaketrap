@@ -25,6 +25,7 @@ const (
 	TestBroken         = "test.broken"
 	QuarantineBroken   = "quarantine.broken"
 	QuarantineExpiring = "quarantine.expiring"
+	QuarantineEnded    = "quarantine.ended"
 	AutoQuarantineCap  = "autoquarantine.over_limit"
 )
 
@@ -236,6 +237,8 @@ func slackLine(e Event) string {
 		line = fmt.Sprintf(":red_circle: Quarantined test %s is now BROKEN in %s%s; its failures break the build again", test, where, owner)
 	case QuarantineExpiring:
 		line = fmt.Sprintf(":hourglass: Quarantine of %s in %s ends %s%s", test, where, e.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"), owner)
+	case QuarantineEnded:
+		line = fmt.Sprintf(":white_check_mark: %s in %s is stable, so its quarantine ended%s; a failure breaks the build again", test, where, owner)
 	case AutoQuarantineCap:
 		line = fmt.Sprintf(":rotating_light: Too many FLAKY tests to auto-quarantine in %s; look for a systemic failure", where)
 	default:

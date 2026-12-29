@@ -1,6 +1,6 @@
 ---
 title: Flaky test alerts in Slack or by webhook
-description: Get a Slack message or a signed webhook when a test becomes flaky or broken, or when a quarantine is about to expire.
+description: Get a Slack message or a signed webhook when a test becomes flaky or broken, or when a quarantine ends.
 sidebar:
   label: Slack and webhook alerts
 ---
@@ -24,7 +24,8 @@ flaketrap serve -public-url https://flaketrap.example.com
 |---|---|
 | `test.flaky`, `test.broken` | A test becomes FLAKY or BROKEN. |
 | `quarantine.broken` | A quarantined test is now BROKEN, so its failures break the build again. |
-| `quarantine.expiring` | A quarantine ends in less than three days. Change this with `-remind-before`. |
+| `quarantine.expiring` | A quarantine expires in less than three days. Change this with `-remind-before`. |
+| `quarantine.ended` | A test is [stable](/flaketrap/tasks/quarantine/#the-test-is-stable), so the server took it out of quarantine. |
 | `autoquarantine.over_limit` | A suite has more flaky tests than `-auto-quarantine` may handle. Sent once a week while it lasts. |
 
 Turning notifications on does not flood you with old news: changes older than three days are not sent. The server looks for new events every minute (`-rescore-every`) and puts them into one Slack message, which lists the 20 most important and counts the rest.

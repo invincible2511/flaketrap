@@ -58,7 +58,26 @@ There is a limit: at most 2% of a suite, but at least one test and never more th
 
 Leave this off if you do not trust everyone who holds an ingest token. Uploaded results decide what counts as flaky.
 
-## Expiry
+## When it ends
+
+### The test is stable
+
+The server takes a test out of quarantine when it no longer fails. All of these must be true:
+
+- no attempt of the test has failed for 7 days, and it has been in quarantine for at least 7 days,
+- it has passed 20 or more runs in a row since then,
+- if it used to fail rarely, it has passed more runs than that: enough to be 95% sure that it no longer fails as often as before. A test that failed in 1 of 50 runs needs 149,
+- it is HEALTHY. If you use variants, no variant is FLAKY or BROKEN, and each one that failed has passed enough runs itself.
+
+Only stored results count, and the server deletes them after 30 days (`-retention`). So a rare failure that is older than that no longer asks for extra runs.
+
+From then on, a failure breaks the build again. The test page shows when this happened, and with [notifications](/flaketrap/tasks/notifications/) on you get a message.
+
+The server checks this every hour, for entries that you added too. Entries with the mode `skip` stay, because those tests may not run at all. To end quarantines only by hand or by date, start the server with `-end-quarantine=false`.
+
+To check a fix without waiting a week, run the test many times with [`flaketrap verify`](/flaketrap/tasks/verify/), then remove it from quarantine yourself.
+
+### The entry expires
 
 Entries expire after 28 days, so that quarantine does not become a place where tests are forgotten. Change this with `-days`; `-days 0` means no expiry. With [notifications](/flaketrap/tasks/notifications/) on, you get a reminder three days before.
 

@@ -44,6 +44,8 @@ type Config struct {
 	// AutoQuarantine enables quarantining FLAKY tests automatically.
 	AutoQuarantine bool
 	AutoConfig     store.AutoQuarantineConfig
+	// EndQuarantine takes tests out of quarantine once they are stable.
+	EndQuarantine bool
 
 	// MaxUploadBytes bounds one compressed upload (default 50 MB) and
 	// MaxDecompressedBytes all of its reports together (default 500 MB).
@@ -461,6 +463,15 @@ func (s *Server) fullRescore(ctx context.Context, started time.Time) error {
 			return err
 		}
 		s.log.Info("full rescore", "statuses", n, "took", time.Since(start).Round(time.Millisecond))
+		if s.cfg.EndQuarantine {
+			n, err := st.EndStable(ctx, s.cfg.Score, now)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				s.log.Info("ended the quarantine of stable tests", "tests", n)
+			}
+		}
 		if s.cfg.AutoQuarantine {
 			res, err := st.AutoQuarantine(ctx, s.cfg.AutoConfig, now)
 			if err != nil {

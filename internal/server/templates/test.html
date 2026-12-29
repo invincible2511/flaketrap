@@ -7,6 +7,9 @@
 {{with .Quarantine}}
 <p class="notice">Quarantined ({{.Mode}}, {{.Source}}){{if .Reason}}: {{.Reason}}{{end}}{{if .Owner}} · owner {{.Owner}}{{end}}{{if not .ExpiresAt.IsZero}} · until {{ago .ExpiresAt}}{{end}}{{if not .Muted}} · <strong>BROKEN, so not muted</strong>{{else if eq .Mode "mute-known"}} · mutes {{len .KnownFailures}} known error{{if ne (len .KnownFailures) 1}}s{{end}}{{end}}</p>
 {{end}}
+{{if not .Ended.IsZero}}
+<p class="notice">Quarantine ended {{ago .Ended}}: the test was stable for {{.EndedRuns}} runs. A failure breaks the build again.</p>
+{{end}}
 
 {{if $.Admin}}
 <details class="edit"{{if $.Error}} open{{end}}>

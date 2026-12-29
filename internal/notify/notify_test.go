@@ -101,12 +101,14 @@ func TestSlackText(t *testing.T) {
 		{Type: TestFlaky, Repo: "o/r", Suite: "api", Test: "a<!channel>`x`\nb & c", Variant: "linux", URL: "https://ft/tests/1"},
 		{Type: QuarantineExpiring, Suite: "api", Test: "t", Owner: "@team", ExpiresAt: time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)},
 		{Type: QuarantineBroken, Suite: "api", Test: "t"},
+		{Type: QuarantineEnded, Suite: "api", Test: "t", Owner: "@team"},
 		{Type: AutoQuarantineCap, Repo: "o/r", Suite: "api"},
 	})
 	want := strings.Join([]string{
 		":warning: `a&lt;!channel&gt;'x' b &amp; c` is now FLAKY in o/r suite api (linux) <https://ft/tests/1|open>",
 		":hourglass: Quarantine of `t` in suite api ends 2026-12-29 00:00 UTC, owner @team",
 		":red_circle: Quarantined test `t` is now BROKEN in suite api; its failures break the build again",
+		":white_check_mark: `t` in suite api is stable, so its quarantine ended, owner @team; a failure breaks the build again",
 		":rotating_light: Too many FLAKY tests to auto-quarantine in o/r suite api; look for a systemic failure",
 	}, "\n")
 	if got != want {

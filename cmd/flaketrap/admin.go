@@ -403,7 +403,7 @@ re-scores uploaded runs in the background. Create tokens first with
 balancer); tokens travel in headers and cookies.
 
 With -slack-webhook or -webhook-url it announces tests that become FLAKY or
-BROKEN, quarantines that are about to expire, and suites with too many
+BROKEN, quarantines that ended or are about to expire, and suites with too many
 FLAKY tests to auto-quarantine.`)
 	var (
 		db        = a.dbFlag(fs, "")
@@ -413,6 +413,7 @@ FLAKY tests to auto-quarantine.`)
 		full      = fs.Duration("full-rescore-every", time.Hour, "how often every test is re-scored")
 		retention = fs.Duration("retention", 30*24*time.Hour, "how long raw results are kept")
 		autoQ     = fs.Bool("auto-quarantine", false, "quarantine FLAKY tests automatically for 28 days, at most 2% of a suite or 50 tests")
+		endQ      = fs.Bool("end-quarantine", true, "take tests out of quarantine once they are stable")
 		rate      = fs.Float64("rate", 10, "requests per second allowed per token")
 		burst     = fs.Int("burst", 60, "request burst allowed per token")
 		openUI    = fs.Bool("open-ui", false, "serve the UI without a token, for deployments behind an SSO proxy")
@@ -455,7 +456,7 @@ FLAKY tests to auto-quarantine.`)
 	defer st.Close()
 	srv, err := server.New(server.Config{
 		Store: st, Protected: store.ProtectedBranches(splitList(*protected)), Parse: opt, Log: a.log,
-		RescoreEvery: *every, FullRescoreEvery: *full, Retention: *retention, AutoQuarantine: *autoQ,
+		RescoreEvery: *every, FullRescoreEvery: *full, Retention: *retention, AutoQuarantine: *autoQ, EndQuarantine: *endQ,
 		RatePerSecond: *rate, Burst: *burst, OpenUI: *openUI, MaxUploadBytes: *maxUpload << 20,
 		Sinks: sinks, RemindBefore: *remind, PublicURL: *publicURL,
 	})

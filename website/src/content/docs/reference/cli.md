@@ -318,7 +318,7 @@ re-scores uploaded runs in the background. Create tokens first with
 balancer); tokens travel in headers and cookies.
 
 With -slack-webhook or -webhook-url it announces tests that become FLAKY or
-BROKEN, quarantines that are about to expire, and suites with too many
+BROKEN, quarantines that ended or are about to expire, and suites with too many
 FLAKY tests to auto-quarantine.
 
 Flags:
@@ -330,6 +330,8 @@ Flags:
         request burst allowed per token (default 60)
   -db database
         SQLite file or postgres:// URL of the database (env FLAKETRAP_DB) (default flaketrap.db)
+  -end-quarantine
+        take tests out of quarantine once they are stable (default true)
   -full-rescore-every duration
         how often every test is re-scored (default 1h0m0s)
   -max-upload-mb MB
