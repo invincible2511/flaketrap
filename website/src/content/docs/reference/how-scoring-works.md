@@ -33,7 +33,7 @@ A FLAKY test becomes HEALTHY again after 7 days and 20 runs without new evidence
 
 The score answers: how sure are we that this test is flaky, and how much? It is the share of commits with evidence, reduced when there are few runs. (It is the lower end of the 95% Wilson confidence interval.) One flake in 3 commits scores lower than 10 flakes in 30.
 
-Lists are sorted by score multiplied by the number of failed runs, so the tests that hurt most come first.
+Lists start with the tests that [broke the most builds](/flaketrap/tasks/costs/). Tests that broke equally many are sorted by the time they cost, and then by score multiplied by the number of failed runs.
 
 ## What is left out
 

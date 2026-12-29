@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/junit"
-	"github.com/invincible2511/flaketrap/internal/score"
 	"github.com/invincible2511/flaketrap/internal/testdb"
 )
 
@@ -113,7 +112,7 @@ func TestCopy(t *testing.T) {
 		linux.Variant = "linux"
 		must[IngestResult](t)(src.Ingest(ctx, r, []junit.Result{flaky, linux, res("skipped", junit.Skipped, 1, 0, "")}))
 	}
-	must[int](t)(src.Rescore(ctx, t0.Add(13*time.Hour), score.DefaultConfig(), ProtectedBranches([]string{"main"})))
+	scoreAll(t, src, t0.Add(13*time.Hour))
 	must[IngestResult](t)(src.Ingest(ctx, run(12, "s12"), []junit.Result{res("ok", junit.Passed, 1, 0, "")}))
 	if err := src.Quarantine(ctx, QuarantineRequest{TestRef: TestRef{Suite: "api", Key: "c::flaky"}, Reason: "why", Actor: "me"}, t0); err != nil {
 		t.Fatal(err)

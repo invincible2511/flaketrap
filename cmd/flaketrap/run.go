@@ -72,12 +72,13 @@ recorded as flaky. For example:
 	}
 
 	before := snapshot(*junitGlob)
+	start := time.Now()
 	code, err := a.exec(ctx, fs.Args())
 	if err != nil {
 		return fmt.Errorf("run: %w", err)
 	}
 
-	var rep reports
+	rep := reports{took: time.Since(start)}
 	defer rep.cleanUp()
 	var perr error
 	rep.files, rep.results, rep.skipped, perr = a.freshReports(*junitGlob, before, m.opt, true)
@@ -100,6 +101,7 @@ recorded as flaky. For example:
 		if err := a.rerun(ctx, again, *junitGlob, m.opt, rules, &rep); err != nil {
 			a.log.Warn("could not run the failed tests again; they stay failed", "err", err)
 		}
+		rep.took = time.Since(start)
 	}
 	if *ingest && len(rep.files) > 0 {
 		s, err := a.storeRun(ctx, f, m, rep)

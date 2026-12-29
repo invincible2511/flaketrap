@@ -177,6 +177,10 @@ type Job string
 const (
 	JobFullRescore Job = "full_rescore"
 	JobCleanup     Job = "cleanup"
+
+	// deletedBefore is not work: its time is the one before which runs may be
+	// missing.
+	deletedBefore Job = "deleted_before"
 )
 
 // Now returns the time that LastRun and SetLastRun go by. On PostgreSQL it is

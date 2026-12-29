@@ -60,6 +60,9 @@ type UploadMeta struct {
 	StartedAt  time.Time `json:"started_at,omitzero"`
 	CommitTime time.Time `json:"commit_time,omitzero"`
 	Cancelled  bool      `json:"cancelled,omitempty"`
+	// DurationMS is how long the tests took with all reruns, if measured. It
+	// is not part of IdemKey, because a repeated upload may differ in it.
+	DurationMS int64 `json:"duration_ms,omitempty"`
 	// Owners says who owns the tests that failed, by test key. "" means that
 	// a test has no owner; one that is left out keeps the owner it had. It is
 	// sent as a field of its own, because it can be larger than the rest.

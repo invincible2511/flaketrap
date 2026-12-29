@@ -47,7 +47,7 @@ flaketrap ingest -db flaketrap.db -suite api \
 flaketrap report -db flaketrap.db
 ```
 
-`ingest` adds one run to the file and `report` lists the FLAKY and BROKEN tests. Storing the same run twice changes nothing. In GitHub Actions, GitLab CI, Buildkite and CircleCI the commit and branch are found automatically.
+`ingest` adds one run to the file and `report` lists the FLAKY and BROKEN tests, with [the builds they broke and the time they cost](/flaketrap/tasks/costs/). Storing the same run twice changes nothing. In GitHub Actions, GitLab CI, Buildkite and CircleCI the commit and branch are found automatically.
 
 ## Mute known flaky tests with a committed file
 

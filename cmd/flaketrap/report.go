@@ -136,11 +136,14 @@ comes from a flaketrap server, which scores in the background.`)
 	if err := st.WithLock(ctx, store.LockScore, func(st *store.Store) error {
 		n, err := st.Rescore(ctx, now, score.DefaultConfig(), prot)
 		a.log.Debug("rescored", "statuses", n)
-		return err
+		if err != nil {
+			return err
+		}
+		return st.UpdateCosts(ctx, now, score.DefaultConfig().Window, nil)
 	}); err != nil {
 		return err
 	}
-	rows, err := st.Statuses(ctx, store.Filter{Repo: *repo, Suite: *suite, States: want}, time.Now())
+	rows, err := st.Statuses(ctx, store.Filter{Repo: *repo, Suite: *suite, States: want}, now)
 	if err != nil {
 		return err
 	}

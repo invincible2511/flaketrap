@@ -244,6 +244,9 @@ type leaderboardData struct {
 	Tests  []store.TestStatus
 	Runs   []store.RunInfo
 	Counts map[string]int
+	// Costs are those of the last Days days.
+	Costs store.CostSummary
+	Days  int
 }
 
 func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
@@ -258,11 +261,16 @@ func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := leaderboardData{Suite: q.Get("suite"), State: state}
-	if d.Tests, err = s.st.Statuses(r.Context(), store.Filter{Suite: d.Suite, States: states, Limit: 500}, time.Now()); err != nil {
+	if d.Tests, err = s.st.Statuses(r.Context(), store.Filter{Suite: d.Suite, States: states, Limit: 500}, s.cfg.Now()); err != nil {
 		s.internalError(w, err)
 		return
 	}
 	if d.Runs, err = s.st.Runs(r.Context(), store.RunFilter{Suite: d.Suite, Limit: 20}); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	d.Days = int(s.cfg.Score.Window / (24 * time.Hour))
+	if d.Costs, err = s.st.Costs(r.Context(), "", d.Suite, s.cfg.Now().Add(-s.cfg.Score.Window)); err != nil {
 		s.internalError(w, err)
 		return
 	}

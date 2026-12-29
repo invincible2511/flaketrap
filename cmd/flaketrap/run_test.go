@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -376,5 +377,39 @@ func TestExportDoesNotTruncateOnBadFormat(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(out); string(b) != "keep me" {
 		t.Fatalf("file truncated: %q", b)
+	}
+}
+
+func TestRunMeasuresItsTime(t *testing.T) {
+	e := newWrapperEnv(t)
+	local := filepath.Join(e.dir, "local.db")
+	for _, where := range [][]string{{"-server", e.url}, {"-db", local}} {
+		for attempt, failure := range []string{"timeout", ""} {
+			r := e.wrap(min(len(failure), 1), xmlSuite(xmlCase("TestA", failure)), append(where, "-ingest",
+				"-sha", "abc", "-run-id", "77", "-attempt", strconv.Itoa(attempt+1))...)
+			if r.code != min(len(failure), 1) {
+				t.Fatalf("%v: %+v", where, r)
+			}
+		}
+	}
+	now := start.AddDate(0, 0, 10)
+	if _, err := e.st.Rescore(t.Context(), now, score.DefaultConfig(), store.ProtectedBranches(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.UpdateCosts(t.Context(), now, score.DefaultConfig().Window, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.st.Statuses(t.Context(), store.Filter{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(rows, func(r store.TestStatus) bool { return r.Key == "pkg::TestA" })
+	// Its reports have no times, so all of this is the repeated command.
+	if c := rows[i]; c.BuildsBroken != 1 || c.LostMS <= 0 || c.LostEstimated {
+		t.Errorf("on the server: %+v", *c.Cost)
+	}
+	r := runCLI(t, nil, "report", "-db", local, "-format", "json", "-state", "all")
+	if !strings.Contains(r.stdout, `"builds_broken": 1`) || strings.Contains(r.stdout, `"lost_ms": 0`) || strings.Contains(r.stdout, "lost_estimated") {
+		t.Errorf("in a local database: %+v", r)
 	}
 }

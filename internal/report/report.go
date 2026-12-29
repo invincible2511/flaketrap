@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"unicode/utf8"
@@ -47,16 +48,39 @@ func writeText(w io.Writer, rows []store.TestStatus) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "STATE\tSCORE\tRUNS\tRED\tMIXED\tFLIPS\tSUITE\tVARIANT\tTEST\tOWNER\tLAST FAILURE")
+	costs := costsKnown(rows)
+	head := "STATE\t"
+	if costs {
+		head += "BUILDS\tLOST\t"
+	}
+	fmt.Fprintln(tw, head+"SCORE\tRUNS\tRED\tMIXED\tFLIPS\tSUITE\tVARIANT\tTEST\tOWNER\tLAST FAILURE")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%.2f\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n",
-			r.State, r.Score, r.Runs, r.RedRuns, r.MixedCommits, r.Flips,
+		fmt.Fprintf(tw, "%s\t", r.State)
+		if costs {
+			c := cost(r)
+			fmt.Fprintf(tw, "%d\t%s\t", c.BuildsBroken, cmp.Or(c.Lost(), "-"))
+		}
+		fmt.Fprintf(tw, "%.2f\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n",
+			r.Score, r.Runs, r.RedRuns, r.MixedCommits, r.Flips,
 			r.Suite, cmp.Or(r.Variant, "-"), r.Key, cmp.Or(r.Owner, "-"), firstLine(r.LastFailure, 60))
 	}
 	if err := tw.Flush(); err != nil {
 		return fmt.Errorf("report: write text: %w", err)
 	}
 	return nil
+}
+
+// costsKnown is false for reports without a database and for older servers,
+// where a 0 would be wrong.
+func costsKnown(rows []store.TestStatus) bool {
+	return slices.ContainsFunc(rows, func(r store.TestStatus) bool { return r.Cost != nil })
+}
+
+func cost(r store.TestStatus) store.Cost {
+	if r.Cost == nil {
+		return store.Cost{}
+	}
+	return *r.Cost
 }
 
 func firstLine(s string, max int) string {

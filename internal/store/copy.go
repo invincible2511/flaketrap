@@ -17,7 +17,7 @@ import (
 var copyTables = []string{
 	"repos", "suites", "runs", "tests", "results", "test_status", "quarantine",
 	"failure_samples", "known_failures", "audit_events", "tokens", "sessions", "notifications_sent",
-	"pending_runs", "over_limit_suites",
+	"pending_runs", "over_limit_suites", "cost_days",
 }
 
 // Copy copies the SQLite file from into the PostgreSQL database to, which
@@ -169,7 +169,8 @@ func (c *copyRows) Values() ([]any, error) {
 		return nil, err
 	}
 	for i, name := range c.columns {
-		if name == "infra_excluded" || name == "cancelled" {
+		switch name {
+		case "infra_excluded", "cancelled", "muted", "lost_estimated":
 			if n, ok := values[i].(int64); ok {
 				values[i] = n != 0
 			}

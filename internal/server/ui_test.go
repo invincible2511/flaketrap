@@ -436,3 +436,40 @@ func TestOwnersFromUpload(t *testing.T) {
 		t.Errorf("entry = %+v", q)
 	}
 }
+
+func TestCostsInUI(t *testing.T) {
+	e := newEnv(t, nil)
+	upload := func(meta api.UploadMeta, xml string) {
+		t.Helper()
+		meta.Suite, meta.SHA, meta.RunID = "api", "abc", "9"
+		if _, err := e.client(e.ingest).Upload(context.Background(), meta, []string{writeReport(t, xml)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upload(api.UploadMeta{Attempt: 1}, `<testsuite><testcase classname="pkg" name="TestA" time="30"><failure message="race"/></testcase></testsuite>`)
+	upload(api.UploadMeta{Attempt: 2, DurationMS: 7 * 60_000}, `<testsuite><testcase classname="pkg" name="TestA" time="30"/></testsuite>`)
+	upload(api.UploadMeta{Attempt: 3, DurationMS: -5}, `<testsuite><testcase classname="pkg" name="TestB" time="30"/></testsuite>`)
+	if err := e.srv.scorePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	admin := e.browser()
+	admin.login(e.admin)
+	_, body := admin.get("/?state=all")
+	for _, want := range []string{
+		"In the last 14 days, <strong>1 of 3 builds</strong>", "Time lost: <strong>7m</strong>",
+		`<td class="num">1</td>` + "\n" + `    <td class="num">7m</td>`, `<td class="num">0</td>` + "\n" + `    <td class="num">-</td>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the list does not show %q", want)
+		}
+	}
+	if _, body := admin.get("/tests/1"); !strings.Contains(body, `<td class="num">1</td><td class="num">7m</td>`) {
+		t.Error("the test page does not show the cost")
+	}
+	if resp, body := e.do("GET", "/api/v1/tests?state=all", e.admin, nil, ""); resp.StatusCode != 200 || !strings.Contains(body, `"builds_broken": 1`) || !strings.Contains(body, `"lost_ms": 450000`) {
+		t.Errorf("API: %d %s", resp.StatusCode, body)
+	}
+	if _, body := admin.get("/?suite=none"); strings.Contains(body, "In the last") {
+		t.Error("shows costs of a suite without builds")
+	}
+}

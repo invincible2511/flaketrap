@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"maps"
 	"slices"
@@ -189,19 +190,42 @@ func (k knownErrors) covers(testID int64, fp string, at time.Time) bool {
 	return len(fps) > 0
 }
 
+// explains reports whether each error in fp shows that a failure of a run
+// stored at a time was flaky. Evidence also explains what happened before it.
+// Quarantine does not: it accepts the errors on record, real ones too.
+func (k knownErrors) explains(testID int64, fp string, at time.Time) bool {
+	fps := junit.Fingerprints(fp)
+	for _, fp := range fps {
+		e, ok := k[testID][fp]
+		if !ok || e.from != learnedFromEvidence && !e.at.Before(at) {
+			return false
+		}
+	}
+	return len(fps) > 0
+}
+
 func (s *Store) knownErrors(ctx context.Context, tests []int64) (knownErrors, error) {
+	return readKnownErrors(ctx, s.db, s.db.postgres, tests)
+}
+
+// querier is the database or a transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func readKnownErrors(ctx context.Context, db querier, postgres bool, tests []int64) (knownErrors, error) {
 	out := knownErrors{}
 	for batch := range slices.Chunk(tests, maxRunIDs) {
-		if err := s.addKnownErrors(ctx, out, batch); err != nil {
+		if err := addKnownErrors(ctx, db, postgres, out, batch); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func (s *Store) addKnownErrors(ctx context.Context, out knownErrors, tests []int64) error {
-	in, args := anyOf(s.db.postgres, tests)
-	rows, err := s.db.QueryContext(ctx, `SELECT test_id, failure_fp, learned_from, learned_at FROM known_failures WHERE test_id `+in, args...)
+func addKnownErrors(ctx context.Context, db querier, postgres bool, out knownErrors, tests []int64) error {
+	in, args := anyOf(postgres, tests)
+	rows, err := db.QueryContext(ctx, `SELECT test_id, failure_fp, learned_from, learned_at FROM known_failures WHERE test_id `+in, args...)
 	if err != nil {
 		return fmt.Errorf("store: known errors: %w", err)
 	}

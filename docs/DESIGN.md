@@ -86,10 +86,11 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 ## 5. Data model
 
 **Tables:**
-- `runs(id, suite_id, sha, tree, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed, infra_excluded, idem_key UNIQUE)`
+- `runs(id, suite_id, sha, tree, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed, infra_excluded, duration_ms, idem_key UNIQUE)`
 - `tests(id, suite_id, key_hash UNIQUE, classname, name, file, owner, first_seen, last_seen)`
-- `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp)`
-- `test_status(test_id, variant, state, score, mixed_commits, flips, since)`
+- `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp, cause, muted)`
+- `test_status(test_id, variant, state, score, mixed_commits, flips, since, builds_broken, lost_ms, lost_estimated)`
+- `cost_days(repo_id, suite_id, day, builds, builds_broken, lost_ms, lost_estimated)`; `suite_id` 0 is the whole repository
 - `quarantine(test_id, mode, source, reason, owner, expires_at)`
 - Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events`, `tokens`, `sessions` (one per UI sign-in), `known_failures`, `notifications_sent`, `pending_runs`, `background_jobs` and `over_limit_suites`.
 
@@ -121,7 +122,7 @@ Scores are computed per test and variant over a 14-day window. Each observation 
 
 - **Mixed commit:** a SHA, or SHAs with the same git tree, with at least one failed and one passed attempt, within or across runs (Google's definition [2], Trunk's pass-on-retry [4]); counts on all branches.
 - **Flip:** on protected branches only, a pass/fail change between consecutive runs ordered by commit time, or by run time when any run on that branch has no commit time. This follows Apple's flipRate [18]. Protected branches default to `main` and `master` and are set with `-protected`.
-- **Score:** take `p = k/n`, where `k` is the weighted count of mixed commits plus flips and `n` is the weighted count of commits observed. The score is the Wilson lower bound, `(p + z²/2n - z*sqrt(p(1-p)/n + z²/4n²)) / (1 + z²/n)` with `z = 1.96`. Rank by score x runs it turned red.
+- **Score:** take `p = k/n`, where `k` is the weighted count of mixed commits plus flips and `n` is the weighted count of commits observed. The score is the Wilson lower bound, `(p + z²/2n - z*sqrt(p(1-p)/n + z²/4n²)) / (1 + z²/n)` with `z = 1.96`. Lists are ordered by builds broken, then time lost, then score x runs it turned red.
 
 **States:**
 
@@ -269,6 +270,7 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 10. Quarantine ends by itself once a test is stable: the state is measured anyway, and people rarely come back to remove an entry.
 11. The git tree identifies the code, not the commit: squash and rebase merges give the same files a new SHA. The command asks git for the tree of the stated commit, never of HEAD, because the directory can belong to other code than the reports. It is optional, and one upload in the scoring window that knows the tree is enough for all uploads of that commit in the suite. Commits with one tree are merged only when they failed and passed together but none of them did alone, so a tree adds evidence and never removes any.
 12. The command reads CODEOWNERS and sends the owners of failed tests: the server has neither the repository nor credentials for it. Only failed tests, because only they need an owner, and an upload stays small. The last upload wins, also one from an old branch; the next failure corrects it. When several files fit a test and their owners differ, there is no owner, because a wrong one sends people the wrong way.
+13. The cost of flaky tests is counted low on purpose, because a number that is too high makes people distrust all of them. A build counts only when every failure in it is shown to be flaky or older than the change. The scoring pass stores the cause with each failure, because the evidence can leave the window, and an upload stores which failures quarantine muted, because entries that end are deleted. A repeated run needs a higher attempt number and the same test in it; a second upload of the same attempt can be another shard. A failure that nothing explains also blames the later attempts, because rerunning one job leaves the others red. Errors that a person accepted by quarantining a test explain only later failures.
 
 ## 12. Workflow
 

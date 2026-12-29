@@ -25,6 +25,9 @@ import (
 
 const maxMetaBytes = 64 << 10
 
+// maxDuration is more than any CI service lets a job run.
+const maxDuration = 35 * 24 * time.Hour
+
 // maxParallelUploads and uploadWait bound the memory that parsing uploads
 // uses together. Clients retry a 503.
 const (
@@ -236,10 +239,15 @@ func (s *Server) ingestUpload(r *http.Request, p principal) (api.UploadResponse,
 	if meta.StartedAt.Before(now.Add(-s.cfg.Retention)) {
 		return out, http.StatusBadRequest, errors.New("meta: started_at is older than the retention period")
 	}
+	took := time.Duration(meta.DurationMS) * time.Millisecond
+	if meta.DurationMS < 0 || meta.DurationMS > maxDuration.Milliseconds() {
+		// Not worth losing the results for.
+		took = 0
+	}
 	res, err := s.st.Ingest(r.Context(), store.Run{
 		Repo: meta.Repo, Suite: meta.Suite, SHA: meta.SHA, Tree: meta.Tree, Branch: meta.Branch, PR: meta.PR,
 		CIRunID: meta.RunID, CIJob: meta.Job, CIAttempt: meta.Attempt, Variant: meta.Variant,
-		StartedAt: meta.StartedAt.UTC(), CommitTime: meta.CommitTime, Cancelled: meta.Cancelled,
+		StartedAt: meta.StartedAt.UTC(), CommitTime: meta.CommitTime, Cancelled: meta.Cancelled, Duration: took,
 		IdemKey: api.IdemKey(meta, sums), Owners: owners,
 	}, results)
 	if err != nil {
@@ -500,7 +508,7 @@ func (s *Server) listTests(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 500
 	}
-	rows, err := s.st.Statuses(r.Context(), store.Filter{Repo: q.Get("repo"), Suite: q.Get("suite"), States: states, Limit: min(limit, 5000)}, time.Now())
+	rows, err := s.st.Statuses(r.Context(), store.Filter{Repo: q.Get("repo"), Suite: q.Get("suite"), States: states, Limit: min(limit, 5000)}, s.cfg.Now())
 	if err != nil {
 		s.internalError(w, err)
 		return

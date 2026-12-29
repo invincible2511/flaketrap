@@ -13,8 +13,8 @@ import (
 func rows() []store.TestStatus {
 	return []store.TestStatus{{
 		Suite: "api", Key: "pkg::TestX", Classname: "pkg", Name: "TestX", Variant: "linux",
-		LastFailure: "timeout after 5s\nstack...",
-		Status:      score.Status{State: score.Flaky, Score: 0.3125, Runs: 6, MixedCommits: 2},
+		LastFailure: "timeout after 5s\nstack...", Cost: &store.Cost{BuildsBroken: 7, LostMS: 3_900_000, LostEstimated: true},
+		Status: score.Status{State: score.Flaky, Score: 0.3125, Runs: 6, MixedCommits: 2},
 	}}
 }
 
@@ -24,13 +24,27 @@ func TestText(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	for _, want := range []string{"STATE", "FLAKY", "0.31", "pkg::TestX", "linux", "timeout after 5s"} {
+	for _, want := range []string{"STATE", "FLAKY  7       ~1h 5m  0.31", "pkg::TestX", "linux", "timeout after 5s"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "stack...") {
 		t.Error("only the first failure line belongs in the table")
+	}
+}
+
+func TestCostsNotKnown(t *testing.T) {
+	rs := rows()
+	rs[0].Cost = nil
+	for format, want := range map[string]string{"text": "STATE  SCORE", "markdown": "| FLAKY | 0.31 |", "json": `"key": "pkg::TestX"`} {
+		var b bytes.Buffer
+		if err := Write(&b, format, rs); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), want) || strings.Contains(b.String(), "builds_broken") {
+			t.Errorf("%s: %s", format, b.String())
+		}
 	}
 }
 
@@ -153,7 +167,7 @@ func TestRunTextAndJSON(t *testing.T) {
 func TestStatusMarkdown(t *testing.T) {
 	var b bytes.Buffer
 	_ = Write(&b, "markdown", rows())
-	if !strings.Contains(b.String(), "| FLAKY | 0.31 | 6 | 0 | 2 | 0 | <code>api</code> | <code>linux</code> | <code>pkg::TestX</code> |") {
+	if !strings.Contains(b.String(), "| FLAKY | 7 | ~1h 5m | 0.31 | 6 | 0 | 2 | 0 | <code>api</code> | <code>linux</code> | <code>pkg::TestX</code> |") {
 		t.Errorf("got\n%s", b.String())
 	}
 }

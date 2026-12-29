@@ -120,7 +120,7 @@ func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, rep re
 		res, err := a.client(*f.server, *f.token).Upload(ctx, api.UploadMeta{
 			Repo: m.ci.Repo, Suite: *f.suite, Variant: *f.variant, SHA: m.ci.SHA, Tree: tree, Branch: m.ci.Branch, PR: m.ci.PR,
 			RunID: m.ci.RunID, Job: m.ci.Job, Attempt: m.ci.Attempt, StartedAt: m.started, CommitTime: m.committed,
-			Cancelled: *f.cancelled, Owners: owners,
+			Cancelled: *f.cancelled, DurationMS: rep.took.Milliseconds(), Owners: owners,
 		}, rep.files, rep.reruns...)
 		if err != nil {
 			return stored{}, fmt.Errorf("upload: %w", err)
@@ -149,7 +149,7 @@ func (a *app) storeRun(ctx context.Context, f *uploadFlags, m uploadMeta, rep re
 	res, err := st.Ingest(ctx, store.Run{
 		Repo: m.ci.Repo, Suite: *f.suite, SHA: m.ci.SHA, Tree: tree, Branch: m.ci.Branch, PR: m.ci.PR,
 		CIRunID: m.ci.RunID, CIJob: m.ci.Job, CIAttempt: m.ci.Attempt, Variant: *f.variant,
-		StartedAt: m.started, CommitTime: m.committed, Cancelled: *f.cancelled, IdemKey: key, Owners: owners,
+		StartedAt: m.started, CommitTime: m.committed, Cancelled: *f.cancelled, Duration: rep.took, IdemKey: key, Owners: owners,
 	}, rep.results)
 	if err != nil {
 		return stored{}, err

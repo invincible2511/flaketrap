@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -146,6 +147,19 @@ func anyOf[T any](postgres bool, values []T) (string, []any) {
 		args[i] = v
 	}
 	return "IN (?" + strings.Repeat(", ?", len(values)-1) + ")", args
+}
+
+// among is like anyOf for any number of ids. SQLite limits the number of
+// arguments, so there it is one with JSON.
+func among(postgres bool, ids []int64) (string, any, error) {
+	if postgres {
+		return "= ANY(?)", ids, nil
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return "", nil, fmt.Errorf("store: list of ids: %w", err)
+	}
+	return "IN (SELECT value FROM json_each(?))", string(list), nil
 }
 
 // storable replaces what a PostgreSQL text value cannot hold: NUL and

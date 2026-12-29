@@ -13,14 +13,19 @@
   <label>States <input name="state" value="{{.State}}"></label>
   <button type="submit">Filter</button>
 </form>
+{{with .Costs}}{{if .Builds}}
+<p>In the last {{$.Data.Days}} days, <strong>{{.BuildsBroken}} of {{.Builds}} builds</strong> failed only because of flaky or already broken tests.{{with .Lost}} Time lost: <strong>{{.}}</strong>.{{end}}</p>
+{{end}}{{end}}
 {{if .Tests}}
 <div class="scroll">
 <table>
-  <thead><tr><th>State</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Suite</th><th>Variant</th><th>Test</th><th>Owner</th><th>Last failure</th></tr></thead>
+  <thead><tr><th>State</th><th class="num" title="Builds that failed although the change was not to blame">Builds broken</th><th class="num" title="Failed attempts and repeated runs; ~ marks an estimate">Time lost</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Suite</th><th>Variant</th><th>Test</th><th>Owner</th><th>Last failure</th></tr></thead>
   <tbody>
   {{range .Tests}}
   <tr>
     <td><span class="badge {{stateClass .State}}">{{.State}}</span></td>
+    <td class="num">{{.BuildsBroken}}</td>
+    <td class="num">{{or .Lost "-"}}</td>
     <td class="num">{{pct .Score}}</td>
     <td class="num">{{.Runs}}</td>
     <td class="num">{{.RedRuns}}</td>

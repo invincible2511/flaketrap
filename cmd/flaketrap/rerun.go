@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/junit"
@@ -63,6 +64,8 @@ type reports struct {
 	reruns  [][]string
 	results []junit.Result
 	skipped int
+	// took is how long the command and its reruns took, if they were timed.
+	took time.Duration
 	// dir holds copies of the files, if any were made.
 	dir string
 }

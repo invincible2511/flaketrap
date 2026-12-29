@@ -369,6 +369,37 @@ func Flakes(obs []Observation, st Status, now time.Time, cfg Config) map[string]
 	return out
 }
 
+// BrokenBefore returns the failed runs, by run ID, whose code did not break
+// the test: it is BROKEN and had already failed on a protected branch with
+// other code before them, without a pass there since.
+func BrokenBefore(obs []Observation, st Status, now time.Time, cfg Config) map[string]bool {
+	if st.State != Broken {
+		return nil
+	}
+	runs := usable(obs, now, cfg.Window)
+	// The first failure on the branch can be the change that broke the test.
+	var first Observation
+	for _, o := range slices.Backward(runs) {
+		if !o.Protected {
+			continue
+		}
+		if !o.red() {
+			break
+		}
+		first = o
+	}
+	if first.code() == "" {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, o := range runs {
+		if o.red() && o.Time.After(first.Time) && o.code() != "" && o.code() != first.code() {
+			out[o.RunID] = true
+		}
+	}
+	return out
+}
+
 // recovered implements hysteresis: a FLAKY test needs RecoverAfter and
 // RecoverRuns without evidence before it is HEALTHY again. Evidence older
 // than the window is at least Window old, so only the run count matters.

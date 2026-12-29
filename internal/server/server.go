@@ -418,8 +418,19 @@ func (s *Server) scorePending(ctx context.Context) error {
 		start := time.Now()
 		_, err = st.RescoreRuns(ctx, ids, s.cfg.Now(), s.cfg.Score, s.cfg.Protected)
 		s.metrics.observeRescore(time.Since(start), err)
-		return err
+		if err != nil {
+			return err
+		}
+		s.updateCosts(ctx, st, ids)
+		return nil
 	})
+}
+
+// updateCosts only logs an error, because everything else works without.
+func (s *Server) updateCosts(ctx context.Context, st *store.Store, runIDs []int64) {
+	if err := st.UpdateCosts(ctx, s.cfg.Now(), s.cfg.Score.Window, runIDs); err != nil && ctx.Err() == nil {
+		s.log.Warn("could not work out what flaky tests cost", "err", err)
+	}
 }
 
 // due reports whether job has to run: every so often, and once after each
@@ -462,6 +473,7 @@ func (s *Server) fullRescore(ctx context.Context, started time.Time) error {
 		if err != nil {
 			return err
 		}
+		s.updateCosts(ctx, st, nil)
 		s.log.Info("full rescore", "statuses", n, "took", time.Since(start).Round(time.Millisecond))
 		if s.cfg.EndQuarantine {
 			n, err := st.EndStable(ctx, s.cfg.Score, now)

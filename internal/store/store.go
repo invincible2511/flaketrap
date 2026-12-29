@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -221,6 +220,9 @@ type Run struct {
 	StartedAt  time.Time
 	CommitTime time.Time
 	Cancelled  bool
+	// Duration is how long the tests took with all reruns, or 0 if nobody
+	// measured it.
+	Duration time.Duration
 	// Owners says who owns a test, by key. "" removes the owner, and a test
 	// that is left out keeps the one it had.
 	Owners map[string]string
@@ -315,11 +317,11 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO runs
 			(suite_id, sha, tree, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed,
-			 infra_excluded, cancelled, started_at, commit_time, created_at, idem_key)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 infra_excluded, cancelled, started_at, commit_time, created_at, idem_key, duration_ms)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (idem_key) DO NOTHING RETURNING id`,
 			suiteID, run.SHA, run.Tree, run.Branch, run.PR, run.CIRunID, run.CIJob, run.CIAttempt, run.Variant,
-			res.Total, res.Failed, res.InfraExcluded, run.Cancelled, started, commit, now, run.IdemKey,
+			res.Total, res.Failed, res.InfraExcluded, run.Cancelled, started, commit, now, run.IdemKey, run.Duration.Milliseconds(),
 		).Scan(&res.RunID)
 		if errors.Is(err, sql.ErrNoRows) {
 			res.Duplicate = true
@@ -334,10 +336,14 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pending_runs (run_id) VALUES (?)`, res.RunID); err != nil {
 			return fmt.Errorf("insert pending run: %w", err)
 		}
+		insert := insertResults
 		if tx.postgres {
-			return insertResultsPostgres(ctx, tx, suiteID, res.RunID, run, results)
+			insert = insertResultsPostgres
 		}
-		return insertResults(ctx, tx, suiteID, res.RunID, run, results)
+		if err := insert(ctx, tx, suiteID, res.RunID, run, results); err != nil {
+			return err
+		}
+		return markMuted(ctx, tx, res.RunID, time.UnixMilli(now))
 	})
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("store: ingest: %w", err)
@@ -474,6 +480,15 @@ func (s *Store) Retain(ctx context.Context, cutoff time.Time, batch int) (int64,
 		batch = 10_000
 	}
 	c := cutoff.UnixMilli()
+	var old bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE started_at < ?)`, c).Scan(&old); err != nil {
+		return 0, fmt.Errorf("store: retain runs: %w", err)
+	}
+	if old {
+		if err := s.SetLastRun(ctx, deletedBefore, cutoff); err != nil {
+			return 0, err
+		}
+	}
 	row := "rowid"
 	if s.db.postgres {
 		row = "ctid"
@@ -579,16 +594,11 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 		if err != nil || len(tests) == 0 {
 			return 0, err
 		}
-		if s.db.postgres {
-			subset, subArgs = ` AND test_id = ANY(?)`, []any{tests}
-		} else {
-			// JSON, because SQLite limits the number of arguments.
-			list, err := json.Marshal(tests)
-			if err != nil {
-				return 0, fmt.Errorf("store: rescore: %w", err)
-			}
-			subset, subArgs = ` AND test_id IN (SELECT value FROM json_each(?))`, []any{string(list)}
+		in, list, err := among(s.db.postgres, tests)
+		if err != nil {
+			return 0, err
 		}
+		subset, subArgs = ` AND test_id `+in, []any{list}
 	}
 	prev, err := s.loadStatuses(ctx, subset, subArgs)
 	if err != nil {
@@ -607,6 +617,7 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 
 	next := map[statusKey]score.Status{}
 	flakes := map[statusKey]map[string]int{}
+	broken := map[statusKey]map[string]bool{}
 	var (
 		cur  statusKey
 		obs  []score.Observation
@@ -623,6 +634,9 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 		next[cur] = score.Evaluate(obs, p, now, cfg)
 		if f := score.Flakes(obs, next[cur], now, cfg); len(f) > 0 {
 			flakes[cur] = f
+		}
+		if b := score.BrokenBefore(obs, next[cur], now, cfg); len(b) > 0 {
+			broken[cur] = b
 		}
 		obs = obs[:0]
 	}
@@ -659,6 +673,9 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 		return 0, err
 	}
 	if err := s.learnEvidence(ctx, flakes); err != nil {
+		return 0, err
+	}
+	if err := s.writeCauses(ctx, runs, first, subset, subArgs, flakes, broken); err != nil {
 		return 0, err
 	}
 	return len(next), nil
@@ -824,6 +841,8 @@ type TestStatus struct {
 	Owner       string `json:"owner,omitempty"`
 	Variant     string `json:"variant,omitempty"`
 	LastFailure string `json:"last_failure,omitempty"`
+	// Cost is nil when it is not known: older servers do not send it.
+	*Cost
 	score.Status
 }
 
@@ -836,10 +855,11 @@ type Filter struct {
 	Limit  int
 }
 
-// Statuses lists stored statuses, highest rank first.
+// Statuses lists stored statuses, those that broke the most builds first.
 func (s *Store) Statuses(ctx context.Context, f Filter, now time.Time) ([]TestStatus, error) {
 	query := `SELECT t.id, re.name, su.name, t.key, t.classname, t.name, t.file, ` + ownerSQL + `, ts.variant, ts.state, ts.score, ts.rank,
 			ts.runs, ts.red_runs, ts.commits, ts.mixed_commits, ts.flips, ts.last_evidence, ts.since,
+			ts.builds_broken, ts.lost_ms, ts.lost_estimated,
 			COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id
 				ORDER BY fs.created_at DESC, fs.id DESC LIMIT 1), '')
 		FROM test_status ts
@@ -869,7 +889,7 @@ func (s *Store) Statuses(ctx context.Context, f Filter, now time.Time) ([]TestSt
 		query += ` AND ts.state ` + in
 		args = append(args, inArgs...)
 	}
-	query += ` ORDER BY ts.rank DESC, ts.score DESC, su.name, t.key, ts.variant`
+	query += ` ORDER BY ts.builds_broken DESC, ts.lost_ms DESC, ts.rank DESC, ts.score DESC, su.name, t.key, ts.variant`
 	if f.Limit > 0 {
 		query += ` LIMIT ?`
 		args = append(args, f.Limit)
@@ -883,15 +903,17 @@ func (s *Store) Statuses(ctx context.Context, f Filter, now time.Time) ([]TestSt
 	for rows.Next() {
 		var (
 			ts    TestStatus
+			cost  Cost
 			state string
 			last  sql.NullInt64
 			since int64
 		)
 		if err := rows.Scan(&ts.TestID, &ts.Repo, &ts.Suite, &ts.Key, &ts.Classname, &ts.Name, &ts.File, &ts.Owner, &ts.Variant, &state,
 			&ts.Status.Score, &ts.Rank, &ts.Runs, &ts.RedRuns, &ts.Commits, &ts.MixedCommits, &ts.Flips,
-			&last, &since, &ts.LastFailure); err != nil {
+			&last, &since, &cost.BuildsBroken, &cost.LostMS, &cost.LostEstimated, &ts.LastFailure); err != nil {
 			return nil, fmt.Errorf("store: scan status: %w", err)
 		}
+		ts.Cost = &cost
 		ts.State = score.State(state)
 		ts.Since = time.UnixMilli(since).UTC()
 		if last.Valid {

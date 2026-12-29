@@ -52,10 +52,20 @@ func writeMarkdown(w io.Writer, rows []store.TestStatus) error {
 		return err
 	}
 	var b strings.Builder
-	b.WriteString("| State | Score | Runs | Red | Mixed | Flips | Suite | Variant | Test | Owner |\n")
-	b.WriteString("|---|--:|--:|--:|--:|--:|---|---|---|---|\n")
+	head, line := "| State |", "|---|"
+	costs := costsKnown(rows)
+	if costs {
+		head, line = head+" Builds broken | Time lost |", line+"--:|--:|"
+	}
+	b.WriteString(head + " Score | Runs | Red | Mixed | Flips | Suite | Variant | Test | Owner |\n")
+	b.WriteString(line + "--:|--:|--:|--:|--:|---|---|---|---|\n")
 	for _, r := range rows {
-		fmt.Fprintf(&b, "| %s | %.2f | %d | %d | %d | %d | %s | %s | %s | %s |\n", r.State, r.Score, r.Runs, r.RedRuns,
+		fmt.Fprintf(&b, "| %s |", r.State)
+		if costs {
+			c := cost(r)
+			fmt.Fprintf(&b, " %d | %s |", c.BuildsBroken, c.Lost())
+		}
+		fmt.Fprintf(&b, " %.2f | %d | %d | %d | %d | %s | %s | %s | %s |\n", r.Score, r.Runs, r.RedRuns,
 			r.MixedCommits, r.Flips, code(r.Suite), code(r.Variant), code(r.Key), code(r.Owner))
 	}
 	_, err := io.WriteString(w, b.String())

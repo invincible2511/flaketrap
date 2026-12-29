@@ -38,10 +38,10 @@
 {{if .Statuses}}
 <div class="scroll">
 <table>
-  <thead><tr><th>Variant</th><th>State</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Since</th></tr></thead>
+  <thead><tr><th>Variant</th><th>State</th><th class="num" title="Builds that failed although the change was not to blame">Builds broken</th><th class="num" title="Failed attempts and repeated runs; ~ marks an estimate">Time lost</th><th class="num">Score</th><th class="num">Runs</th><th class="num">Red</th><th class="num">Mixed</th><th class="num">Flips</th><th>Since</th></tr></thead>
   <tbody>
   {{range .Statuses}}
-  <tr><td>{{or .Variant "-"}}</td><td><span class="badge {{stateClass .State}}">{{.State}}</span></td><td class="num">{{pct .Score}}</td>
+  <tr><td>{{or .Variant "-"}}</td><td><span class="badge {{stateClass .State}}">{{.State}}</span></td><td class="num">{{.BuildsBroken}}</td><td class="num">{{or .Lost "-"}}</td><td class="num">{{pct .Score}}</td>
   <td class="num">{{.Runs}}</td><td class="num">{{.RedRuns}}</td><td class="num">{{.MixedCommits}}</td><td class="num">{{.Flips}}</td><td>{{ago .Since}}</td></tr>
   {{end}}
   </tbody>
