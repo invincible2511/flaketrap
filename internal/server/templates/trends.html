@@ -1,0 +1,36 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Trends{{if .Suite}} of {{.Suite}}{{end}}</h1>
+<form class="filters" method="get" action="/trends">
+  <label>Suite <input name="suite" value="{{.Suite}}" placeholder="all"></label>
+  <label>Period
+    <select name="days">
+      {{range .Periods}}<option value="{{.Days}}"{{if eq .Days $.Data.Days}} selected{{end}}>{{.Name}}</option>
+      {{end}}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+</form>
+{{if .Charts}}
+<div class="charts">
+  {{range .Charts}}{{template "chart" .}}{{end}}
+</div>
+<details>
+  <summary>Table</summary>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>{{if .Weekly}}Week from{{else}}Day{{end}}</th><th class="num">Flaky tests</th><th class="num">Builds</th><th class="num">Builds broken</th><th class="num">Time lost</th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+    <tr><td>{{.Date.Format "2006-01-02"}}</td><td class="num">{{if .FlakyTests}}{{.FlakyTests}}{{else}}-{{end}}</td><td class="num">{{.Builds}}</td><td class="num">{{.BuildsBroken}}</td><td class="num">{{or .Lost "-"}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</details>
+<p class="meta">A build counts as broken here when it failed only because of flaky or already broken tests. Days are in UTC.{{if not .CountedFrom.IsZero}} The number of flaky tests is known since {{.CountedFrom.Format "2006-01-02"}}.{{end}}</p>
+{{else}}
+<p class="empty">No builds in this period.</p>
+{{end}}
+{{end}}
+{{end}}

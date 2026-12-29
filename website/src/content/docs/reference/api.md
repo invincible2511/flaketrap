@@ -67,6 +67,26 @@ All parameters are optional. `limit` is 500 by default and 5,000 at most. The te
 
 `GET /api/v1/tests/17` returns the test with `statuses` (one per variant), `history` (up to 200 results), `samples` (recent failure messages) and `quarantine`, if it is quarantined.
 
+## Trends
+
+`GET /api/v1/trends?repo=acme/api&suite=api&days=30` returns [what flaky tests cost](/flaketrap/tasks/costs/) on each day (UTC), oldest first. All parameters are optional. `days` includes today and can be 1 to 366.
+
+```json
+{
+  "days": [
+    {
+      "date": "2026-12-29",
+      "flaky_tests": 7,
+      "builds": 58,
+      "builds_broken": 4,
+      "lost_ms": 2250000
+    }
+  ]
+}
+```
+
+`flaky_tests` is the number of FLAKY tests at the end of the day, or `null` if nobody counted them. `"lost_estimated": true` means that a part of the time is an estimate. Days without data are left out.
+
 ## Runs
 
 `GET /api/v1/runs?repo=acme/api&suite=api&limit=50` lists the newest runs first, at most 500.

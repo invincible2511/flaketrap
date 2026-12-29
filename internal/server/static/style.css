@@ -9,6 +9,7 @@
   --retry: #d99a1e;
   --fail: #cf3b3b;
   --skip: #b5bac3;
+  --mark: #1f5fbf;
   --focus: #1f5fbf;
 }
 @media (prefers-color-scheme: dark) {
@@ -20,9 +21,10 @@
     --panel: #1d2026;
     --link: #7fb0ff;
     --pass: #45b874;
-    --retry: #e5ad3a;
-    --fail: #e86161;
+    --retry: #cc8f22;
+    --fail: #c93434;
     --skip: #5b616b;
+    --mark: #4a8cf0;
     --focus: #7fb0ff;
   }
 }
@@ -32,6 +34,7 @@ a { color: var(--link); }
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 code, pre, .key { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; font-size: 0.92em; }
 .top { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+nav { display: flex; gap: 16px; margin: 0 auto 0 24px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; text-decoration: none; color: var(--fg); }
 main { max-width: 1200px; margin: 0 auto; padding: 16px; }
 h1 { font-size: 1.5rem; margin: 0.2em 0 0.4em; overflow-wrap: anywhere; }
@@ -68,6 +71,30 @@ button.link { border: 0; background: none; color: var(--link); padding: 0; }
 .cell-retry { background: var(--retry); }
 .cell-fail { background: var(--fail); }
 .cell-skip { background: var(--skip); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; margin: 16px 0; }
+.chart { margin: 0; max-width: 460px; }
+.entry { margin-right: 14px; }
+.chart figcaption { color: var(--muted); }
+.chart figcaption strong { display: block; color: var(--fg); font-size: 1.4em; line-height: 1.3; }
+.chart .legend { margin: 4px 0; font-size: 0.85em; }
+.chart svg { display: block; width: 100%; height: auto; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.swatch.mark-fail { background: var(--fail); }
+.swatch.mark-retry { background: var(--retry); }
+.grid { stroke: var(--line); stroke-width: 1; }
+.tick { fill: var(--muted); font-size: 11px; }
+.slot { fill: transparent; }
+.column:hover .slot { fill: var(--panel); }
+path.mark { fill: var(--mark); }
+path.mark-fail { fill: var(--fail); }
+path.mark-retry { fill: var(--retry); }
+@media (forced-colors: active) {
+  path.mark, path.mark-fail { fill: CanvasText; }
+  path.mark-retry { fill: Highlight; }
+  .swatch { forced-color-adjust: none; }
+  .swatch.mark-fail { background: CanvasText; }
+  .swatch.mark-retry { background: Highlight; }
+}
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 details { border-bottom: 1px solid var(--line); padding: 6px 0; }
 summary { cursor: pointer; overflow-wrap: anywhere; }

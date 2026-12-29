@@ -578,7 +578,41 @@ func (s *Store) UpdateCosts(ctx context.Context, now time.Time, window time.Dura
 	if err := s.writeTestCosts(ctx, costs, repos); err != nil {
 		return err
 	}
-	return s.writeCostDays(ctx, days, from, repos)
+	if err := s.writeCostDays(ctx, days, from, repos); err != nil {
+		return err
+	}
+	return s.countFlaky(ctx, now, repos)
+}
+
+// countFlaky stores the number of FLAKY tests of each suite, and of each
+// repository with suite 0, for today. A test that is FLAKY in several variants
+// counts once. The first count of a day is for all repositories, because
+// their sum would be too low without the ones that had no upload yet.
+func (s *Store) countFlaky(ctx context.Context, now time.Time, repos repoFilter) error {
+	last, err := s.LastRun(ctx, flakyCounted)
+	if err != nil {
+		return err
+	}
+	today := dayOf(now.UnixMilli())
+	all := len(repos.args) == 0
+	if last.UnixMilli() < today {
+		all, repos = true, repoFilter{}
+	}
+	if _, err := s.exec(ctx, `WITH n AS (
+			SELECT su.repo_id, su.id AS suite_id, COUNT(DISTINCT CASE WHEN ts.state = 'FLAKY' THEN ts.test_id END) AS flaky
+			FROM test_status ts JOIN tests t ON t.id = ts.test_id JOIN suites su ON su.id = t.suite_id
+			WHERE 1 = 1`+repos.on("su.repo_id")+` GROUP BY su.repo_id, su.id)
+		INSERT INTO cost_days (repo_id, suite_id, day, builds, builds_broken, lost_ms, lost_estimated, flaky_tests)
+		SELECT repo_id, suite_id, CAST(? AS BIGINT), 0, 0, 0, FALSE, flaky FROM n
+		UNION ALL SELECT repo_id, 0, CAST(? AS BIGINT), 0, 0, 0, FALSE, SUM(flaky) FROM n GROUP BY repo_id
+		ON CONFLICT (repo_id, suite_id, day) DO UPDATE SET flaky_tests = excluded.flaky_tests
+			WHERE cost_days.flaky_tests IS DISTINCT FROM excluded.flaky_tests`, append(slices.Clone(repos.args), today, today)...); err != nil {
+		return fmt.Errorf("store: count flaky tests: %w", err)
+	}
+	if !all {
+		return nil
+	}
+	return s.SetLastRun(ctx, flakyCounted, now)
 }
 
 // repoFilter limits a query to some repositories, or to none if it is empty.
@@ -877,30 +911,6 @@ func (s *Store) writeCostDays(ctx context.Context, days map[costDay]dayCost, fro
 type CostSummary struct {
 	Builds int `json:"builds"`
 	Cost
-}
-
-// Costs adds up the days from since on. Empty names match everything.
-func (s *Store) Costs(ctx context.Context, repo, suite string, since time.Time) (CostSummary, error) {
-	query := `SELECT COALESCE(SUM(d.builds), 0), COALESCE(SUM(d.builds_broken), 0), CAST(COALESCE(SUM(d.lost_ms), 0) AS BIGINT),
-			COALESCE(MAX(CASE WHEN d.lost_estimated THEN 1 ELSE 0 END), 0)
-		FROM cost_days d JOIN repos re ON re.id = d.repo_id LEFT JOIN suites su ON su.id = d.suite_id
-		WHERE d.day >= ?`
-	args := []any{dayOf(since.UnixMilli())}
-	if repo != "" {
-		query += ` AND re.name = ?`
-		args = append(args, repo)
-	}
-	if suite != "" {
-		query += ` AND su.name = ?`
-		args = append(args, suite)
-	} else {
-		query += ` AND d.suite_id = 0`
-	}
-	var c CostSummary
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&c.Builds, &c.BuildsBroken, &c.LostMS, &c.LostEstimated); err != nil {
-		return c, fmt.Errorf("store: costs: %w", err)
-	}
-	return c, nil
 }
 
 func sortedKeys(m map[int64]bool) []int64 {

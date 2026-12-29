@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -471,5 +472,67 @@ func TestCostsInUI(t *testing.T) {
 	}
 	if _, body := admin.get("/?suite=none"); strings.Contains(body, "In the last") {
 		t.Error("shows costs of a suite without builds")
+	}
+}
+
+func TestTrendsInUI(t *testing.T) {
+	e := newEnv(t, nil)
+	admin := e.browser()
+	admin.login(e.admin)
+	if _, body := admin.get("/trends"); !strings.Contains(body, "No builds in this period.") {
+		t.Error("no empty state")
+	}
+	if _, body := e.do("GET", "/api/v1/trends", e.read, nil, ""); strings.TrimSpace(body) != "{\n  \"days\": []\n}" {
+		t.Errorf("API without data: %s", body)
+	}
+	// Five builds that fail, and pass when somebody runs them again.
+	for i := range 10 {
+		c := ""
+		if i%2 == 0 {
+			c = `<failure message="race"/>`
+		}
+		xml := `<testsuite><testcase classname="pkg" name="TestA" time="30">` + c + `</testcase></testsuite>`
+		meta := api.UploadMeta{Suite: "a&b", SHA: fmt.Sprint("sha", i/2), RunID: fmt.Sprint(i / 2), Attempt: i%2 + 1, DurationMS: 7 * 60_000}
+		if _, err := e.client(e.ingest).Upload(context.Background(), meta, []string{writeReport(t, xml)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.srv.scorePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	today := now.UTC().Format("2006-01-02")
+	for path, want := range map[string][]string{
+		"/trends":                     {`<option value="30" selected>`, "Flaky tests <strong>1 now</strong>", "Builds broken <strong>5 of 10</strong>", "Time lost <strong>37m</strong>", "<title>" + today + ": 5 of 10 builds</title>", "<title>" + today + ": 37m</title>", `<path class="mark" d="M`, "<td>" + today + `</td><td class="num">1</td><td class="num">10</td><td class="num">5</td><td class="num">37m</td>`},
+		"/trends?suite=a%26b&days=91": {"<h1>Trends of a&amp;b</h1>", `<option value="91" selected>`, " to " + today + ": 5 of 10 builds</title>", "<th>Week from</th>"},
+		"/trends?days=364":            {"Builds broken <strong>5 of 10</strong>"},
+		"/trends?days=x":              {`<option value="30" selected>`},
+		"/trends?suite=none":          {"No builds in this period."},
+		"/":                           {`<a href="/trends?suite=">`},
+		"/?suite=a%26b":               {`<a href="/trends?suite=a%26b">`},
+		"/tests/1":                    {"Runs with a failure in the last 30 days <strong>5 of 10</strong>", "<title>" + today + ": 5 failed, 0 passed after retry, of 10 runs</title>", `<path class="mark-fail" d="M`, "<td>" + today + `</td><td class="num">10</td><td class="num">5</td><td class="num">0</td>`},
+	} {
+		resp, body := admin.get(path)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: status %d", path, resp.StatusCode)
+		}
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s does not show %q", path, w)
+			}
+		}
+		// The content security policy blocks inline styles.
+		if strings.Contains(body, "style=") || strings.Contains(body, "ZgotmplZ") || strings.Contains(body, "NaN") {
+			t.Errorf("%s has an inline style or an unsafe value", path)
+		}
+	}
+	want := `{"days":[{"date":"` + today + `","flaky_tests":1,"builds":10,"builds_broken":5,"lost_ms":2250000}]}`
+	for path, code := range map[string]int{"?suite=a%26b": 200, "?repo=acme/api&days=1": 200, "?days=0": 400, "?days=367": 400, "?days=x": 400} {
+		resp, body := e.do("GET", "/api/v1/trends"+path, e.read, nil, "")
+		if resp.StatusCode != code || code == 200 && strings.Join(strings.Fields(body), "") != want {
+			t.Errorf("API %s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	if resp, _ := e.do("GET", "/api/v1/trends", e.ingest, nil, ""); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an ingest token reads trends: %d", resp.StatusCode)
 	}
 }

@@ -211,6 +211,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/quarantine", apiScopes(s.addQuarantine, store.ScopeAdmin))
 	mux.Handle("DELETE /api/v1/quarantine", apiScopes(s.removeQuarantine, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/tests", apiScopes(s.listTests, store.ScopeRead, store.ScopeAdmin))
+	mux.Handle("GET /api/v1/trends", apiScopes(s.trends, store.ScopeRead, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/tests/{id}", apiScopes(s.testDetail, store.ScopeRead, store.ScopeAdmin))
 
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -218,6 +219,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.Handle("GET /static/", s.ui.static())
 	mux.Handle("GET /{$}", s.authUI(s.leaderboard))
+	mux.Handle("GET /trends", s.authUI(s.trendsPage))
 	mux.Handle("GET /tests/{id}", s.authUI(s.testPage))
 	mux.Handle("POST /tests/{id}/quarantine", s.authUI(s.adminForm(s.quarantineForm)))
 	mux.Handle("POST /tests/{id}/unquarantine", s.authUI(s.adminForm(s.unquarantineForm)))
@@ -521,6 +523,9 @@ func (s *Server) cleanup(ctx context.Context, started time.Time) error {
 			return err
 		}
 		if err := st.PruneSessions(ctx, s.cfg.Now()); err != nil {
+			return err
+		}
+		if err := st.PruneCosts(ctx, s.cfg.Now()); err != nil {
 			return err
 		}
 		return st.SetLastRun(ctx, store.JobCleanup, at)

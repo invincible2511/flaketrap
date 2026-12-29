@@ -90,7 +90,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
 - `tests(id, suite_id, key_hash UNIQUE, classname, name, file, owner, first_seen, last_seen)`
 - `results(run_id, test_id, outcome, attempts, failed_attempts, duration_ms, failure_fp, cause, muted)`
 - `test_status(test_id, variant, state, score, mixed_commits, flips, since, builds_broken, lost_ms, lost_estimated)`
-- `cost_days(repo_id, suite_id, day, builds, builds_broken, lost_ms, lost_estimated)`; `suite_id` 0 is the whole repository
+- `cost_days(repo_id, suite_id, day, builds, builds_broken, lost_ms, lost_estimated, flaky_tests)`; `suite_id` 0 is the whole repository, `flaky_tests` is NULL when nobody counted
 - `quarantine(test_id, mode, source, reason, owner, expires_at)`
 - Plus `repos`, `suites`, `failure_samples` (last 5 per test, 4 KB, redacted), `audit_events`, `tokens`, `sessions` (one per UI sign-in), `known_failures`, `notifications_sent`, `pending_runs`, `background_jobs` and `over_limit_suites`.
 
@@ -208,7 +208,7 @@ tests:
 - `GET tests?state=flaky`
 - `/healthz`, `/metrics`
 
-**UI:** a flaky leaderboard, a per-test history strip, and a run view.
+**UI:** a flaky leaderboard, trends, a page per test with its history and failures per day, and a run view.
 
 **Configuration:** flags, with `FLAKETRAP_DB`, `FLAKETRAP_SERVER`, `FLAKETRAP_TOKEN`, `FLAKETRAP_ADDR` and `FLAKETRAP_PUBLIC_URL` from the environment. A `flaketrap.yaml` file is deferred until flags stop being enough.
 
@@ -271,6 +271,7 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 11. The git tree identifies the code, not the commit: squash and rebase merges give the same files a new SHA. The command asks git for the tree of the stated commit, never of HEAD, because the directory can belong to other code than the reports. It is optional, and one upload in the scoring window that knows the tree is enough for all uploads of that commit in the suite. Commits with one tree are merged only when they failed and passed together but none of them did alone, so a tree adds evidence and never removes any.
 12. The command reads CODEOWNERS and sends the owners of failed tests: the server has neither the repository nor credentials for it. Only failed tests, because only they need an owner, and an upload stays small. The last upload wins, also one from an old branch; the next failure corrects it. When several files fit a test and their owners differ, there is no owner, because a wrong one sends people the wrong way.
 13. The cost of flaky tests is counted low on purpose, because a number that is too high makes people distrust all of them. A build counts only when every failure in it is shown to be flaky or older than the change. The scoring pass stores the cause with each failure, because the evidence can leave the window, and an upload stores which failures quarantine muted, because entries that end are deleted. A repeated run needs a higher attempt number and the same test in it; a second upload of the same attempt can be another shard. A failure that nothing explains also blames the later attempts, because rerunning one job leaves the others red. Errors that a person accepted by quarantining a test explain only later failures.
+14. Trends come from the daily totals, not from the results, so they outlive the results by up to a year. That year is fixed: the rows are small and one more setting helps nobody. The number of flaky tests is only known for today, because the state of a test is overwritten, and working it out for the past would need the settings and results of that time. The charts are SVG that the server draws, because the pages allow no scripts: the browser shows the numbers of a column from its `title`, and a table has all of them. A period of more than a month has one column per week, so that a column stays wide enough to point at.
 
 ## 12. Workflow
 

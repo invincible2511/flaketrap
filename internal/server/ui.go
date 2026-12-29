@@ -77,8 +77,8 @@ var funcs = template.FuncMap{
 
 func newUI() (*ui, error) {
 	u := &ui{pages: map[string]*template.Template{}}
-	for _, page := range []string{"login", "leaderboard", "test", "run"} {
-		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/"+page+".html")
+	for _, page := range []string{"login", "leaderboard", "trends", "test", "run"} {
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/chart.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, fmt.Errorf("server: parse template %s: %w", page, err)
 		}
@@ -294,6 +294,7 @@ type testData struct {
 	// EndedRuns passed runs; zero if it did not.
 	Ended     time.Time
 	EndedRuns int
+	Trend     *testTrend
 }
 
 // quarantineFields are the values shown in the quarantine form.
@@ -342,6 +343,10 @@ func (s *Server) showTest(w http.ResponseWriter, r *http.Request, code int, msg 
 	}
 	if form != nil {
 		d.Form = *form
+	}
+	if d.Trend, err = s.testTrend(r, id); err != nil {
+		s.internalError(w, err)
+		return
 	}
 	s.render(w, r, code, "test", pageData{Title: d.Key, Error: msg, Data: d})
 }

@@ -1,0 +1,21 @@
+{{define "chart"}}
+<figure class="chart">
+  <figcaption>{{.Title}} <strong>{{.Total}}</strong></figcaption>
+  {{if .Series}}<p class="legend">{{range .Series}}<span class="entry"><span class="swatch {{.Class}}"></span> {{.Name}}</span>{{end}}</p>{{end}}
+  <svg viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="{{.Title}}: {{.Total}}. The table below has all numbers.">
+    {{$c := .}}
+    {{range .Ticks}}
+    <line class="grid" x1="{{$c.Left}}" x2="{{$c.Right}}" y1="{{printf "%.1f" .Y}}" y2="{{printf "%.1f" .Y}}"></line>
+    <text class="tick" x="{{$c.Left}}" y="{{printf "%.1f" .Y}}" dx="-6" dy="4" text-anchor="end">{{.Label}}</text>
+    {{end}}
+    {{range .Columns}}
+    <g class="column">
+      <title>{{.Title}}</title>
+      <rect class="slot" x="{{printf "%.1f" .X}}" y="{{$c.Top}}" width="{{printf "%.1f" .Width}}" height="{{$c.PlotHeight}}"></rect>
+      {{range .Parts}}<path class="{{.Class}}" d="{{.Path}}"></path>{{end}}
+      {{if .Label}}<text class="tick" x="{{printf "%.1f" .Center}}" y="{{$c.Height}}" dy="-5" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+    </g>
+    {{end}}
+  </svg>
+</figure>
+{{end}}

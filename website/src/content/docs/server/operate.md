@@ -55,7 +55,7 @@ Both addresses are open to everyone who can reach the server. They contain numbe
 
 ## How long data is kept
 
-Results of single runs are deleted after 30 days. Change this with `-retention`, but keep it above 14 days, which is the period that scoring looks at. The state of each test, quarantine and the audit log are kept.
+Results of single runs are deleted after 30 days. Change this with `-retention`, but keep it above 14 days, which is the period that scoring looks at. The state of each test, quarantine and the audit log are kept. The daily numbers of the [Trends page](/flaketrap/tasks/costs/#see-whether-it-gets-better) are deleted after one year.
 
 ## Limits
 

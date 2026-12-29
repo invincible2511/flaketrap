@@ -14,7 +14,7 @@
   <button type="submit">Filter</button>
 </form>
 {{with .Costs}}{{if .Builds}}
-<p>In the last {{$.Data.Days}} days, <strong>{{.BuildsBroken}} of {{.Builds}} builds</strong> failed only because of flaky or already broken tests.{{with .Lost}} Time lost: <strong>{{.}}</strong>.{{end}}</p>
+<p>In the last {{$.Data.Days}} days, <strong>{{.BuildsBroken}} of {{.Builds}} builds</strong> failed only because of flaky or already broken tests.{{with .Lost}} Time lost: <strong>{{.}}</strong>.{{end}} <a href="/trends?suite={{$.Data.Suite}}">See the trend</a></p>
 {{end}}{{end}}
 {{if .Tests}}
 <div class="scroll">

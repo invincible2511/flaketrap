@@ -181,6 +181,8 @@ const (
 	// deletedBefore is not work: its time is the one before which runs may be
 	// missing.
 	deletedBefore Job = "deleted_before"
+	// flakyCounted is when the flaky tests of all repositories were counted.
+	flakyCounted Job = "flaky_counted"
 )
 
 // Now returns the time that LastRun and SetLastRun go by. On PostgreSQL it is

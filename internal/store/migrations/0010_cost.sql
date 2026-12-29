@@ -22,7 +22,8 @@ ALTER TABLE test_status ADD COLUMN lost_ms INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE test_status ADD COLUMN lost_estimated INTEGER NOT NULL DEFAULT 0;
 
 -- What flaky tests cost on each day (UTC). suite_id is 0 for the repository
--- as a whole, because one build can have several suites.
+-- as a whole, because one build can have several suites. flaky_tests is the
+-- number of FLAKY tests at the end of the day, NULL if nobody counted them.
 CREATE TABLE cost_days (
     repo_id        INTEGER NOT NULL REFERENCES repos(id),
     suite_id       INTEGER NOT NULL,
@@ -31,5 +32,6 @@ CREATE TABLE cost_days (
     builds_broken  INTEGER NOT NULL,
     lost_ms        INTEGER NOT NULL,
     lost_estimated INTEGER NOT NULL,
+    flaky_tests    INTEGER,
     PRIMARY KEY (repo_id, suite_id, day)
 );

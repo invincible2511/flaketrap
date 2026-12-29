@@ -121,6 +121,20 @@ type TestList struct {
 	Tests []store.TestStatus `json:"tests"`
 }
 
+// Trends is the body of GET trends. Days without data are left out.
+type Trends struct {
+	Days []Day `json:"days"`
+}
+
+// Day is what flaky tests cost on one day (UTC).
+type Day struct {
+	Date string `json:"date"`
+	// FlakyTests is the number of FLAKY tests at the end of the day, or null
+	// if nobody counted them.
+	FlakyTests *int `json:"flaky_tests"`
+	store.CostSummary
+}
+
 // Error is the body of every error response.
 type Error struct {
 	Error string `json:"error"`

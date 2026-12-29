@@ -61,6 +61,23 @@
 <p class="empty">No results in the retention window.</p>
 {{end}}
 
+{{with .Trend}}
+<div class="charts">{{template "chart" .Chart}}</div>
+<details>
+  <summary>Table</summary>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>{{if .Weekly}}Week from{{else}}Day{{end}}</th><th class="num">Runs</th><th class="num">Failed</th><th class="num">Passed after retry</th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+    <tr><td>{{.Date.Format "2006-01-02"}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Retried}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</details>
+{{end}}
+
 <h2>Recent failures</h2>
 {{range .Samples}}
 <details>

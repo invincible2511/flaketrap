@@ -1,6 +1,6 @@
 ---
 title: See what flaky tests cost
-description: flaketrap counts the builds that failed only because of flaky tests and the time they cost, for each test, so you know which one to fix first.
+description: flaketrap counts the builds that failed only because of flaky tests and the time they cost, for each test and over time, so you know which one to fix first.
 sidebar:
   label: Cost of flaky tests
 ---
@@ -13,6 +13,19 @@ Which flaky test should you fix first? The one that costs the most. For each tes
 The list in the web UI, `flaketrap report` and the [API](/flaketrap/reference/api/) starts with the tests that broke the most builds. Above the list, the web UI shows the sum for all tests or for one suite.
 
 There is nothing to set up. The server must be version 0.0.5 or newer. After the upgrade it works out the numbers for the last 14 days from the results it already has. For that time, no failure of a test that was ever in quarantine counts as a broken build.
+
+## See whether it gets better
+
+The **Trends** page of the web UI has a chart for each of these numbers, for all tests or for one suite:
+
+- **Flaky tests:** how many tests are FLAKY at the end of the day.
+- **Builds broken** and **time lost**, as above.
+
+Choose 30 days, 3 months or a year. The two longer periods have one column for each week. Point at a column to see its numbers, or open the table below the charts. The page of a test shows on which days it failed, for as long as the server keeps results (`-retention`, 30 days by default).
+
+The server keeps the daily numbers for one year, even after it has deleted the results. They start with the last 14 days before the upgrade to version 0.0.5. The number of flaky tests starts on the day of the upgrade, because flaketrap did not store it before. On days when the server does not run, nobody counts the flaky tests.
+
+`GET /api/v1/trends` returns the same numbers for your own dashboard. See the [API](/flaketrap/reference/api/#trends).
 
 ## When a build counts as broken
 
