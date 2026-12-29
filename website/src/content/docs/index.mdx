@@ -43,11 +43,14 @@ import board from '../../assets/ui-tests.png';
 
 A flaky test passes and fails on the same code. flaketrap keeps the history of every test, finds the flaky ones, and lets you quarantine them so that they stop breaking builds while somebody fixes them.
 
-<Image src={board} alt="The flaketrap web UI listing three flaky tests and one broken test with their scores and last failures" />
+<Image src={board} alt="The flaketrap web UI listing three flaky tests and one broken test with the builds they broke, the time they cost and their owners" />
 
 <CardGrid>
   <Card title="Detects, with evidence" icon="magnifier">
     A test that both failed and passed on the same commit, at least twice, is flaky. A test that always fails is broken, and flaketrap never hides it.
+  </Card>
+  <Card title="Shows what to fix first" icon="rocket">
+    See how many builds each flaky test broke, how much time it cost, who owns it, and whether it gets better.
   </Card>
   <Card title="Works with what you have" icon="puzzle">
     Any runner that writes JUnit XML: Go, pytest, Jest, Vitest, Playwright, Cypress, Maven, Gradle, RSpec, .NET and more.

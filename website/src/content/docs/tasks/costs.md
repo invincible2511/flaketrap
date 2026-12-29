@@ -16,6 +16,8 @@ There is nothing to set up. The server must be version 0.0.5 or newer. After the
 
 ## See whether it gets better
 
+![The Trends page of the flaketrap web UI with charts of flaky tests, builds broken and time lost](../../../assets/ui-trends.png)
+
 The **Trends** page of the web UI has a chart for each of these numbers, for all tests or for one suite:
 
 - **Flaky tests:** how many tests are FLAKY at the end of the day.

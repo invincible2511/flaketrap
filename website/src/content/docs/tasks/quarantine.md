@@ -35,7 +35,7 @@ No mode mutes a BROKEN test.
 
 Sign in with an admin token, open the test and use the quarantine form. Give a reason and an owner, so that people know who is fixing it. Without an owner, the one from [CODEOWNERS](/flaketrap/tasks/owners/) is shown. Changing the entry later does not accept new errors; to accept all errors on record, remove the test from quarantine and add it again.
 
-![A test page in the flaketrap web UI with its score, recent results and last failures](../../../assets/ui-test-history.png)
+![A test page in the flaketrap web UI with its quarantine, its score, its recent results and a chart of its failures per day](../../../assets/ui-test-history.png)
 
 ## From the command line
 
