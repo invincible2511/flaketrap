@@ -119,10 +119,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          check="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs" -f check_name='flaketrap: ci' --jq '.check_runs[0]')"
-          test "$(jq -r .conclusion <<<"$check")" = success
-          note="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$(jq -r .id <<<"$check")/annotations" --jq '.[0]')"
-          test "$(jq -r '"\(.annotation_level) \(.path):\(.start_line)"' <<<"$note")" = 'warning cmd/flaketrap/main_test.go:1'
+          want='success warning cmd/flaketrap/main_test.go:1'
+          # GitHub can take a moment until it returns what was just written.
+          for _ in $(seq 15); do
+            check="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs" -f check_name='flaketrap: ci' --jq '.check_runs[0]')"
+            note="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$(jq -r .id <<<"$check")/annotations" --jq '.[0]' || true)"
+            got="$(jq -r .conclusion <<<"$check") $(jq -r '"\(.annotation_level) \(.path):\(.start_line)"' <<<"$note" || true)"
+            if [ "$got" = "$want" ]; then exit 0; fi
+            sleep 2
+          done
+          echo "got '$got', want '$want'"
+          exit 1
       - name: run the action with a rerun
         id: rerun
         uses: ./
