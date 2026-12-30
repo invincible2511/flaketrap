@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/score"
@@ -240,6 +241,9 @@ type TestDetail struct {
 	History    []HistoryEntry   `json:"history"`
 	Samples    []FailureSample  `json:"samples"`
 	Quarantine *QuarantineEntry `json:"quarantine,omitempty"`
+	// Runners are the test runners of the newest run in History that is known
+	// to have any. It has several when one upload had their reports together.
+	Runners []string `json:"runners,omitempty"`
 }
 
 // Test returns the detail of one test with up to limit recent results.
@@ -266,7 +270,7 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 		limit = 100
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT ru.id, ru.sha, ru.branch, ru.pr, r.variant, r.outcome, r.attempts,
-			r.failed_attempts, r.duration_ms, ru.started_at
+			r.failed_attempts, r.duration_ms, ru.started_at, ru.runner
 		FROM results r JOIN runs ru ON ru.id = r.run_id
 		WHERE r.test_id = ? ORDER BY ru.started_at DESC, ru.id DESC LIMIT ?`, testID, limit)
 	if err != nil {
@@ -277,13 +281,17 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 		var (
 			h       HistoryEntry
 			started int64
+			runner  string
 		)
 		if err := rows.Scan(&h.RunID, &h.SHA, &h.Branch, &h.PR, &h.Variant, &h.Outcome, &h.Attempts,
-			&h.FailedAttempts, &h.DurationMS, &started); err != nil {
+			&h.FailedAttempts, &h.DurationMS, &started, &runner); err != nil {
 			return d, fmt.Errorf("store: scan history: %w", err)
 		}
 		h.StartedAt = time.UnixMilli(started).UTC()
 		d.History = append(d.History, h)
+		if len(d.Runners) == 0 && runner != "" {
+			d.Runners = strings.Split(runner, ",")
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return d, err

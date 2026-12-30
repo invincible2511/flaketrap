@@ -5,6 +5,8 @@ sidebar:
   label: Check a fix
 ---
 
+First [make the test fail on your machine](/flaketrap/tasks/reproduce/). Then fix it.
+
 One green run says little about a flaky test. `flaketrap verify` runs it many times and counts:
 
 ```sh

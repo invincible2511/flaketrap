@@ -6,7 +6,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "dotnet"
   },
   {
     "key": "Sample.Tests.CalculatorTests::Sums(a: 2, b: 3, expected: 5)",
@@ -15,7 +16,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 4
+    "duration_ms": 4,
+    "runner": "dotnet"
   },
   {
     "key": "Sample.Tests.CalculatorTests::Sums(a: 1, b: 2, expected: 3)",
@@ -24,7 +26,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "dotnet"
   },
   {
     "key": "Sample.Tests.CalculatorTests::NeedsDatabase",
@@ -33,7 +36,8 @@
     "outcome": "skipped",
     "attempts": 0,
     "failed_attempts": 0,
-    "duration_ms": 1
+    "duration_ms": 1,
+    "runner": "dotnet"
   },
   {
     "key": "Sample.Tests.CalculatorTests::FailsWithMessage",
@@ -44,7 +48,8 @@
     "failed_attempts": 1,
     "duration_ms": 1,
     "message": "Assert.Equal() Failure: Values differ\nExpected: 5\nActual:   4\nat Sample.Tests.CalculatorTests.FailsWithMessage() in /workspace/flaketrap/fixtures/dotnet/Sample.Tests/CalculatorTests.cs:line 17\n   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)\n   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)",
-    "failure_fp": "79dfc62b56a7d8ee"
+    "failure_fp": "79dfc62b56a7d8ee",
+    "runner": "dotnet"
   },
   {
     "key": "Sample.Tests.CalculatorTests::ThrowsUnexpectedly",
@@ -55,7 +60,8 @@
     "failed_attempts": 1,
     "duration_ms": 0,
     "message": "System.InvalidOperationException : connection pool exhausted\nat Sample.Tests.CalculatorTests.ThrowsUnexpectedly() in /workspace/flaketrap/fixtures/dotnet/Sample.Tests/CalculatorTests.cs:line 28\n   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)\n   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)",
-    "failure_fp": "e2c434a502810980"
+    "failure_fp": "e2c434a502810980",
+    "runner": "dotnet"
   },
   {
     "key": "Sample.Tests.CalculatorTests::UnicodeDisplayName",
@@ -64,7 +70,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "dotnet"
   },
   {
     "key": "Sample.Tests.CalculatorTests::Adds",
@@ -73,6 +80,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "dotnet"
   }
 ]

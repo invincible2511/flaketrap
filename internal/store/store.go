@@ -318,11 +318,11 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO runs
 			(suite_id, sha, tree, branch, pr, ci_run_id, ci_job, ci_attempt, variant, total, failed,
-			 infra_excluded, cancelled, started_at, commit_time, created_at, idem_key, duration_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 infra_excluded, cancelled, started_at, commit_time, created_at, idem_key, duration_ms, runner)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (idem_key) DO NOTHING RETURNING id`,
 			suiteID, run.SHA, run.Tree, run.Branch, run.PR, run.CIRunID, run.CIJob, run.CIAttempt, run.Variant,
-			res.Total, res.Failed, res.InfraExcluded, run.Cancelled, started, commit, now, run.IdemKey, run.Duration.Milliseconds(),
+			res.Total, res.Failed, res.InfraExcluded, run.Cancelled, started, commit, now, run.IdemKey, run.Duration.Milliseconds(), runners(results),
 		).Scan(&res.RunID)
 		if errors.Is(err, sql.ErrNoRows) {
 			res.Duplicate = true
@@ -347,6 +347,17 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		return IngestResult{}, fmt.Errorf("store: ingest: %w", err)
 	}
 	return res, nil
+}
+
+// runners lists the test runners that wrote the results.
+func runners(results []junit.Result) string {
+	seen := map[string]bool{}
+	for _, r := range results {
+		if r.Runner != "" {
+			seen[r.Runner] = true
+		}
+	}
+	return strings.Join(slices.Sorted(maps.Keys(seen)), ",")
 }
 
 func ensureSuite(ctx context.Context, tx *transaction, repo, suite string) (int64, error) {

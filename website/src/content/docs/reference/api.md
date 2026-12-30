@@ -83,6 +83,22 @@ All parameters are optional:
 
 `GET /api/v1/tests/17` returns the test with `statuses` (one per variant), `history` (up to 200 results), `samples` (recent failure messages, with `error_id` and `same_error_tests` if other tests share the error) and `quarantine`, if it is quarantined.
 
+If the test failed recently and flaketrap knows its test runner, `reproduce` has the [commands that make it fail again](/flaketrap/tasks/reproduce/):
+
+```json
+{
+  "sha": "0123456789abcdef0123456789abcdef01234567",
+  "checkout": "git fetch origin 0123456789abcdef0123456789abcdef01234567 && git switch --detach 0123456789abcdef0123456789abcdef01234567",
+  "failed_attempts": 10,
+  "attempts": 100,
+  "runs": 29,
+  "certainty_percent": 95,
+  "commands": [
+    { "runner": "go", "command": "go test -failfast -count=29 -run '^TestLock$' example.com/api/store" }
+  ]
+}
+```
+
 ## Shared errors
 
 `GET /api/v1/errors?repo=acme/api&suite=api&limit=100` returns the [errors that several flaky tests share](/flaketrap/tasks/shared-errors/), those of the most tests first. All parameters are optional; `limit` is at most 500.

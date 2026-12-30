@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/invincible2511/flaketrap/internal/repro"
 	"github.com/invincible2511/flaketrap/internal/score"
 	"github.com/invincible2511/flaketrap/internal/store"
 )
@@ -249,6 +250,7 @@ type testData struct {
 	Ended     time.Time
 	EndedRuns int
 	Trend     *testTrend
+	Reproduce *repro.Plan
 }
 
 // quarantineFields are the values shown in the quarantine form.
@@ -284,7 +286,7 @@ func (s *Server) showTest(w http.ResponseWriter, r *http.Request, code int, msg 
 		s.internalError(w, err)
 		return
 	}
-	d := testData{TestDetail: t, Form: quarantineFields{Mode: store.ModeMuteKnown, Days: strconv.Itoa(defaultDays)}}
+	d := testData{TestDetail: t, Reproduce: repro.For(t), Form: quarantineFields{Mode: store.ModeMuteKnown, Days: strconv.Itoa(defaultDays)}}
 	d.Broken = slices.ContainsFunc(t.Statuses, func(st store.TestStatus) bool { return st.State == score.Broken })
 	if q := t.Quarantine; q != nil {
 		d.Form = quarantineFields{Mode: q.Mode, Reason: q.Reason, Owner: q.OwnerGiven, Days: "0"}

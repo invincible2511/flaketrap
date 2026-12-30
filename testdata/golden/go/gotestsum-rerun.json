@@ -8,7 +8,8 @@
     "failed_attempts": 3,
     "duration_ms": 0,
     "message": "Failed\n=== RUN   TestSub\n    calc_test.go:13: Sub(5, 3) = 8, want 2\n--- FAIL: TestSub (0.00s)",
-    "failure_fp": "82d943faf72e8d6d"
+    "failure_fp": "82d943faf72e8d6d",
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/calc::TestMul",
@@ -17,7 +18,8 @@
     "outcome": "skipped",
     "attempts": 0,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/calc::TestAdd",
@@ -26,7 +28,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/calc::TestDiv/even_split",
@@ -35,7 +38,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/calc::TestDiv/by_zero",
@@ -44,7 +48,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/calc::TestDiv/café",
@@ -53,7 +58,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/calc::TestDiv",
@@ -62,7 +68,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestStore/overwrite",
@@ -73,7 +80,8 @@
     "failed_attempts": 3,
     "duration_ms": 0,
     "message": "Failed\n=== RUN   TestStore/overwrite\n    store_test.go:37: Get(k) = \"new\", want \"old\"\n--- FAIL: TestStore/overwrite (0.00s)",
-    "failure_fp": "556fe20a4e338135"
+    "failure_fp": "556fe20a4e338135",
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestStore",
@@ -84,7 +92,8 @@
     "failed_attempts": 3,
     "duration_ms": 0,
     "message": "Failed\n=== RUN   TestStore\n--- FAIL: TestStore (0.00s)",
-    "failure_fp": "3a021f89ca629b16"
+    "failure_fp": "3a021f89ca629b16",
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestFlaky",
@@ -95,7 +104,8 @@
     "failed_attempts": 1,
     "duration_ms": 0,
     "message": "Failed\n=== RUN   TestFlaky\n    store_test.go:61: first attempt fails: connection reset by peer\n--- FAIL: TestFlaky (0.00s)",
-    "failure_fp": "7b9611f2fcf5e4a6"
+    "failure_fp": "7b9611f2fcf5e4a6",
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestAlwaysFails",
@@ -106,7 +116,8 @@
     "failed_attempts": 3,
     "duration_ms": 0,
     "message": "Failed\n=== RUN   TestAlwaysFails\n    store_test.go:65: store is read-only\n--- FAIL: TestAlwaysFails (0.00s)",
-    "failure_fp": "c699b605449e08a6"
+    "failure_fp": "c699b605449e08a6",
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestPersist",
@@ -115,7 +126,8 @@
     "outcome": "skipped",
     "attempts": 0,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestPutGet",
@@ -124,7 +136,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestStore/get/missing_key",
@@ -133,7 +146,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestStore/get/present_key",
@@ -142,7 +156,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   },
   {
     "key": "example.com/fixture/store::TestStore/get",
@@ -151,6 +166,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "go"
   }
 ]

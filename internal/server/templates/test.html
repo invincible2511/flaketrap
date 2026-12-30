@@ -51,6 +51,18 @@
 <p class="empty">Not scored yet.</p>
 {{end}}
 
+{{with .Reproduce}}
+<h2>Reproduce it</h2>
+<p>{{.Failed}} of the last {{.Attempts}} attempts failed{{with .Variant}} in {{.}}{{end}}. If it fails as often on your machine, {{.Runs}} runs show the failure with {{.Certainty}}% certainty.{{with .TestTime}} The test alone needs about {{.}} for that.{{end}}</p>
+{{with .Checkout}}<p>Get the commit of the last failure:</p>
+<pre class="command">{{.}}</pre>{{end}}
+{{$many := gt (len .Commands) 1}}
+{{range .Commands}}<p>Run the test until it fails{{if $many}}, with {{.Runner}}{{end}}:</p>
+<pre class="command">{{.Command}}</pre>
+{{end}}
+<p class="meta">For sh, bash or zsh, in the folder where you run the tests. When it passes every time after your fix, the fix holds with the same certainty.</p>
+{{end}}
+
 <h2>History</h2>
 {{if .History}}
 <p class="legend"><span class="cell cell-pass"></span> passed <span class="cell cell-retry"></span> passed after retry <span class="cell cell-fail"></span> failed <span class="cell cell-skip"></span> skipped · oldest on the left</p>

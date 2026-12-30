@@ -7,7 +7,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample::test_fails",
@@ -19,7 +20,8 @@
     "failed_attempts": 1,
     "duration_ms": 7,
     "message": "AssertionError: arithmetic is broken\nassert (2 + 2) == 5\ndef test_fails():\n\u003e       assert 2 + 2 == 5, \"arithmetic is broken\"\nE       AssertionError: arithmetic is broken\nE       assert (2 + 2) == 5\n\ntests\\test_sample.py:14: AssertionError",
-    "failure_fp": "b0923f16adff6abd"
+    "failure_fp": "b0923f16adff6abd",
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample::test_skipped",
@@ -29,7 +31,8 @@
     "outcome": "skipped",
     "attempts": 0,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample::test_xfail",
@@ -39,7 +42,8 @@
     "outcome": "skipped",
     "attempts": 0,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample::test_setup_error",
@@ -51,7 +55,8 @@
     "failed_attempts": 1,
     "duration_ms": 6,
     "message": "failed on setup with \"RuntimeError: fixture setup failed\"\n@pytest.fixture\n    def broken_fixture():\n\u003e       raise RuntimeError(\"fixture setup failed\")\nE       RuntimeError: fixture setup failed\n\ntests\\test_sample.py:29: RuntimeError",
-    "failure_fp": "7a1c7ca982384cae"
+    "failure_fp": "7a1c7ca982384cae",
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample::test_param[plain]",
@@ -61,7 +66,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample::test_param[caf\\xe9]",
@@ -71,7 +77,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample.TestThing::test_method",
@@ -81,7 +88,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample.TestThing::test_always_fails",
@@ -93,7 +101,8 @@
     "failed_attempts": 1,
     "duration_ms": 102,
     "message": "AssertionError: list should not be empty\nassert [] == [1]\n  \n  Right contains one more item: #x1B[0m#x1B[94m1#x1B[39;49;00m#x1B[90m#x1B[39;49;00m\n  Use -v to get more diff\nself = \u003ctests.test_sample.TestThing object at 0x000002767EE64320\u003e\n\n    def test_always_fails(self):\n\u003e       assert [] == [1], \"list should not be empty\"\nE       AssertionError: list should not be empty\nE       assert [] == [1]\nE         \nE         Right contains one more item: #x1B[0m#x1B[94m1#x1B[39;49;00m#x1B[90m#x1B[39;49;00m\nE         Use -v to get more diff\n\ntests\\test_sample.py:46: AssertionError",
-    "failure_fp": "0eece443a8f8d0bb"
+    "failure_fp": "0eece443a8f8d0bb",
+    "runner": "pytest"
   },
   {
     "key": "tests.test_sample::test_flaky_once",
@@ -103,6 +112,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 7
+    "duration_ms": 7,
+    "runner": "pytest"
   }
 ]

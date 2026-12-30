@@ -6,7 +6,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 12
+    "duration_ms": 12,
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e fails with an assertion message",
@@ -17,7 +18,8 @@
     "failed_attempts": 3,
     "duration_ms": 26,
     "message": "expected 4 to be 5 // Object.is equality\n\nAssertionError: expected 4 to be 5 // Object.is equality\n\n- Expected\n+ Received\n\n- 5\n+ 4\n\n ❯ tests/math.test.js:11:19",
-    "failure_fp": "69664393880f6cec"
+    "failure_fp": "69664393880f6cec",
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e is skipped for now",
@@ -26,7 +28,8 @@
     "outcome": "skipped",
     "attempts": 0,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e passes on the second attempt",
@@ -35,7 +38,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e fails on every attempt",
@@ -46,7 +50,8 @@
     "failed_attempts": 3,
     "duration_ms": 5,
     "message": "always broken\n\nError: always broken\n ❯ tests/math.test.js:24:11",
-    "failure_fp": "6d0c9991fb9b177d"
+    "failure_fp": "6d0c9991fb9b177d",
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e add(1, 1) = 2",
@@ -55,7 +60,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 1
+    "duration_ms": 1,
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e add(2, 3) = 5",
@@ -64,7 +70,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e add(10, -4) = 6",
@@ -73,7 +80,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e nested \u003e deeper \u003e works two levels down",
@@ -82,7 +90,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 2
+    "duration_ms": 2,
+    "runner": "vitest"
   },
   {
     "key": "tests/math.test.js::math \u003e handles café naïve input",
@@ -91,6 +100,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 1
+    "duration_ms": 1,
+    "runner": "vitest"
   }
 ]

@@ -105,6 +105,7 @@ path.mark-retry { fill: var(--retry); }
 details { border-bottom: 1px solid var(--line); padding: 6px 0; }
 summary { cursor: pointer; overflow-wrap: anywhere; }
 pre { background: var(--panel); padding: 10px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.command { user-select: all; margin: 4px 0 12px; }
 .shared h2 { overflow-wrap: anywhere; }
 section.shared { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 section.shared details { border: 0; }

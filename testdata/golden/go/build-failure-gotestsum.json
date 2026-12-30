@@ -8,6 +8,7 @@
     "failed_attempts": 1,
     "duration_ms": 0,
     "message": "Failed\nFAIL\texample.com/fixture/broken [build failed]",
-    "failure_fp": "4c6fca9552ffd0d1"
+    "failure_fp": "4c6fca9552ffd0d1",
+    "runner": "go"
   }
 ]

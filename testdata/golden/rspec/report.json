@@ -9,7 +9,8 @@
     "failed_attempts": 1,
     "duration_ms": 10,
     "message": "expected: true\n     got: false\n\n(compared using ==)\n\nDiff:\n@@ -1 +1 @@\n-true\n+false\n\nFailure/Error: expect(false).to eq(true)\n\n  expected: true\n       got: false\n\n  (compared using ==)\n\n  Diff:\n  @@ -1 +1 @@\n  -true\n  +false\n./spec/retry_spec.rb:15:in 'block (2 levels) in \u003ctop (required)\u003e'",
-    "failure_fp": "1215c0c8b7842994"
+    "failure_fp": "1215c0c8b7842994",
+    "runner": "rspec"
   },
   {
     "key": "spec.retry_spec::Retry fails once then passes",
@@ -19,7 +20,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "rspec"
   },
   {
     "key": "spec.calculator_spec::Calculator when empty nested context handles café naïve input",
@@ -29,7 +31,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "rspec"
   },
   {
     "key": "spec.calculator_spec::Calculator#add raises an unexpected error",
@@ -41,7 +44,8 @@
     "failed_attempts": 1,
     "duration_ms": 0,
     "message": "connection pool exhausted\nFailure/Error: raise \"connection pool exhausted\"\n\nRuntimeError:\n  connection pool exhausted\n./spec/calculator_spec.rb:20:in 'block (3 levels) in \u003ctop (required)\u003e'",
-    "failure_fp": "4912449d29fd73b2"
+    "failure_fp": "4912449d29fd73b2",
+    "runner": "rspec"
   },
   {
     "key": "spec.calculator_spec::Calculator#add fails with an assertion message",
@@ -53,7 +57,8 @@
     "failed_attempts": 1,
     "duration_ms": 0,
     "message": "expected: 5\n     got: 4\n\n(compared using ==)\n\nFailure/Error: expect(calc.add(2, 2)).to eq(5)\n\n  expected: 5\n       got: 4\n\n  (compared using ==)\n./spec/calculator_spec.rb:12:in 'block (3 levels) in \u003ctop (required)\u003e'",
-    "failure_fp": "d0bb013c080b513f"
+    "failure_fp": "d0bb013c080b513f",
+    "runner": "rspec"
   },
   {
     "key": "spec.calculator_spec::Calculator#add is pending a database",
@@ -63,7 +68,8 @@
     "outcome": "skipped",
     "attempts": 0,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "rspec"
   },
   {
     "key": "spec.calculator_spec::Calculator#add with 2 and 3 returns 5",
@@ -73,7 +79,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "rspec"
   },
   {
     "key": "spec.calculator_spec::Calculator#add with 1 and 2 returns 3",
@@ -83,7 +90,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "rspec"
   },
   {
     "key": "spec.calculator_spec::Calculator#add adds two numbers",
@@ -93,6 +101,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 0
+    "duration_ms": 0,
+    "runner": "rspec"
   }
 ]

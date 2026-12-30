@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/invincible2511/flaketrap/internal/repro"
 	"github.com/invincible2511/flaketrap/internal/store"
 )
 
@@ -122,6 +123,13 @@ type TestList struct {
 	Tests []store.TestStatus `json:"tests"`
 	// Total counts the matches on all pages. Older servers do not send it.
 	Total int `json:"total"`
+}
+
+// TestDetail is the body of GET tests/{id}.
+type TestDetail struct {
+	store.TestDetail
+	// Reproduce says how to make the test fail again, if that is known.
+	Reproduce *repro.Plan `json:"reproduce,omitempty"`
 }
 
 // ErrorList is the body of GET errors.

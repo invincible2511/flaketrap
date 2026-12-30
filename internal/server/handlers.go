@@ -19,6 +19,7 @@ import (
 	"github.com/invincible2511/flaketrap/internal/api"
 	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/quarantine"
+	"github.com/invincible2511/flaketrap/internal/repro"
 	"github.com/invincible2511/flaketrap/internal/store"
 )
 
@@ -492,5 +493,5 @@ func (s *Server) testDetail(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, d)
+	writeJSON(w, http.StatusOK, api.TestDetail{TestDetail: d, Reproduce: repro.For(d)})
 }

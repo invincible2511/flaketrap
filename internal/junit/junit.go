@@ -46,6 +46,8 @@ type Result struct {
 	// FailureFP holds the fingerprints of the errors of all failed attempts,
 	// see Fingerprints.
 	FailureFP string `json:"failure_fp,omitempty"`
+	// Runner is the test runner that wrote the report, if it is clear.
+	Runner string `json:"runner,omitempty"`
 	// NotRun marks a skipped test that should have run: Playwright gives up
 	// on tests that depend on a failed one.
 	NotRun bool `json:"-"`
@@ -168,11 +170,12 @@ func Parse(r io.Reader, opt Options) ([]Result, error) {
 		return nil, err
 	}
 	cr := &capReader{r: io.LimitReader(in, lim.MaxBytes+1), max: lim.MaxBytes}
-	cases, hostIsVariant, err := scan(newSanitizer(cr), lim)
+	var d detector
+	cases, hostIsVariant, err := scan(newSanitizer(cr), lim, &d)
 	if err != nil {
 		return nil, err
 	}
-	return fold(cases, hostIsVariant, opt), nil
+	return fold(cases, hostIsVariant, d.result(cases, hostIsVariant), opt), nil
 }
 
 func decompress(r io.Reader) (io.Reader, error) {
@@ -209,7 +212,7 @@ func (c *capReader) Read(p []byte) (int, error) {
 // scan also reports whether testsuite hostnames name a variant. Playwright
 // puts the project there and is the only runner whose root testsuites
 // element carries an id attribute.
-func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err error) {
+func scan(r io.Reader, lim Limits, runner *detector) (cases []*rawCase, hostIsVariant bool, err error) {
 	d := xml.NewDecoder(r)
 	d.CharsetReader = charsetReader
 
@@ -248,6 +251,9 @@ func scan(r io.Reader, lim Limits) (cases []*rawCase, hostIsVariant bool, err er
 				return nil, false, ErrTooDeep
 			}
 			name := t.Name.Local
+			if cur == nil {
+				runner.element(t, !sawRoot)
+			}
 			if !sawRoot {
 				if name != "testsuites" && name != "testsuite" {
 					return nil, false, ErrNotJUnit
@@ -446,7 +452,7 @@ type groupKey struct{ key, variant string }
 
 // fold normalises names and groups repeated test cases (Gradle test-retry,
 // gotestsum --rerun-fails) into one result, keeping report order.
-func fold(cases []*rawCase, hostIsVariant bool, opt Options) []Result {
+func fold(cases []*rawCase, hostIsVariant bool, runner string, opt Options) []Result {
 	all := make([]Result, 0, len(cases))
 	for _, c := range cases {
 		classname := c.classname
@@ -460,6 +466,7 @@ func fold(cases []*rawCase, hostIsVariant bool, opt Options) []Result {
 			File:       normFile(c.file),
 			Outcome:    c.outcome,
 			DurationMS: int64(c.seconds * 1000),
+			Runner:     runner,
 		}
 		// Without a classname, tests with one title in different files
 		// (Jest, Cypress) are only told apart by the file.

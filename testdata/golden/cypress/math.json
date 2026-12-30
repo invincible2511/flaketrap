@@ -8,7 +8,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 26
+    "duration_ms": 26,
+    "runner": "cypress"
   },
   {
     "key": "cypress/e2e/math.cy.js::math fails with an assertion message",
@@ -21,7 +22,8 @@
     "failed_attempts": 1,
     "duration_ms": 13,
     "message": "expected 4 to equal 5\nAssertionError: expected 4 to equal 5\n    at Context.eval (webpack://flaketrap-fixture-cypress/./cypress/e2e/math.cy.js:7:21)\n\n      + expected - actual\n\n      -4\n      +5",
-    "failure_fp": "99eacac0704aa496"
+    "failure_fp": "99eacac0704aa496",
+    "runner": "cypress"
   },
   {
     "key": "cypress/e2e/math.cy.js::math fails once then passes",
@@ -32,7 +34,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 34
+    "duration_ms": 34,
+    "runner": "cypress"
   },
   {
     "key": "cypress/e2e/math.cy.js::math fails on every attempt",
@@ -45,7 +48,8 @@
     "failed_attempts": 1,
     "duration_ms": 4019,
     "message": "Timed out retrying after 4000ms: expected false to be true\nAssertionError: Timed out retrying after 4000ms: expected false to be true\n    at Context.eval (webpack://flaketrap-fixture-cypress/./cypress/e2e/math.cy.js:21:19)\n\n      + expected - actual:  failed to generate Mocha diff",
-    "failure_fp": "9683d81d20c784b8"
+    "failure_fp": "9683d81d20c784b8",
+    "runner": "cypress"
   },
   {
     "key": "cypress/e2e/math.cy.js::math add(1, 2) = 3",
@@ -56,7 +60,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 21
+    "duration_ms": 21,
+    "runner": "cypress"
   },
   {
     "key": "cypress/e2e/math.cy.js::math add(2, 3) = 5",
@@ -67,7 +72,8 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 18
+    "duration_ms": 18,
+    "runner": "cypress"
   },
   {
     "key": "cypress/e2e/math.cy.js::math nested works two levels down",
@@ -78,6 +84,7 @@
     "outcome": "passed",
     "attempts": 1,
     "failed_attempts": 0,
-    "duration_ms": 21
+    "duration_ms": 21,
+    "runner": "cypress"
   }
 ]
