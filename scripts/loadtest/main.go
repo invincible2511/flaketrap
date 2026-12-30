@@ -54,6 +54,18 @@ func main() {
 	}
 }
 
+// slow is what makes an upload worth a line in the log.
+const slow = 4 * time.Second
+
+// walSize returns 0 for PostgreSQL.
+func walSize(db string) int64 {
+	info, err := os.Stat(db + "-wal")
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
 func suiteName(i int) string { return fmt.Sprintf("suite-%d", i) }
 
 func measure(ctx context.Context, bin, db string, suites, parallel int, period time.Duration) error {
@@ -119,6 +131,19 @@ func measure(ctx context.Context, bin, db string, suites, parallel int, period t
 		wg    sync.WaitGroup
 		fail  error
 	)
+	stopWatch, largest := make(chan struct{}), make(chan int64)
+	go func() {
+		var most int64
+		for {
+			most = max(most, walSize(db))
+			select {
+			case <-stopWatch:
+				largest <- most
+				return
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}()
 	next := make(chan int)
 	at = time.Now()
 	for range parallel {
@@ -126,8 +151,13 @@ func measure(ctx context.Context, bin, db string, suites, parallel int, period t
 			for i := range next {
 				start := time.Now()
 				_, err := upload(i)
+				took := time.Since(start)
+				if took > slow {
+					log.Printf("an upload took %s, %s after the start; write-ahead log %d MB, pending runs %v", took.Round(time.Millisecond),
+						time.Since(at).Round(time.Millisecond), walSize(db)>>20, metric("flaketrap_pending_runs"))
+				}
 				mu.Lock()
-				times = append(times, time.Since(start))
+				times = append(times, took)
 				if err != nil {
 					fail = err
 				}
@@ -153,6 +183,11 @@ func measure(ctx context.Context, bin, db string, suites, parallel int, period t
 		return fmt.Errorf("scoring: %w", err)
 	}
 	row("Until all of them are scored", "%.0f s", time.Since(at).Seconds())
+
+	close(stopWatch)
+	if most := <-largest; most > 0 {
+		row("Largest write-ahead log", "%d MB", most/1e6)
+	}
 
 	// What a pull request waits for at the end of a CI job.
 	times = nil

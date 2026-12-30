@@ -9,6 +9,11 @@ on:
       compare:
         description: release to measure before and after on the same machine, like v0.0.4
         default: ""
+      database:
+        description: measure only this one
+        type: choice
+        options: [both, sqlite, postgres]
+        default: both
 
 permissions:
   contents: read
@@ -18,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        database: [sqlite, postgres]
+        database: ${{ fromJSON(inputs.database == 'sqlite' && '["sqlite"]' || inputs.database == 'postgres' && '["postgres"]' || '["sqlite", "postgres"]') }}
         suites: [1, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 180
