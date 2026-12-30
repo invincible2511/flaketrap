@@ -26,7 +26,7 @@ See [Detect flaky tests in GitHub Actions](/flaketrap/ci/github-actions/) for a 
 | `comment` | `true` | Post or update a comment on the pull request. Needs pull-requests write permission. |
 | `check-run` | `false` | Create a check run on the commit, with annotations on the failing tests. Needs checks write permission. |
 | `github-token` | `github.token` | Token used for the pull request comment and the check run. |
-| `version` | `0.0.4` | flaketrap release to download, without the leading v. |
+| `version` | `0.0.5` | flaketrap release to download, without the leading v. |
 | `verify-provenance` | `true` | Check the downloaded release against its GitHub build attestation. |
 | `binary` | empty | Path to an existing flaketrap binary; skips the download. |
 | `working-directory` | `.` | Directory to run in. |
