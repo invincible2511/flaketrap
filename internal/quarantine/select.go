@@ -86,6 +86,8 @@ func selectable(format string, t junit.Result) bool {
 		return javaClass.MatchString(t.Classname)
 	case "cypress":
 		return t.File != ""
+	case "pytest":
+		return t.File != "" || pytestClass(strings.Split(t.Classname, "."), "") > 0 && t.Classname != ""
 	}
 	return true
 }

@@ -191,7 +191,8 @@ func command(runner string, args []string, t junit.Result, p *Plan) string {
 	case "vitest":
 		prefix = "npx vitest run --retry=0"
 	case "surefire":
-		prefix = "mvn test -Dsurefire.rerunFailingTestsCount=0"
+		// Modules without the test would fail, before those that have it.
+		prefix = "mvn test -Dsurefire.rerunFailingTestsCount=0 -Dsurefire.failIfNoSpecifiedTests=false"
 	case "gradle":
 		prefix = "./gradlew test"
 	case "dotnet":

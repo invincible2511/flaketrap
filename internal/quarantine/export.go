@@ -3,11 +3,13 @@ package quarantine
 import (
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/invincible2511/flaketrap/internal/store"
 )
@@ -174,8 +176,7 @@ func goAlt(anchored []string) string {
 }
 
 // pytest writes one --deselect node id per line. Without a file attribute
-// (xunit2) the module path is rebuilt from the dotted classname, taking the
-// first segment that starts with "Test" as the class.
+// (xunit2) the module path is rebuilt from the dotted classname.
 func pytest(entries []store.QuarantineEntry) []string {
 	ids := pytestIDs(entries)
 	for i, id := range ids {
@@ -188,12 +189,9 @@ func pytestIDs(entries []store.QuarantineEntry) []string {
 	var out []string
 	for _, e := range entries {
 		segs := strings.Split(e.Classname, ".")
-		classStart := len(segs)
-		for i, s := range segs {
-			if strings.HasPrefix(s, "Test") {
-				classStart = i
-				break
-			}
+		classStart := pytestClass(segs, e.File)
+		if e.File == "" && (classStart == 0 || e.Classname == "") {
+			continue // nothing names the module
 		}
 		file := e.File
 		if file == "" {
@@ -207,6 +205,26 @@ func pytestIDs(entries []store.QuarantineEntry) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// pytestClass returns where the classes start in a dotted classname: after the
+// module if the file is known, and else at the capitalized names at the end.
+func pytestClass(segs []string, file string) int {
+	if module := strings.TrimSuffix(path.Base(file), ".py"); file != "" {
+		for i, s := range slices.Backward(segs) {
+			if s == module {
+				return i + 1
+			}
+		}
+	}
+	start := len(segs)
+	for start > 0 {
+		if r, _ := utf8.DecodeRuneInString(segs[start-1]); !unicode.IsUpper(r) {
+			break
+		}
+		start--
+	}
+	return start
 }
 
 // jsNamePattern writes -t with a negative lookahead over full test names.
