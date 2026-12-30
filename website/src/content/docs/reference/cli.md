@@ -275,6 +275,31 @@ Flags:
         API token for -server (default env FLAKETRAP_TOKEN)
 ```
 
+## flaketrap mcp
+
+```text
+Usage: flaketrap mcp [flags]
+
+Lets an AI assistant ask flaketrap about flaky tests, over the Model Context
+Protocol on standard input and output. The assistant starts this command by
+itself; you only add it to its settings. All tools only read.
+
+With -server it passes the questions on to a flaketrap server. An assistant
+that can use a remote server does not need this command: give it the address
+of the server with /mcp at the end, and a read token as bearer token.
+Without -server it reads the local database, after scoring it once.
+
+Flags:
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB) (default flaketrap.db)
+  -protected patterns
+        comma-separated protected branch patterns, for example main,release/* (default "main,master")
+  -server URL
+        flaketrap server URL (env FLAKETRAP_SERVER)
+  -token token
+        API token for -server (default env FLAKETRAP_TOKEN)
+```
+
 ## flaketrap analyze
 
 ```text

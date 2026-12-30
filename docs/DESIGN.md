@@ -51,7 +51,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
   2. What each flaky test costs: builds that failed only because of flaky tests, and time lost.
   3. Trends: daily totals kept for one year, drawn as charts by the server.
   4. Search, filters, sorting and pages in the UI and the API. The list starts with the tests that broke the most builds.
-- **v0.0.6, help fix it:** tests that fail with the same error as one group, and an MCP server.
+- **v0.0.6, help fix it:** tests that fail with the same error as one group, a ready command that makes a test fail again (the runner is recognized from its report, the number of runs follows from the failure rate), and a read-only MCP server for AI assistants.
 
 **v0.3:** `select`, history-based, plus Go change-based selection via `go list -deps -test`.
 
@@ -201,12 +201,14 @@ tests:
 - `analyze <dir>`
 - `token create --scope ingest`
 - `migrate`
+- `mcp` (the MCP server on standard input and output, in front of a server or a local database)
 
 **API (`/api/v1`):**
 - `POST uploads`: gzip multipart, returns 202. Idempotent on `ci_run_id/job/attempt`.
 - `GET runs/{id}/summary`: `pending` is true while a longer rescore keeps the run from being scored; the server answers within about 2 seconds instead of waiting for it.
 - `GET|POST|DELETE quarantine`
 - `GET tests?state=flaky`
+- `POST /mcp` (outside `/api/v1`): the MCP endpoint for AI assistants, with a read token. A request with a foreign `Origin` is refused.
 - `/healthz`, `/metrics`
 
 **UI:** a flaky leaderboard, trends, a page per test with its history and failures per day, and a run view.
@@ -276,6 +278,9 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
     Failures have a table of their own for speed. Causes change after the upload, and as a column of `results` they rewrote rows all over the largest table: on PostgreSQL that cut the uploads a minute to less than half. Counting goes through the failures of three weeks however small an upload was, so after each count the server waits nine times as long as it took, and counts the new uploads together. Scoring does not wait for it.
 14. Trends come from the daily totals, not from the results, so they outlive the results by up to a year. That year is fixed: the rows are small and one more setting helps nobody. The number of flaky tests is only known for today, because the state of a test is overwritten, and working it out for the past would need the settings and results of that time. The charts are SVG that the server draws, because the pages allow no scripts: the browser shows the numbers of a column from its `title`, and a table has all of them. A period of more than a month has one column per week, so that a column stays wide enough to point at.
 15. Search looks for substrings with a scan, not with a full-text index. SQLite and PostgreSQL have different ones that split words differently, and people search for parts of names, paths and errors. With 100,000 tests and 29,000 stored errors, a word takes one to two seconds; lists without a search do not pay for it. Stored errors are searched once per word for the count and the list together.
+16. Tests share an error only when the text is the same without its variable parts and, apart from errors of the environment such as a refused connection, comes from the same place in the code. Fuzzy matching would find more groups, but one wrong group makes people distrust all of them. The ID is computed at upload, so that the page needs no text comparison.
+17. The MCP server is part of the server and written without the official library: it has four tools that only read, and answers every request with one JSON object. That is a few hundred lines against a dependency with sessions, streams and OAuth. It keeps no state, as the protocol of 2026-07-28 wants it, and serves the handshake of older versions from the same code. A failure is called flaky only when its error is known, as in quarantine.
+18. The command that reproduces a failure is built from names in reports, and people copy it into a shell. So every part is quoted, and there is no command at all when a name has invisible characters or could be read as an option.
 
 ## 12. Workflow
 

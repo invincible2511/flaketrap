@@ -57,6 +57,7 @@ Every command prints this text with ` + "`-h`" + `. Flags can be written with on
 		{"ingest", []string{"ingest"}},
 		{"report", []string{"report"}},
 		{"quarantine", []string{"quarantine"}},
+		{"mcp", []string{"mcp"}},
 		{"analyze", []string{"analyze"}},
 		{"serve", []string{"serve"}},
 		{"token", []string{"token", "create"}},

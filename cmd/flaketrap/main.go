@@ -42,6 +42,7 @@ Commands:
   ingest      store JUnit reports from one CI run, locally or on a server
   report      list FLAKY and BROKEN tests, or summarise one run
   quarantine  list, add, remove or export quarantined tests
+  mcp         let an AI assistant ask about flaky tests
   serve       serve the HTTP API and web UI
   token       create, list or revoke API tokens
   migrate     create or upgrade the database
@@ -58,6 +59,7 @@ const (
 )
 
 type app struct {
+	stdin          io.Reader
 	stdout, stderr io.Writer
 	getenv         func(string) string
 	now            func() time.Time
@@ -68,6 +70,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	a := &app{
+		stdin:  os.Stdin,
 		stdout: os.Stdout,
 		stderr: os.Stderr,
 		getenv: os.Getenv,
@@ -98,6 +101,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.token(ctx, rest)
 	case "migrate":
 		err = a.migrate(ctx, rest)
+	case "mcp":
+		err = a.mcp(ctx, rest)
 	case "report":
 		err = a.report(ctx, rest)
 	case "analyze":

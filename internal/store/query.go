@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -54,8 +55,18 @@ func scanRun(sc scanner) (RunInfo, error) {
 // RunFilter selects runs, newest first.
 type RunFilter struct {
 	Repo, Suite string
-	Limit       int
+	Branch      string
+	PR          int
+	// SHA is a commit or the start of one. See ValidSHAPrefix.
+	SHA   string
+	Limit int
 }
+
+var shaPrefix = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
+
+// ValidSHAPrefix reports whether s can be the start of a commit ID and is long
+// enough to mean one commit.
+func ValidSHAPrefix(s string) bool { return shaPrefix.MatchString(s) }
 
 // Runs lists recent runs.
 func (s *Store) Runs(ctx context.Context, f RunFilter) ([]RunInfo, error) {
@@ -68,6 +79,21 @@ func (s *Store) Runs(ctx context.Context, f RunFilter) ([]RunInfo, error) {
 	if f.Suite != "" {
 		query += ` AND su.name = ?`
 		args = append(args, f.Suite)
+	}
+	if f.Branch != "" {
+		query += ` AND ru.branch = ?`
+		args = append(args, f.Branch)
+	}
+	if f.PR != 0 {
+		query += ` AND ru.pr = ?`
+		args = append(args, f.PR)
+	}
+	if f.SHA != "" {
+		if !ValidSHAPrefix(f.SHA) {
+			return nil, fmt.Errorf("store: %q is not a commit", f.SHA)
+		}
+		query += ` AND ru.sha LIKE ?`
+		args = append(args, strings.ToLower(f.SHA)+"%")
 	}
 	if f.Limit <= 0 {
 		f.Limit = 50
@@ -109,6 +135,9 @@ type RunTest struct {
 	// reason in the code.
 	Known   bool   `json:"known_failure,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Explained is set when it is known by now that the error is flaky, also
+	// if only this run or a later one showed it.
+	Explained bool `json:"-"`
 }
 
 // Muted reports whether this failure is covered by quarantine.
@@ -193,6 +222,7 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 		// As of the upload, so that the verdict agrees with the build even if
 		// this run, or a later one, made the error known.
 		sum.Tests[i].Known = known.covers(ids[i], fps[i], time.UnixMilli(created))
+		sum.Tests[i].Explained = known.explains(ids[i], fps[i], time.UnixMilli(created))
 	}
 	return sum, nil
 }

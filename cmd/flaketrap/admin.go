@@ -458,7 +458,7 @@ FLAKY tests to auto-quarantine.`)
 		Store: st, Protected: store.ProtectedBranches(splitList(*protected)), Parse: opt, Log: a.log,
 		RescoreEvery: *every, FullRescoreEvery: *full, Retention: *retention, AutoQuarantine: *autoQ, EndQuarantine: *endQ,
 		RatePerSecond: *rate, Burst: *burst, OpenUI: *openUI, MaxUploadBytes: *maxUpload << 20,
-		Sinks: sinks, RemindBefore: *remind, PublicURL: *publicURL,
+		Sinks: sinks, RemindBefore: *remind, PublicURL: *publicURL, Version: buildVersion(),
 	})
 	if err != nil {
 		return err

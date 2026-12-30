@@ -86,6 +86,10 @@ func (s *Server) startSearch(ctx context.Context, f store.Filter) (done func(), 
 	if f.Search == "" {
 		return func() {}, true
 	}
+	return s.searchTurn(ctx)
+}
+
+func (s *Server) searchTurn(ctx context.Context) (done func(), ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, s.searchWait)
 	defer cancel()
 	select {

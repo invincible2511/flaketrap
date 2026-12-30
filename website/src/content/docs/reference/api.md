@@ -99,6 +99,8 @@ If the test failed recently and flaketrap knows its test runner, `reproduce` has
 }
 ```
 
+AI assistants do not need this API: they can use the [MCP server](/flaketrap/tasks/ai-assistants/).
+
 ## Shared errors
 
 `GET /api/v1/errors?repo=acme/api&suite=api&limit=100` returns the [errors that several flaky tests share](/flaketrap/tasks/shared-errors/), those of the most tests first. All parameters are optional; `limit` is at most 500.

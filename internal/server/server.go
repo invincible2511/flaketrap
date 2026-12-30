@@ -63,8 +63,10 @@ type Config struct {
 	// RemindBefore is how long before a quarantine expires to announce it;
 	// 0 turns reminders off.
 	RemindBefore time.Duration
-	// PublicURL is the UI address used for links in events.
+	// PublicURL is the UI address used for links in events and for assistants.
 	PublicURL string
+	// Version is what the server tells AI assistants about itself.
+	Version string
 }
 
 func (c *Config) defaults() {
@@ -232,6 +234,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/errors", apiScopes(s.listErrors, store.ScopeRead, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/trends", apiScopes(s.trends, store.ScopeRead, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/tests/{id}", apiScopes(s.testDetail, store.ScopeRead, store.ScopeAdmin))
+
+	mux.Handle("POST /mcp", s.mcpHandler())
 
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
