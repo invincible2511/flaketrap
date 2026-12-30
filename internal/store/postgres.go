@@ -178,10 +178,8 @@ func touchTests(ctx context.Context, tx *transaction, run Run, done touched) err
 		}
 	}
 	for batch := range slices.Chunk(slices.Sorted(maps.Keys(done.failed)), pgBatch) {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM failure_samples WHERE id IN (
-			SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY test_id ORDER BY created_at DESC, id DESC) AS n
-				FROM failure_samples WHERE test_id = ANY(?::bigint[])) s WHERE n > ?)`, batch, samplesPerTest); err != nil {
-			return fmt.Errorf("prune failure samples: %w", err)
+		if err := pruneSamples(ctx, tx, batch); err != nil {
+			return err
 		}
 	}
 	return nil

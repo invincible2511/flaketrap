@@ -399,3 +399,51 @@ func TestJoinVariant(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadOfSeveralBatches(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	const tests = 2*sqliteBatch + 10
+	var results []junit.Result
+	owners := map[string]string{}
+	// Every test ran in two variants, and only the second knows the file.
+	for _, variant := range []string{"linux", "windows"} {
+		for i := range tests {
+			r := res(fmt.Sprint("t", i), junit.Failed, 2, 2, fmt.Sprint("error ", variant))
+			r.Variant, r.DurationMS = variant, int64(i)
+			if variant == "windows" {
+				r.File = fmt.Sprint(i, ".go")
+			}
+			owners[r.Key] = fmt.Sprint("@team", i)
+			results = append(results, r)
+		}
+	}
+	for i := range 2 {
+		u := run(i, fmt.Sprint("s", i))
+		u.Owners = owners
+		if got, err := s.Ingest(ctx, u, results); err != nil || got.Total != 2*tests {
+			t.Fatalf("upload %d: %+v, %v", i, got, err)
+		}
+	}
+	for table, want := range map[string]int{"tests": tests, "results": 4 * tests, "failures": 4 * tests, "failure_samples": 4 * tests} {
+		if n := count(t, s, table); n != want {
+			t.Errorf("%d rows in %s, want %d", n, table, want)
+		}
+	}
+	scoreAll(t, s, t0.Add(24*time.Hour))
+	rows, err := s.Statuses(ctx, Filter{}, t0)
+	if err != nil || len(rows) != 2*tests {
+		t.Fatalf("%d statuses, %v; want %d", len(rows), err, 2*tests)
+	}
+	for _, r := range rows {
+		n := strings.TrimPrefix(r.Name, "t")
+		if r.Key != "c::t"+n || r.File != n+".go" || r.Owner != "@team"+n || r.LastFailure != "error windows" {
+			t.Fatalf("mixed up: %+v", r)
+		}
+	}
+	var wrong int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM results r JOIN tests t ON t.id = r.test_id JOIN failures f
+		ON f.run_id = r.run_id AND f.test_id = r.test_id AND f.variant = r.variant
+		WHERE t.name <> 't' || r.duration_ms OR f.lost_ms <> r.duration_ms`).Scan(&wrong); err != nil || wrong > 0 {
+		t.Errorf("%d results belong to another test, %v", wrong, err)
+	}
+}

@@ -377,72 +377,113 @@ func ensureRow(ctx context.Context, tx *transaction, find, insert string, args .
 	return id, err
 }
 
-func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, now time.Time) error {
-	upsertTest, err := tx.PrepareContext(ctx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen, owner)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(?9, ''))
-		ON CONFLICT (suite_id, key_hash) DO UPDATE SET
-			last_seen = max(last_seen, excluded.last_seen),
-			first_seen = min(first_seen, excluded.first_seen),
-			file = CASE WHEN file = '' THEN excluded.file ELSE file END,
-			owner = COALESCE(?9, owner)
-		RETURNING id`)
-	if err != nil {
-		return fmt.Errorf("prepare test upsert: %w", err)
-	}
-	defer upsertTest.Close()
-	insertResult, err := tx.PrepareContext(ctx, `INSERT INTO results
-		(run_id, test_id, variant, outcome, attempts, failed_attempts, duration_ms, failure_fp)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("prepare result insert: %w", err)
-	}
-	defer insertResult.Close()
-	insertFailure, err := tx.PrepareContext(ctx, `INSERT INTO failures (run_id, test_id, variant, red, muted, lost_ms, failure_fp)
-		VALUES (?, ?, ?, ?, FALSE, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("prepare failure insert: %w", err)
-	}
-	defer insertFailure.Close()
-	insertSample, err := tx.PrepareContext(ctx, `INSERT INTO failure_samples (test_id, run_id, created_at, failure_fp, message)
-		VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("prepare sample insert: %w", err)
-	}
-	defer insertSample.Close()
-	pruneSamples, err := tx.PrepareContext(ctx, `DELETE FROM failure_samples WHERE test_id = ? AND id NOT IN
-		(SELECT id FROM failure_samples WHERE test_id = ? ORDER BY created_at DESC, id DESC LIMIT ?)`)
-	if err != nil {
-		return fmt.Errorf("prepare sample prune: %w", err)
-	}
-	defer pruneSamples.Close()
+// sqliteBatch is how many rows one SQLite statement writes. The driver
+// compiles a statement each time it runs, which takes longer than writing a
+// row, but the time it needs for the arguments grows with their square.
+const sqliteBatch = 50
 
+func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, now time.Time) error {
 	started := run.StartedAt.UnixMilli()
-	for _, r := range results {
-		var testID int64
-		hash := identity.Hash(r.Classname, r.Name, r.IdentityFile)
-		if err := upsertTest.QueryRowContext(ctx, suiteID, hash, r.Key, r.Classname, r.Name, r.File, started, started, run.owner(r.Key)).Scan(&testID); err != nil {
-			return fmt.Errorf("upsert test %q: %w", r.Key, err)
+	type row struct {
+		hash, variant string
+		id            int64
+		junit.Result
+	}
+	rows, failed := make([]row, len(results)), []row(nil)
+	for i, r := range results {
+		rows[i] = row{hash: identity.Hash(r.Classname, r.Name, r.IdentityFile), variant: JoinVariant(run.Variant, r.Variant), Result: r}
+	}
+	ids := make(map[string]int64, len(rows))
+	for batch := range slices.Chunk(rows, sqliteBatch) {
+		if err := insertRows(ctx, tx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen)`, batch,
+			func(r row) []any { return []any{suiteID, r.hash, r.Key, r.Classname, r.Name, r.File, started, started} },
+			`ON CONFLICT (suite_id, key_hash) DO UPDATE SET
+				last_seen = max(last_seen, excluded.last_seen),
+				first_seen = min(first_seen, excluded.first_seen),
+				file = CASE WHEN file = '' THEN excluded.file ELSE file END`); err != nil {
+			return fmt.Errorf("upsert tests: %w", err)
 		}
-		variant := JoinVariant(run.Variant, r.Variant)
-		if _, err := insertResult.ExecContext(ctx, runID, testID, variant, string(r.Outcome),
-			r.Attempts, r.FailedAttempts, r.DurationMS, r.FailureFP); err != nil {
-			return fmt.Errorf("insert result %q: %w", r.Key, err)
+		hashes := make([]string, len(batch))
+		for i, r := range batch {
+			hashes[i] = r.hash
 		}
-		if r.FailedAttempts > 0 {
-			if _, err := insertFailure.ExecContext(ctx, runID, testID, variant, r.Outcome == junit.Failed, lostMS(r), r.FailureFP); err != nil {
-				return fmt.Errorf("insert failure %q: %w", r.Key, err)
+		in, args := anyOf(false, hashes)
+		found, err := tx.QueryContext(ctx, `SELECT key_hash, id FROM tests WHERE suite_id = ? AND key_hash `+in, append([]any{suiteID}, args...)...)
+		if err != nil {
+			return fmt.Errorf("find tests: %w", err)
+		}
+		if err := collectIDs(found, ids); err != nil {
+			return err
+		}
+		for i := range batch {
+			batch[i].id = ids[batch[i].hash]
+			if batch[i].FailedAttempts > 0 {
+				failed = append(failed, batch[i])
 			}
 		}
-		if r.FailedAttempts > 0 && r.Message != "" {
-			if _, err := insertSample.ExecContext(ctx, testID, runID, started, r.FailureFP, r.Message); err != nil {
-				return fmt.Errorf("insert failure sample: %w", err)
-			}
-			if _, err := pruneSamples.ExecContext(ctx, testID, testID, samplesPerTest); err != nil {
-				return fmt.Errorf("prune failure samples: %w", err)
+		if err := insertRows(ctx, tx, `INSERT INTO results
+			(run_id, test_id, variant, outcome, attempts, failed_attempts, duration_ms, failure_fp)`, batch, func(r row) []any {
+			return []any{runID, r.id, r.variant, string(r.Outcome), r.Attempts, r.FailedAttempts, r.DurationMS, r.FailureFP}
+		}, ""); err != nil {
+			return fmt.Errorf("insert results: %w", err)
+		}
+	}
+
+	for batch := range slices.Chunk(failed, sqliteBatch) {
+		if err := insertRows(ctx, tx, `INSERT INTO failures (run_id, test_id, variant, red, muted, lost_ms, failure_fp)`, batch, func(r row) []any {
+			return []any{runID, r.id, r.variant, r.Outcome == junit.Failed, false, lostMS(r.Result), r.FailureFP}
+		}, ""); err != nil {
+			return fmt.Errorf("insert failures: %w", err)
+		}
+	}
+	samples := slices.DeleteFunc(failed, func(r row) bool { return r.Message == "" })
+	for batch := range slices.Chunk(samples, sqliteBatch) {
+		if err := insertRows(ctx, tx, `INSERT INTO failure_samples (test_id, run_id, created_at, failure_fp, message)`, batch, func(r row) []any {
+			return []any{r.id, runID, started, r.FailureFP, r.Message}
+		}, ""); err != nil {
+			return fmt.Errorf("insert failure samples: %w", err)
+		}
+		tests := make([]int64, len(batch))
+		for i, r := range batch {
+			tests[i] = r.id
+		}
+		if err := pruneSamples(ctx, tx, tests); err != nil {
+			return err
+		}
+	}
+
+	for _, r := range rows {
+		// Only failed tests come with an owner, so these are few.
+		if o := run.owner(r.Key); o != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE tests SET owner = ? WHERE id = ? AND owner <> ?`, *o, r.id, *o); err != nil {
+				return fmt.Errorf("update owner: %w", err)
 			}
 		}
 	}
 	return markMuted(ctx, tx, runID, now)
+}
+
+// insertRows inserts all rows with one statement. values returns the columns
+// of a row.
+func insertRows[T any](ctx context.Context, tx *transaction, insert string, rows []T, values func(T) []any, onConflict string) error {
+	var args []any
+	for _, r := range rows {
+		args = append(args, values(r)...)
+	}
+	one := "(?" + strings.Repeat(", ?", len(args)/len(rows)-1) + ")"
+	_, err := tx.ExecContext(ctx, insert+" VALUES "+one+strings.Repeat(", "+one, len(rows)-1)+" "+onConflict, args...)
+	return err
+}
+
+// pruneSamples deletes all but the newest failure samples of some tests.
+func pruneSamples(ctx context.Context, tx *transaction, tests []int64) error {
+	in, args := anyOf(tx.postgres, tests)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM failure_samples WHERE id IN (
+		SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY test_id ORDER BY created_at DESC, id DESC) AS n
+			FROM failure_samples WHERE test_id `+in+`) s WHERE n > ?)`, append(args, samplesPerTest)...); err != nil {
+		return fmt.Errorf("prune failure samples: %w", err)
+	}
+	return nil
 }
 
 // maxName bounds names. PostgreSQL refuses index entries above 2.7 KB, and
@@ -818,23 +859,19 @@ func (s *Store) writeStatusBatch(ctx context.Context, keys []statusKey, next map
 		if tx.postgres {
 			return writeStatusesPostgres(ctx, tx, keys, next, now)
 		}
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO test_status
-			(test_id, variant, state, score, rank, runs, red_runs, commits, mixed_commits, flips, last_evidence, since, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`+statusConflict)
-		if err != nil {
-			return fmt.Errorf("store: prepare status upsert: %w", err)
-		}
-		defer stmt.Close()
-		for _, k := range keys {
-			st := next[k]
-			var last any
-			if !st.LastEvidence.IsZero() {
-				last = st.LastEvidence.UnixMilli()
-			}
-			if _, err := stmt.ExecContext(ctx, k.testID, k.variant, string(st.State), st.Score, st.Rank, st.Runs,
-				st.RedRuns, st.Commits, st.MixedCommits, st.Flips, last, st.Since.UnixMilli(), now.UnixMilli()); err != nil {
-				return fmt.Errorf("store: write status: %w", err)
+		for batch := range slices.Chunk(keys, sqliteBatch) {
+			if err := insertRows(ctx, tx, `INSERT INTO test_status
+				(test_id, variant, state, score, rank, runs, red_runs, commits, mixed_commits, flips, last_evidence, since, updated_at)`, batch,
+				func(k statusKey) []any {
+					st := next[k]
+					var last any
+					if !st.LastEvidence.IsZero() {
+						last = st.LastEvidence.UnixMilli()
+					}
+					return []any{k.testID, k.variant, string(st.State), st.Score, st.Rank, st.Runs,
+						st.RedRuns, st.Commits, st.MixedCommits, st.Flips, last, st.Since.UnixMilli(), now.UnixMilli()}
+				}, statusConflict); err != nil {
+				return fmt.Errorf("store: write statuses: %w", err)
 			}
 		}
 		return nil
