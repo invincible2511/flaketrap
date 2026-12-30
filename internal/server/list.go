@@ -50,7 +50,7 @@ func parseStates(v string) ([]score.State, error) {
 
 // parseFilter reads the filter that the list of tests and the API share.
 func parseFilter(q url.Values) (store.Filter, error) {
-	f := store.Filter{Repo: q.Get("repo"), Suite: q.Get("suite"), Owner: strings.TrimSpace(q.Get("owner")), Search: q.Get("q"), Sort: store.Sort(q.Get("sort"))}
+	f := store.Filter{Repo: q.Get("repo"), Suite: q.Get("suite"), Owner: strings.TrimSpace(q.Get("owner")), Search: q.Get("q"), Error: q.Get("error"), Sort: store.Sort(q.Get("sort"))}
 	var err error
 	if f.States, err = parseStates(q.Get("state")); err != nil {
 		return f, err
@@ -60,6 +60,9 @@ func parseFilter(q url.Values) (store.Filter, error) {
 	}
 	if len(f.Owner) > maxOwnerFilter {
 		return f, errors.New("the owner is too long")
+	}
+	if f.Error != "" && !store.ValidErrorID(f.Error) {
+		return f, errors.New("error must be the id of a shared error")
 	}
 	if f.Sort != "" && !f.Sort.Valid() {
 		return f, fmt.Errorf("unknown sort %q", f.Sort)
@@ -203,10 +206,12 @@ type stateCount struct {
 
 type leaderboardData struct {
 	scope
-	Search, State, Owner, Quarantined, Sort string
-	StateChoices, SortChoices               []choice
-	Tests                                   []store.TestStatus
-	Counts                                  []stateCount
+	Search, State, Owner, Quarantined, Error, Sort string
+	StateChoices, SortChoices                      []choice
+	// Shared is the error that Error asks for, if tests still fail with it.
+	Shared *store.SharedError
+	Tests  []store.TestStatus
+	Counts []stateCount
 	// From and To number the tests of this page, of Total.
 	From, To, Total int
 	Previous, Next  string
@@ -228,7 +233,7 @@ func (d leaderboardData) OwnerURL(owner string) string {
 // url returns the address of this list with other values.
 func (d leaderboardData) url(state string, page int) string {
 	q := url.Values{}
-	for k, v := range map[string]string{"repo": d.Repo, "suite": d.Suite, "q": d.Search, "owner": d.Owner, "quarantined": d.Quarantined} {
+	for k, v := range map[string]string{"repo": d.Repo, "suite": d.Suite, "q": d.Search, "owner": d.Owner, "quarantined": d.Quarantined, "error": d.Error} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -253,8 +258,8 @@ func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
 	q.Set("state", cmp.Or(q.Get("state"), stateChoices[0].Value))
 	q.Set("sort", cmp.Or(q.Get("sort"), string(store.SortBuilds)))
 	f, bad := parseFilter(q)
-	d := leaderboardData{Search: f.Search, State: strings.ToLower(q.Get("state")), Owner: f.Owner, Quarantined: q.Get("quarantined"), Sort: string(f.Sort),
-		StateChoices: stateChoices, SortChoices: sortChoices, Filtered: f.Search != "" || f.Owner != "" || f.Quarantined != nil}
+	d := leaderboardData{Search: f.Search, State: strings.ToLower(q.Get("state")), Owner: f.Owner, Quarantined: q.Get("quarantined"), Error: f.Error, Sort: string(f.Sort),
+		StateChoices: stateChoices, SortChoices: sortChoices, Filtered: f.Search != "" || f.Owner != "" || f.Error != "" || f.Quarantined != nil}
 	if f.Quarantined != nil {
 		d.Quarantined = strconv.FormatBool(*f.Quarantined)
 	}
@@ -269,6 +274,16 @@ func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if !slices.ContainsFunc(stateChoices, func(c choice) bool { return c.Value == d.State }) {
 		d.StateChoices = append(slices.Clone(stateChoices), choice{d.State, strings.ToUpper(d.State)})
+	}
+
+	if f.Error != "" {
+		e, err := s.st.SharedError(ctx, f.Error)
+		if err == nil {
+			d.Shared = &e
+		} else if !errors.Is(err, store.ErrNotFound) {
+			s.internalError(w, err)
+			return
+		}
 	}
 
 	done, ok := s.startSearch(ctx, f)

@@ -55,9 +55,11 @@ type Filter struct {
 	Search string
 	// Quarantined selects the tests that are in quarantine, or are not.
 	Quarantined *bool
-	States      []score.State
-	Sort        Sort
-	Limit       int
+	// Error selects the tests that a SharedError with this ID counts.
+	Error  string
+	States []score.State
+	Sort   Sort
+	Limit  int
 	// Offset needs a Limit.
 	Offset int
 
@@ -141,6 +143,10 @@ func (f Filter) from(postgres bool, now time.Time) (string, []any, error) {
 		} else {
 			and(`q.test_id IS NULL`)
 		}
+	}
+	if f.Error != "" {
+		// The variant is left out, as in the count.
+		and(`t.id IN (SELECT ts.test_id`+errorTests+` AND fs.error_id = ?)`, f.Error)
 	}
 	for i, w := range strings.Fields(f.Search) {
 		key, arg := contains(postgres, `t.key`, w)
@@ -302,7 +308,7 @@ func (s *Store) StateCounts(ctx context.Context, f Filter, now time.Time) (map[s
 	if err != nil {
 		return nil, err
 	}
-	if f.Repo == "" && f.Suite == "" && f.TestID == 0 && f.Owner == "" && f.Search == "" && f.Quarantined == nil {
+	if f.Repo == "" && f.Suite == "" && f.TestID == 0 && f.Owner == "" && f.Search == "" && f.Error == "" && f.Quarantined == nil {
 		from, args = ` FROM test_status ts`, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT ts.state, COUNT(*)`+from+` GROUP BY ts.state`, args...)

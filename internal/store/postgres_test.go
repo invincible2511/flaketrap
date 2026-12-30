@@ -266,7 +266,7 @@ func TestUploadsOfOneSuiteDoNotWaitForEachOther(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if _, err := appendResults(ctx, tx, suite, first.RunID, Run{Variant: "other", StartedAt: t0}, results); err != nil {
+		if _, err := appendResults(ctx, tx, suite, first.RunID, Run{Variant: "other", StartedAt: t0}, results, make([]string, len(results))); err != nil {
 			return err
 		}
 		short, cancel := context.WithTimeout(ctx, 10*time.Second)

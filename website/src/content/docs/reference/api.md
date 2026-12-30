@@ -16,6 +16,7 @@ Before version 1.0 the API may still change. The release notes say when it does.
 |---|---|---|
 | `GET /tests` | read, admin | List tests with their state |
 | `GET /tests/{id}` | read, admin | One test with its history |
+| `GET /errors` | read, admin | Errors that several flaky tests share |
 | `GET /trends` | read, admin | What flaky tests cost on each day |
 | `GET /runs` | read, admin | List recent runs |
 | `GET /runs/{id}/summary` | ingest, read, admin | Failing tests of one run |
@@ -39,6 +40,7 @@ All parameters are optional:
 | `q` | Words that must all be in the name, the file or a stored error of the test, in any case. At most 10 words and 200 characters. |
 | `owner` | Only tests of this owner, such as `@acme/storage`. `none` finds tests without an owner. |
 | `quarantined` | `true` or `false` |
+| `error` | Only tests that fail with this [shared error](#shared-errors), given by its `id` |
 | `sort` | `builds` (default): broke the most builds first. `time`: cost the most time. `score`: highest score. `since`: latest change of state. `name`: by suite and name. |
 | `limit`, `offset` | `limit` is 500 by default and 5,000 at most. `offset` skips tests, to read the next page. |
 
@@ -79,7 +81,30 @@ All parameters are optional:
 
 ## One test
 
-`GET /api/v1/tests/17` returns the test with `statuses` (one per variant), `history` (up to 200 results), `samples` (recent failure messages) and `quarantine`, if it is quarantined.
+`GET /api/v1/tests/17` returns the test with `statuses` (one per variant), `history` (up to 200 results), `samples` (recent failure messages, with `error_id` and `same_error_tests` if other tests share the error) and `quarantine`, if it is quarantined.
+
+## Shared errors
+
+`GET /api/v1/errors?repo=acme/api&suite=api&limit=100` returns the [errors that several flaky tests share](/flaketrap/tasks/shared-errors/), those of the most tests first. All parameters are optional; `limit` is at most 500.
+
+```json
+{
+  "errors": [
+    {
+      "id": "58b3c9b778a664ea",
+      "title": "dial tcp 10.0.0.5:5432: connect: connection refused",
+      "message": "store_test.go:41: dial tcp 10.0.0.5:5432: connect: connection refused",
+      "tests": 12,
+      "last_seen": "2026-12-30T10:05:00Z",
+      "examples": [
+        { "test_id": 17, "suite": "api", "key": "example.com/api/store::TestLock" }
+      ]
+    }
+  ]
+}
+```
+
+`message` is the newest failure, and `examples` has up to three tests. `GET /api/v1/tests?error=58b3c9b778a664ea` lists them all.
 
 ## Trends
 

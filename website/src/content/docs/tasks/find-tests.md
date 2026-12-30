@@ -27,4 +27,6 @@ The list starts with FLAKY and BROKEN tests, also when you search. Choose the st
 
 The address of the page contains the filter, so you can bookmark it or send it to your team. For example, `/?owner=@acme/storage&sort=time` is what one team should fix first.
 
+To see which tests fail with the same error, open [Errors](/flaketrap/tasks/shared-errors/).
+
 The [API](/flaketrap/reference/api/#list-tests) has the same filters.

@@ -82,6 +82,7 @@
 {{range .Samples}}
 <details>
   <summary>{{ago .CreatedAt}}{{if .RunID}} · <a href="/runs/{{.RunID}}">run #{{.RunID}}</a>{{end}} · {{firstLine .Message}}{{if .Known}} · known error{{end}}</summary>
+  {{if .ErrorID}}<p><a href="{{errorURL .ErrorID}}">{{others .SameError}} other test{{if ne .SameError 2}}s{{end}}</a> failed with the same error.</p>{{end}}
   <pre>{{.Message}}</pre>
 </details>
 {{else}}

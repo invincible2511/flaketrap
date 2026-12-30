@@ -229,6 +229,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/quarantine", apiScopes(s.addQuarantine, store.ScopeAdmin))
 	mux.Handle("DELETE /api/v1/quarantine", apiScopes(s.removeQuarantine, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/tests", apiScopes(s.listTests, store.ScopeRead, store.ScopeAdmin))
+	mux.Handle("GET /api/v1/errors", apiScopes(s.listErrors, store.ScopeRead, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/trends", apiScopes(s.trends, store.ScopeRead, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/tests/{id}", apiScopes(s.testDetail, store.ScopeRead, store.ScopeAdmin))
 
@@ -237,6 +238,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.Handle("GET /static/", s.ui.static())
 	mux.Handle("GET /{$}", s.authUI(s.leaderboard))
+	mux.Handle("GET /errors", s.authUI(s.errorsPage))
 	mux.Handle("GET /trends", s.authUI(s.trendsPage))
 	mux.Handle("GET /tests/{id}", s.authUI(s.testPage))
 	mux.Handle("POST /tests/{id}/quarantine", s.authUI(s.adminForm(s.quarantineForm)))
@@ -520,6 +522,9 @@ func (s *Server) fullRescore(ctx context.Context, started time.Time) error {
 			return err
 		}
 		s.updateCosts(ctx, st, true)
+		if err := st.FindErrorIDs(ctx); err != nil {
+			return err
+		}
 		s.log.Info("full rescore", "statuses", n, "took", time.Since(start).Round(time.Millisecond))
 		if s.cfg.EndQuarantine {
 			n, err := st.EndStable(ctx, s.cfg.Score, now)

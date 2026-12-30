@@ -28,8 +28,8 @@ type pgTest struct {
 // statements. It changes rows that parallel uploads of the same suite also
 // change only at the end, and in a fixed order, so that uploads hardly wait
 // for each other.
-func insertResultsPostgres(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, now time.Time) error {
-	touched, err := appendResults(ctx, tx, suiteID, runID, run, results)
+func insertResultsPostgres(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, errorIDs []string, now time.Time) error {
+	touched, err := appendResults(ctx, tx, suiteID, runID, run, results, errorIDs)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ type touched struct {
 
 // appendResults only adds rows: tests that are new, results, failures and
 // failure samples.
-func appendResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result) (touched, error) {
+func appendResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, errorIDs []string) (touched, error) {
 	var none touched
 	hashes := make([]string, len(results))
 	byHash := map[string]junit.Result{}
@@ -72,12 +72,13 @@ func appendResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 	}
 
 	type row struct {
-		id int64
+		id      int64
+		errorID string
 		junit.Result
 	}
 	rows := make([]row, len(results))
 	for i, r := range results {
-		rows[i] = row{ids[hashes[i]], r}
+		rows[i] = row{ids[hashes[i]], errorIDs[i], r}
 	}
 	for batch := range slices.Chunk(rows, pgBatch) {
 		var (
@@ -129,18 +130,19 @@ func appendResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 	// Messages are up to 4 KB, so these batches are smaller.
 	for batch := range slices.Chunk(rows, pgBatch/4) {
 		var (
-			testIDs          []int64
-			prints, messages []string
+			testIDs                  []int64
+			prints, errors, messages []string
 		)
 		for _, r := range batch {
 			testIDs = append(testIDs, r.id)
 			prints = append(prints, r.FailureFP)
+			errors = append(errors, r.errorID)
 			messages = append(messages, r.Message)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO failure_samples (test_id, run_id, created_at, failure_fp, message)
-			SELECT u.id, ?, ?, u.fp, u.message
-			FROM unnest(?::bigint[], ?::text[], ?::text[]) WITH ORDINALITY AS u(id, fp, message, n) ORDER BY u.n`,
-			runID, started, testIDs, prints, messages); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO failure_samples (test_id, run_id, created_at, failure_fp, error_id, message)
+			SELECT u.id, ?, ?, u.fp, u.error_id, u.message
+			FROM unnest(?::bigint[], ?::text[], ?::text[], ?::text[]) WITH ORDINALITY AS u(id, fp, error_id, message, n) ORDER BY u.n`,
+			runID, started, testIDs, prints, errors, messages); err != nil {
 			return none, fmt.Errorf("insert failure samples: %w", err)
 		}
 	}

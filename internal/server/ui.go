@@ -66,6 +66,8 @@ var funcs = template.FuncMap{
 		}
 		return "cell-pass"
 	},
+	"errorURL": errorURL,
+	"others":   func(n int) int { return n - 1 },
 	"reverse": func(h []store.HistoryEntry) []store.HistoryEntry {
 		out := make([]store.HistoryEntry, len(h))
 		for i, e := range h {
@@ -77,7 +79,7 @@ var funcs = template.FuncMap{
 
 func newUI() (*ui, error) {
 	u := &ui{pages: map[string]*template.Template{}}
-	for _, page := range []string{"login", "leaderboard", "trends", "test", "run"} {
+	for _, page := range []string{"login", "leaderboard", "errors", "trends", "test", "run"} {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/chart.html", "templates/scope.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, fmt.Errorf("server: parse template %s: %w", page, err)

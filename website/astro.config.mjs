@@ -54,7 +54,7 @@ export default defineConfig({
         },
         {
           label: 'Tasks',
-          items: ['tasks/quarantine', 'tasks/skip-tests', 'tasks/rerun', 'tasks/retries', 'tasks/verify', 'tasks/costs', 'tasks/find-tests', 'tasks/owners', 'tasks/notifications', 'tasks/pull-requests'],
+          items: ['tasks/quarantine', 'tasks/skip-tests', 'tasks/rerun', 'tasks/retries', 'tasks/verify', 'tasks/costs', 'tasks/shared-errors', 'tasks/find-tests', 'tasks/owners', 'tasks/notifications', 'tasks/pull-requests'],
         },
         {
           label: 'Run the server',

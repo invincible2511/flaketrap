@@ -217,6 +217,10 @@ type FailureSample struct {
 	// Known is set for an error the test is known for.
 	Known   bool   `json:"known_failure,omitempty"`
 	Message string `json:"message"`
+	// ErrorID names the SharedError, if several tests fail with it, and
+	// SameError is how many do.
+	ErrorID   string `json:"error_id,omitempty"`
+	SameError int    `json:"same_error_tests,omitempty"`
 }
 
 // TestDetail is one test with its statuses, recent results, failure
@@ -289,7 +293,7 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 	if err != nil {
 		return d, err
 	}
-	srows, err := s.db.QueryContext(ctx, `SELECT COALESCE(run_id, 0), created_at, failure_fp, message FROM failure_samples
+	srows, err := s.db.QueryContext(ctx, `SELECT COALESCE(run_id, 0), created_at, failure_fp, COALESCE(error_id, ''), message FROM failure_samples
 		WHERE test_id = ? ORDER BY created_at DESC, id DESC`, testID)
 	if err != nil {
 		return d, fmt.Errorf("store: failure samples: %w", err)
@@ -301,7 +305,7 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 			created int64
 			fp      string
 		)
-		if err := srows.Scan(&fs.RunID, &created, &fp, &fs.Message); err != nil {
+		if err := srows.Scan(&fs.RunID, &created, &fp, &fs.ErrorID, &fs.Message); err != nil {
 			return d, fmt.Errorf("store: scan sample: %w", err)
 		}
 		fs.Known = known.covers(testID, fp, time.Now().Add(time.Second))
@@ -310,6 +314,20 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 	}
 	if err := srows.Err(); err != nil {
 		return d, err
+	}
+	srows.Close()
+	errorIDs := make([]string, len(d.Samples))
+	for i, fs := range d.Samples {
+		errorIDs[i] = fs.ErrorID
+	}
+	shared, err := s.testsPerError(ctx, errorIDs)
+	if err != nil {
+		return d, err
+	}
+	for i, fs := range d.Samples {
+		if d.Samples[i].SameError = shared[fs.ErrorID]; d.Samples[i].SameError == 0 {
+			d.Samples[i].ErrorID = ""
+		}
 	}
 
 	q, err := s.QuarantineList(ctx, QuarantineFilter{TestID: testID}, now)

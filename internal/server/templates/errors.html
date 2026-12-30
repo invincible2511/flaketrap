@@ -1,0 +1,21 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Shared errors</h1>
+<p>These FLAKY and BROKEN tests fail with the same error, so one fix may help them all.</p>
+<form class="filters" method="get" action="/errors">
+  {{template "scope" .}}
+  <button type="submit">Show</button>
+</form>
+{{range .Errors}}
+<section class="shared">
+  <h2><a href="{{$.Data.ErrorURL .ID}}">{{.Tests}} tests</a>: {{or .Title "(no message)"}}</h2>
+  <p class="meta">Last seen {{ago .LastSeen}} · {{range $i, $x := .Examples}}{{if $i}}, {{end}}<a class="key" href="/tests/{{.TestID}}">{{.Key}}</a>{{end}}{{if gt .Tests (len .Examples)}} and others{{end}}</p>
+  <details><summary>Whole message</summary><pre>{{.Message}}</pre></details>
+</section>
+{{else}}
+<p class="empty">No two tests share an error at the moment.</p>
+{{end}}
+{{if .More}}<p class="meta">Only the errors of the most tests are shown.</p>{{end}}
+<p class="meta">Differences such as numbers, times and paths do not count. An error that says too little, such as "expected 3, got 4", is not shown unless it happened at the same place. Failures that the change itself may have caused are left out.</p>
+{{end}}
+{{end}}

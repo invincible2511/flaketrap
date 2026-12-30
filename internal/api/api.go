@@ -124,6 +124,11 @@ type TestList struct {
 	Total int `json:"total"`
 }
 
+// ErrorList is the body of GET errors.
+type ErrorList struct {
+	Errors []store.SharedError `json:"errors"`
+}
+
 // Trends is the body of GET trends. Days without data are left out.
 type Trends struct {
 	Days []Day `json:"days"`

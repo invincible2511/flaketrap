@@ -303,6 +303,7 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 	// An outage that ended before the retries is still an outage.
 	res.InfraExcluded = score.InfraExcluded(res.Total, failedOnce)
 	started := run.StartedAt.UnixMilli()
+	errorIDs := errorIDs(results, res.InfraExcluded)
 	now := time.Now().UnixMilli()
 
 	err := s.tx(ctx, func(tx *transaction) error {
@@ -340,7 +341,7 @@ func (s *Store) Ingest(ctx context.Context, run Run, results []junit.Result) (In
 		if tx.postgres {
 			insert = insertResultsPostgres
 		}
-		return insert(ctx, tx, suiteID, res.RunID, run, results, time.UnixMilli(now))
+		return insert(ctx, tx, suiteID, res.RunID, run, results, errorIDs, time.UnixMilli(now))
 	})
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("store: ingest: %w", err)
@@ -382,16 +383,16 @@ func ensureRow(ctx context.Context, tx *transaction, find, insert string, args .
 // row, but the time it needs for the arguments grows with their square.
 const sqliteBatch = 50
 
-func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, now time.Time) error {
+func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, errorIDs []string, now time.Time) error {
 	started := run.StartedAt.UnixMilli()
 	type row struct {
-		hash, variant string
-		id            int64
+		hash, variant, errorID string
+		id                     int64
 		junit.Result
 	}
 	rows, failed := make([]row, len(results)), []row(nil)
 	for i, r := range results {
-		rows[i] = row{hash: identity.Hash(r.Classname, r.Name, r.IdentityFile), variant: JoinVariant(run.Variant, r.Variant), Result: r}
+		rows[i] = row{hash: identity.Hash(r.Classname, r.Name, r.IdentityFile), variant: JoinVariant(run.Variant, r.Variant), errorID: errorIDs[i], Result: r}
 	}
 	ids := make(map[string]int64, len(rows))
 	for batch := range slices.Chunk(rows, sqliteBatch) {
@@ -438,8 +439,8 @@ func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 	}
 	samples := slices.DeleteFunc(failed, func(r row) bool { return r.Message == "" })
 	for batch := range slices.Chunk(samples, sqliteBatch) {
-		if err := insertRows(ctx, tx, `INSERT INTO failure_samples (test_id, run_id, created_at, failure_fp, message)`, batch, func(r row) []any {
-			return []any{r.id, runID, started, r.FailureFP, r.Message}
+		if err := insertRows(ctx, tx, `INSERT INTO failure_samples (test_id, run_id, created_at, failure_fp, error_id, message)`, batch, func(r row) []any {
+			return []any{r.id, runID, started, r.FailureFP, r.errorID, r.Message}
 		}, ""); err != nil {
 			return fmt.Errorf("insert failure samples: %w", err)
 		}
