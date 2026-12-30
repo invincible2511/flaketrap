@@ -21,7 +21,7 @@ There is nothing to set up. After an update from an older version, the groups ap
 - The messages must be equal. Numbers, times, IDs, directories and stack traces do not count.
 - Problems of the environment, such as timeouts, lost connections, locks, or no memory left, are the same wherever they happen.
 - Other errors must also happen in the same function or line, if the report says where.
-- Errors that say too little are left out. `expected 3, got 4` can be a hundred different problems.
+- Errors that say too little are left out. `expected 3, got 4` can be a hundred different problems, and so can `Cannot read properties of undefined` if the report does not say where.
 
 When in doubt, flaketrap shows two groups instead of one, or none.
 

@@ -75,7 +75,7 @@ Do not commit a token to your repository.
 }
 ```
 
-[Without a server](/flaketrap/start/without-a-server/), it can read your local database: use `"args": ["mcp", "-db", "/path/to/flaketrap.db"]` and leave out `env`.
+[Without a server](/flaketrap/start/without-a-server/), it can read your local database: use `"args": ["mcp", "-db", "/path/to/flaketrap.db"]` and leave out `env`. It then scores new results by itself. With a PostgreSQL address it only reads, because the server does the scoring.
 
 ## What it can ask
 
@@ -92,11 +92,15 @@ The verdicts of `check_failures`:
 |---|---|
 | `known_flaky` | The test is FLAKY, and this error is known to come and go without a change in the code |
 | `flaky_test_but_new_error` | The test is FLAKY, but this error is new. Have a look: it can be a real bug |
-| `broken_before_this_change` | The test is BROKEN: it fails on the main branch too |
+| `broken_before_this_change` | The test failed on a protected branch before this change, with the same error |
+| `broken_test_but_new_error` | The test was broken before this change, but not with this error. The change may have a second bug |
+| `accepted_by_quarantine` | Somebody put the test in quarantine with this error on record. Nothing shows that it is flaky |
 | `error_came_and_went` | The test is not FLAKY, but this error came and went without a change in the code at least once, maybe on this very commit |
 | `probably_caused_by_this_change` | Nothing in its history excuses the failure |
 
 If a test failed in several jobs of the same commit, the verdict that needs the most attention counts.
+
+For a pull request or a branch, the newest commit with results counts. A protected branch never includes pull requests, because a fork can call its branch `main` too.
 
 ## Safety
 

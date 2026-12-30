@@ -46,6 +46,21 @@ func TestErrorID(t *testing.T) {
 		{"an ordinary error with enough words",
 			failure{"test_a", "E       acme.errors.ConfigError: the fixture directory was not created"},
 			failure{"test_b", "E       acme.errors.ConfigError: the fixture directory was not created"}, true},
+		{"undefined in different files, in Vitest",
+			failure{"a", "TypeError: Cannot read properties of undefined (reading 'id')\n ❯ total src/cart.ts:12:5\n ❯ src/cart.test.ts:4:3"},
+			failure{"b", "TypeError: Cannot read properties of undefined (reading 'id')\n ❯ name src/user.ts:88:5\n ❯ src/user.test.ts:4:3"}, false},
+		{"undefined in different files, in Mocha",
+			failure{"a", "TypeError: Cannot read properties of undefined (reading 'id')\n    at total (src/cart.ts:12:5)\n    at Context.<anonymous> (test/cart.ts:4:3)"},
+			failure{"b", "TypeError: Cannot read properties of undefined (reading 'id')\n    at name (src/user.ts:88:5)\n    at Context.<anonymous> (test/user.ts:4:3)"}, false},
+		{"undefined in one function, below a library",
+			failure{"a", "TypeError: Cannot read properties of undefined (reading 'id')\n    at run (/home/x/app/node_modules/lib/i.js:1:2)\n    at async total (file:///home/x/app/src/cart.ts:12:5)\n    at /home/x/app/test/a.ts:4:3"},
+			failure{"b", "TypeError: Cannot read properties of undefined (reading 'id')\n    at async total (file:///home/x/app/src/cart.ts:19:5)\n    at /home/x/app/test/b.ts:4:3"}, true},
+		{"None in different files, in pytest",
+			failure{"test_a", "tests/test_a.py:4: \n_ _ _\n>       return x.id\nE       AttributeError: 'NoneType' object has no attribute 'id'\n\nsrc/cart.py:12: AttributeError"},
+			failure{"test_b", "tests/test_b.py:4: \n_ _ _\n>       return y.id\nE       AttributeError: 'NoneType' object has no attribute 'id'\n\nsrc/user.py:88: AttributeError"}, false},
+		{"None in one Python function",
+			failure{"test_a", "Traceback (most recent call last):\n  File \"/w/tests/test_a.py\", line 3, in test_a\n  File \"/w/src/cart.py\", line 9, in total\nAttributeError: 'NoneType' object has no attribute 'id'"},
+			failure{"test_b", "Traceback (most recent call last):\n  File \"/w/tests/test_b.py\", line 3, in test_b\n  File \"/w/src/cart.py\", line 9, in total\nAttributeError: 'NoneType' object has no attribute 'id'"}, true},
 	} {
 		a, b := ErrorID(c.a.message, c.a.name), ErrorID(c.b.message, c.b.name)
 		if same := a == b && a != ""; same != c.same {
@@ -58,7 +73,7 @@ func TestErrorIDOfMessagesThatDoNotTell(t *testing.T) {
 	for _, m := range []string{
 		"", "Failed", "exit status 1", "    a_test.go:3: got 3, want 4", "E       assert 3 == 4",
 		"E       AssertionError: assert {'a': 1} == {'a': 2}", "TestLock failed", "AssertionError: Timed out retrying after 4000ms: expected false to be true",
-		"    a_test.go:7: boom",
+		"    a_test.go:7: boom", "TypeError: Cannot read properties of undefined (reading 'id')", "E       AttributeError: 'NoneType' object has no attribute 'id'",
 	} {
 		if id := ErrorID(m, "TestLock"); id != "" {
 			t.Errorf("%q has the id %q, want none", m, id)

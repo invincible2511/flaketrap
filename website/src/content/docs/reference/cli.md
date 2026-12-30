@@ -287,7 +287,8 @@ itself; you only add it to its settings. All tools only read.
 With -server it passes the questions on to a flaketrap server. An assistant
 that can use a remote server does not need this command: give it the address
 of the server with /mcp at the end, and a read token as bearer token.
-Without -server it reads the local database, after scoring it once.
+Without -server it reads the local database, and scores new results in it
+first. In a PostgreSQL database the server does that.
 
 Flags:
   -db database

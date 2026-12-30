@@ -204,6 +204,18 @@ func (k knownErrors) explains(testID int64, fp string, at time.Time) bool {
 	return len(fps) > 0
 }
 
+// proven reports whether each error in fp came and went without a change in
+// the code.
+func (k knownErrors) proven(testID int64, fp string) bool {
+	fps := junit.Fingerprints(fp)
+	for _, fp := range fps {
+		if k[testID][fp].from != learnedFromEvidence {
+			return false
+		}
+	}
+	return len(fps) > 0
+}
+
 func (s *Store) knownErrors(ctx context.Context, tests []int64) (knownErrors, error) {
 	return readKnownErrors(ctx, s.db, s.db.postgres, tests)
 }

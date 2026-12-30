@@ -134,6 +134,13 @@ func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (t
 	if i < 0 {
 		return "", false, errNoTool
 	}
+	if s.Refresh != nil {
+		if err := s.Refresh(ctx); ctx.Err() != nil {
+			return "flaketrap is still working out which tests are flaky; try again in a minute", true, nil
+		} else if err != nil {
+			return "", false, err
+		}
+	}
 	v, err := toolList[i].call(s, ctx, args)
 	var bad badInput
 	switch {
@@ -353,8 +360,8 @@ func (s *Server) getTest(ctx context.Context, a testArgs) (any, error) {
 			continue
 		}
 		seen[f.Message] = true
-		out.Errors = append(out.Errors, recentError{At: minute(f.CreatedAt), RunID: f.RunID, Message: shorten(f.Message, longMessage), Known: f.Known,
-			ErrorID: f.ErrorID, OtherTests: max(0, f.SameError-1)})
+		out.Errors = append(out.Errors, recentError{At: minute(f.CreatedAt), RunID: f.RunID, Message: shorten(f.Message, longMessage), Known: f.Explained,
+			ErrorID: f.ErrorID, OtherTests: f.OtherTests})
 	}
 	for _, h := range d.History[:min(len(d.History), maxHistory)] {
 		out.Results = append(out.Results, result{RunID: h.RunID, At: minute(h.StartedAt), SHA: short(h.SHA), Branch: h.Branch, PR: h.PR, Variant: h.Variant,
@@ -404,6 +411,7 @@ type checkArgs struct {
 
 type checkResult struct {
 	Commit string `json:"commit,omitempty"`
+	PR     int    `json:"pr,omitempty"`
 	Repo   string `json:"repo,omitempty"`
 	// Runs counts the uploads that were looked at.
 	Runs     int             `json:"runs_checked"`
@@ -423,8 +431,13 @@ const (
 	KnownFlaky Verdict = "known_flaky"
 	// NewError is a FLAKY test with an error it never had.
 	NewError Verdict = "flaky_test_but_new_error"
-	// Broken also fails on the protected branches.
+	// Broken failed with this error on a protected branch before the change.
 	Broken Verdict = "broken_before_this_change"
+	// BrokenNewError was broken before the change too, but with other errors.
+	BrokenNewError Verdict = "broken_test_but_new_error"
+	// Accepted is an error that nothing shows to be flaky, but quarantine
+	// covers it: a person accepted it.
+	Accepted Verdict = "accepted_by_quarantine"
 	// SeenBefore is a test that is not FLAKY, but this error came and went
 	// without a change in the code, maybe on this very commit.
 	SeenBefore Verdict = "error_came_and_went"
@@ -447,18 +460,36 @@ type failedTest struct {
 	Message    string  `json:"message,omitempty"`
 }
 
-func verdict(t store.RunTest) Verdict {
+// verdict judges a failure. onProtected says that a protected branch had the
+// same error before.
+func verdict(t store.RunTest, onProtected bool) Verdict {
 	switch {
-	case t.State == score.Broken:
-		return Broken
-	case t.State == score.Flaky && t.Explained:
+	case t.Explained && t.State == score.Flaky:
 		return KnownFlaky
-	case t.State == score.Flaky:
-		return NewError
 	case t.Explained:
 		return SeenBefore
+	case t.BrokenBefore && onProtected:
+		return Broken
+	case t.BrokenBefore:
+		return BrokenNewError
+	case t.Known && t.Muted():
+		return Accepted
+	case t.State == score.Flaky:
+		return NewError
 	}
 	return Unknown
+}
+
+// newest returns the run of the newest commit. Runs come in the order they
+// started, and somebody can run the jobs of an old commit again.
+func newest(runs []store.RunInfo) store.RunInfo {
+	best := runs[0]
+	for _, r := range runs[1:] {
+		if !best.CommitTime.IsZero() && r.CommitTime.After(best.CommitTime) {
+			best = r
+		}
+	}
+	return best
 }
 
 func (s *Server) checkFailures(ctx context.Context, a checkArgs) (any, error) {
@@ -476,12 +507,17 @@ func (s *Server) checkFailures(ctx context.Context, a checkArgs) (any, error) {
 	case a.SHA != "" && !store.ValidSHAPrefix(a.SHA):
 		return nil, badInput("sha must be 7 to 64 hexadecimal characters")
 	}
+	protected := s.Protected
+	if protected == nil {
+		protected = store.ProtectedBranches([]string{"main", "master"})
+	}
 	var ids []int64
 	out := checkResult{Failures: []failedTest{}, Counts: map[Verdict]int{}}
 	if a.RunID != 0 {
 		ids = []int64{a.RunID}
 	} else {
-		runs, err := s.Store.Runs(ctx, store.RunFilter{Repo: a.Repo, Suite: a.Suite, PR: a.PR, SHA: a.SHA, Branch: a.Branch, Limit: 200})
+		runs, err := s.Store.Runs(ctx, store.RunFilter{Repo: a.Repo, Suite: a.Suite, PR: a.PR, SHA: a.SHA, Branch: a.Branch,
+			NoPR: a.Branch != "" && protected(a.Branch, 0), Limit: 200})
 		if err != nil {
 			return nil, err
 		}
@@ -493,18 +529,25 @@ func (s *Server) checkFailures(ctx context.Context, a checkArgs) (any, error) {
 				return nil, badInput("several repositories match; give repo as well, for example " + runs[0].Repo + " or " + r.Repo)
 			}
 		}
-		left := 0
+		last, left := newest(runs), 0
+		var others []int
 		for _, r := range runs {
 			switch {
-			case r.SHA != runs[0].SHA:
+			case r.SHA != last.SHA:
+				if a.Branch != "" && r.PR != 0 && r.PR != last.PR && !slices.Contains(others, r.PR) {
+					others = append(others, r.PR)
+				}
 			case len(ids) == maxRuns:
 				left++
 			default:
 				ids = append(ids, r.ID)
 			}
 		}
+		if len(others) > 0 {
+			out.Note = fmt.Sprintf("Other pull requests come from a branch with this name too, such as %d. Give pr to check one of them.", others[0])
+		}
 		if left > 0 {
-			out.Note = fmt.Sprintf("Only the newest %d uploads of this commit were checked; %d are left out. Give suite to see others.", maxRuns, left)
+			out.Note = strings.TrimSpace(out.Note + " " + fmt.Sprintf("Only the newest %d uploads of this commit were checked; %d are left out. Give suite to see others.", maxRuns, left))
 		}
 	}
 	pending, err := s.Store.AnyPending(ctx, ids...)
@@ -531,15 +574,19 @@ func (s *Server) checkFailures(ctx context.Context, a checkArgs) (any, error) {
 			return nil, err
 		}
 		out.Runs++
-		out.Commit, out.Repo = cmp.Or(out.Commit, sum.Run.SHA), sum.Run.Repo
+		out.Commit, out.Repo, out.PR = cmp.Or(out.Commit, sum.Run.SHA), sum.Run.Repo, cmp.Or(out.PR, sum.Run.PR)
 		excluded = excluded || sum.Run.InfraExcluded
-		for _, t := range sum.Tests {
+		onProtected, err := s.Store.SeenOnProtected(ctx, sum, protected)
+		if err != nil {
+			return nil, err
+		}
+		for i, t := range sum.Tests {
 			k := key{t.TestID, t.Variant}
 			if t.Outcome != "failed" {
 				retried[k] = true
 				continue
 			}
-			v := verdict(t)
+			v := verdict(t, onProtected[i])
 			if i, ok := index[k]; ok {
 				out.Failures[i].FailedRuns++
 				// One failure that the history does not excuse is enough.
@@ -575,7 +622,7 @@ func (s *Server) checkFailures(ctx context.Context, a checkArgs) (any, error) {
 }
 
 // severity starts with what needs a look first.
-var severity = []Verdict{Unknown, NewError, SeenBefore, Broken, KnownFlaky}
+var severity = []Verdict{Unknown, NewError, BrokenNewError, Accepted, SeenBefore, Broken, KnownFlaky}
 
 func worse(a, b Verdict) bool { return slices.Index(severity, a) < slices.Index(severity, b) }
 

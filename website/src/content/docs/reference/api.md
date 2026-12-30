@@ -81,7 +81,7 @@ All parameters are optional:
 
 ## One test
 
-`GET /api/v1/tests/17` returns the test with `statuses` (one per variant), `history` (up to 200 results), `samples` (recent failure messages, with `error_id` and `same_error_tests` if other tests share the error) and `quarantine`, if it is quarantined.
+`GET /api/v1/tests/17` returns the test with `statuses` (one per variant), `history` (up to 200 results), `samples` (recent failure messages, with `error_id` and `other_tests_with_error` if other tests share the error) and `quarantine`, if it is quarantined.
 
 If the test failed recently and flaketrap knows its test runner, `reproduce` has the [commands that make it fail again](/flaketrap/tasks/reproduce/):
 

@@ -33,6 +33,20 @@ var (
 	// cypressRE matches what Cypress puts before every failed assertion.
 	cypressRE = regexp.MustCompile(`Timed out retrying after \d+ms: `)
 
+	// runtimeRE matches errors that every kind of bug can cause.
+	runtimeRE = regexp.MustCompile(`(?i)\b(?:Type|Attribute|Name|Key|Index|Reference|Range|Value|UnboundLocal|NoMethod|Argument)Error\b|` +
+		`null ?pointer|null ?reference|nil pointer|index ?out ?of|out of (?:range|bounds)|\bNoneType\b|\bundefined\b|\b(?:is|of|for) (?:null|nil)\b|class ?cast`)
+
+	// These find the file in a stack frame, and the function if it is known.
+	jsFrame     = regexp.MustCompile(`^at (?:async )?(?:([^()]+) \()?((?:[A-Za-z]:)?[^():]*(?::///?[^():]*)?\.[cm]?[jt]sx?):\d+:\d+\)?$`)
+	vitestFrame = regexp.MustCompile(`^❯ (?:(\S+) )?(\S+\.[cm]?[jt]sx?):\d+:\d+$`)
+	rubyFrame   = regexp.MustCompile(`^(?:# )?()(\S+\.rb):\d+:in `)
+	// The last frame of Python is where the error was raised.
+	pytestFrame = regexp.MustCompile(`^()(\S+\.py):\d+: \w*$`)
+	pythonFrame = regexp.MustCompile(`^File "([^"]+\.py)", line \d+, in (\S+)$`)
+
+	thirdParty = regexp.MustCompile(`(?:^|/)(?:node_modules|site-packages|dist-packages|gems)/|^node:|^internal/`)
+
 	plainWordRE = regexp.MustCompile(`\pL{3,}`)
 )
 
@@ -55,13 +69,47 @@ func ErrorID(message, name string) string {
 	text := cypressRE.ReplaceAllString(strings.Join(kept, "\n"), "")
 	if !sharedRE.MatchString(text) {
 		place := origin(lines)
-		if len(place) == 0 && (comparisonRE.MatchString(text) || len(plainWordRE.FindAllString(strings.Join(key, " "), minWords)) < minWords) {
+		if len(place) == 0 {
+			place = sourceFile(lines)
+		}
+		if len(place) == 0 && (comparisonRE.MatchString(text) || runtimeRE.MatchString(text) || len(plainWordRE.FindAllString(strings.Join(key, " "), minWords)) < minWords) {
 			return ""
 		}
 		key = append(key, place...)
 	}
 	sum := sha256.Sum256([]byte(strings.Join(key, "\n")))
 	return hex.EncodeToString(sum[:8])
+}
+
+// sourceFile returns the file and function that raised an error, for reports
+// where origin finds nothing. A Fingerprint does without it, because errors
+// that are known already would become new.
+func sourceFile(lines []string) []string {
+	var python []string
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		for _, f := range []struct {
+			has string
+			re  *regexp.Regexp
+		}{{"at ", jsFrame}, {"❯ ", vitestFrame}, {".rb:", rubyFrame}} {
+			if m := findIn(f.re, f.has, l); m != nil && !thirdParty.MatchString(m[2]) {
+				return place(m[2], m[1])
+			}
+		}
+		if m := findIn(pytestFrame, ".py:", l); m != nil && !thirdParty.MatchString(m[2]) {
+			python = place(m[2], m[1])
+		} else if m := findIn(pythonFrame, "File ", l); m != nil && !thirdParty.MatchString(m[1]) {
+			python = place(m[1], m[2])
+		}
+	}
+	return python
+}
+
+// place names a file by the end of its path, because the start can differ
+// between machines.
+func place(file, function string) []string {
+	parts := strings.Split(strings.ReplaceAll(file, `\`, "/"), "/")
+	return []string{"in " + strings.Join(parts[max(0, len(parts)-3):], "/") + " " + function}
 }
 
 // maxTitle bounds an ErrorTitle, in characters.

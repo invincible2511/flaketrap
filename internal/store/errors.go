@@ -112,17 +112,16 @@ func (s *Store) describeError(ctx context.Context, e *SharedError, where string,
 	return rows.Err()
 }
 
-// testsPerError counts the tests that share each of these problems. The ones
-// that only a single test has are left out.
-func (s *Store) testsPerError(ctx context.Context, ids []string) (map[string]int, error) {
+// otherTests counts the other tests that have each of these problems.
+func (s *Store) otherTests(ctx context.Context, testID int64, ids []string) (map[string]int, error) {
 	out := map[string]int{}
 	ids = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(ids))), func(id string) bool { return id == "" })
 	if len(ids) == 0 {
 		return out, nil
 	}
 	in, args := anyOf(s.db.postgres, ids)
-	rows, err := s.db.QueryContext(ctx, `SELECT fs.error_id, COUNT(DISTINCT fs.test_id)`+errorTests+` AND fs.error_id `+in+`
-		GROUP BY fs.error_id HAVING COUNT(DISTINCT fs.test_id) > 1`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT fs.error_id, COUNT(DISTINCT fs.test_id)`+errorTests+` AND fs.error_id `+in+` AND fs.test_id <> ?
+		GROUP BY fs.error_id`, append(args, testID)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: tests with an error: %w", err)
 	}

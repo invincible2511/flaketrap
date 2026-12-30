@@ -68,7 +68,6 @@ var funcs = template.FuncMap{
 		return "cell-pass"
 	},
 	"errorURL": errorURL,
-	"others":   func(n int) int { return n - 1 },
 	"reverse": func(h []store.HistoryEntry) []store.HistoryEntry {
 		out := make([]store.HistoryEntry, len(h))
 		for i, e := range h {

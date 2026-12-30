@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/score"
 )
 
@@ -57,6 +59,9 @@ type RunFilter struct {
 	Repo, Suite string
 	Branch      string
 	PR          int
+	// NoPR leaves out pull requests. A fork can open one from a branch of any
+	// name, also main.
+	NoPR bool
 	// SHA is a commit or the start of one. See ValidSHAPrefix.
 	SHA   string
 	Limit int
@@ -88,11 +93,14 @@ func (s *Store) Runs(ctx context.Context, f RunFilter) ([]RunInfo, error) {
 		query += ` AND ru.pr = ?`
 		args = append(args, f.PR)
 	}
+	if f.NoPR {
+		query += ` AND ru.pr = 0`
+	}
 	if f.SHA != "" {
 		if !ValidSHAPrefix(f.SHA) {
 			return nil, fmt.Errorf("store: %q is not a commit", f.SHA)
 		}
-		query += ` AND ru.sha LIKE ?`
+		query += ` AND LOWER(ru.sha) LIKE ?`
 		args = append(args, strings.ToLower(f.SHA)+"%")
 	}
 	if f.Limit <= 0 {
@@ -136,8 +144,14 @@ type RunTest struct {
 	Known   bool   `json:"known_failure,omitempty"`
 	Message string `json:"message,omitempty"`
 	// Explained is set when it is known by now that the error is flaky, also
-	// if only this run or a later one showed it.
+	// if only this run or a later one showed it. That somebody accepted the
+	// error with quarantine does not count.
 	Explained bool `json:"-"`
+	// BrokenBefore is set when the test was BROKEN before the code of this
+	// run, maybe with another error. See SeenOnProtected.
+	BrokenBefore bool `json:"-"`
+
+	fp string
 }
 
 // Muted reports whether this failure is covered by quarantine.
@@ -179,13 +193,14 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 			COALESCE(ts.state, ''),
 			COALESCE(q.mode, ''),
 			`+brokenSQL+`,
-			r.failure_fp, ru.created_at,
+			r.failure_fp, ru.created_at, COALESCE(f.cause, ''),
 			CASE WHEN ROW_NUMBER() OVER (ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant) <= ?
 				THEN COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = t.id AND fs.run_id = r.run_id
 					ORDER BY fs.id DESC LIMIT 1), '') ELSE '' END
 		FROM results r
 		JOIN runs ru ON ru.id = r.run_id
 		JOIN tests t ON t.id = r.test_id
+		LEFT JOIN failures f ON f.run_id = r.run_id AND f.test_id = r.test_id AND f.variant = r.variant
 		LEFT JOIN test_status ts ON ts.test_id = r.test_id AND ts.variant = r.variant`+activeJoin+`
 		WHERE r.run_id = ? AND r.failed_attempts > 0
 		ORDER BY CASE r.outcome WHEN 'failed' THEN 0 ELSE 1 END, t.key, r.variant`, summaryMessages, now.UnixMilli(), runID)
@@ -195,21 +210,20 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 	defer rows.Close()
 	var (
 		ids     []int64
-		fps     []string
 		created int64
 	)
 	for rows.Next() {
 		var (
-			t         RunTest
-			state, fp string
+			t            RunTest
+			state, cause string
 		)
 		if err := rows.Scan(&t.TestID, &t.Key, &t.File, &t.Owner, &t.Variant, &t.Outcome, &t.Attempts, &t.FailedAttempts,
-			&state, &t.Quarantined, &t.BrokenAnywhere, &fp, &created, &t.Message); err != nil {
+			&state, &t.Quarantined, &t.BrokenAnywhere, &t.fp, &created, &cause, &t.Message); err != nil {
 			return sum, fmt.Errorf("store: scan run test: %w", err)
 		}
-		t.State = score.State(state)
+		t.State, t.BrokenBefore = score.State(state), cause == causeBroken
 		sum.Tests = append(sum.Tests, t)
-		ids, fps = append(ids, t.TestID), append(fps, fp)
+		ids = append(ids, t.TestID)
 	}
 	if err := rows.Err(); err != nil {
 		return sum, fmt.Errorf("store: run %d tests: %w", runID, err)
@@ -221,10 +235,72 @@ func (s *Store) RunSummary(ctx context.Context, runID int64, now time.Time) (Run
 	for i := range sum.Tests {
 		// As of the upload, so that the verdict agrees with the build even if
 		// this run, or a later one, made the error known.
-		sum.Tests[i].Known = known.covers(ids[i], fps[i], time.UnixMilli(created))
-		sum.Tests[i].Explained = known.explains(ids[i], fps[i], time.UnixMilli(created))
+		sum.Tests[i].Known = known.covers(ids[i], sum.Tests[i].fp, time.UnixMilli(created))
+		sum.Tests[i].Explained = known.proven(ids[i], sum.Tests[i].fp)
 	}
 	return sum, nil
+}
+
+// SeenOnProtected returns, for the tests of a run that were BROKEN before it,
+// whether a protected branch had the same error by then. The result has the
+// order of sum.Tests.
+func (s *Store) SeenOnProtected(ctx context.Context, sum RunSummary, protected Protected) ([]bool, error) {
+	var ids []int64
+	for _, t := range sum.Tests {
+		if t.BrokenBefore {
+			ids = append(ids, t.TestID)
+		}
+	}
+	seen := map[statusKey]map[string]bool{}
+	for batch := range slices.Chunk(ids, maxRunIDs) {
+		if err := s.addProtectedErrors(ctx, seen, batch, sum.Run, protected); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]bool, len(sum.Tests))
+	for i, t := range sum.Tests {
+		errors := seen[statusKey{t.TestID, t.Variant}]
+		out[i] = t.BrokenBefore && !slices.ContainsFunc(eachError(t.fp), func(fp string) bool { return !errors[fp] })
+	}
+	return out, nil
+}
+
+// eachError is junit.Fingerprints with "" for a failure without a message.
+func eachError(fp string) []string {
+	if fp == "" {
+		return []string{""}
+	}
+	return junit.Fingerprints(fp)
+}
+
+func (s *Store) addProtectedErrors(ctx context.Context, out map[statusKey]map[string]bool, tests []int64, run RunInfo, protected Protected) error {
+	in, args := anyOf(s.db.postgres, tests)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT f.test_id, f.variant, f.failure_fp, ru.branch
+		FROM failures f JOIN runs ru ON ru.id = f.run_id
+		WHERE f.test_id `+in+` AND f.red AND ru.pr = 0 AND ru.sha <> ? AND ru.started_at < ?`, append(args, run.SHA, run.StartedAt.UnixMilli())...)
+	if err != nil {
+		return fmt.Errorf("store: errors on protected branches: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			k          statusKey
+			fp, branch string
+		)
+		if err := rows.Scan(&k.testID, &k.variant, &fp, &branch); err != nil {
+			return fmt.Errorf("store: scan error on a protected branch: %w", err)
+		}
+		if !protected(branch, 0) {
+			continue
+		}
+		if out[k] == nil {
+			out[k] = map[string]bool{}
+		}
+		for _, fp := range eachError(fp) {
+			out[k][fp] = true
+		}
+	}
+	return rows.Err()
 }
 
 // HistoryEntry is one result of a test.
@@ -246,12 +322,14 @@ type FailureSample struct {
 	RunID     int64     `json:"run_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	// Known is set for an error the test is known for.
-	Known   bool   `json:"known_failure,omitempty"`
-	Message string `json:"message"`
-	// ErrorID names the SharedError, if several tests fail with it, and
-	// SameError is how many do.
-	ErrorID   string `json:"error_id,omitempty"`
-	SameError int    `json:"same_error_tests,omitempty"`
+	Known bool `json:"known_failure,omitempty"`
+	// Explained is as in RunTest.
+	Explained bool   `json:"-"`
+	Message   string `json:"message"`
+	// ErrorID names the SharedError, if other tests fail with it, and
+	// OtherTests is how many do.
+	ErrorID    string `json:"error_id,omitempty"`
+	OtherTests int    `json:"other_tests_with_error,omitempty"`
 }
 
 // TestDetail is one test with its statuses, recent results, failure
@@ -347,6 +425,7 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 			return d, fmt.Errorf("store: scan sample: %w", err)
 		}
 		fs.Known = known.covers(testID, fp, time.Now().Add(time.Second))
+		fs.Explained = known.proven(testID, fp)
 		fs.CreatedAt = time.UnixMilli(created).UTC()
 		d.Samples = append(d.Samples, fs)
 	}
@@ -358,12 +437,12 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 	for i, fs := range d.Samples {
 		errorIDs[i] = fs.ErrorID
 	}
-	shared, err := s.testsPerError(ctx, errorIDs)
+	shared, err := s.otherTests(ctx, testID, errorIDs)
 	if err != nil {
 		return d, err
 	}
 	for i, fs := range d.Samples {
-		if d.Samples[i].SameError = shared[fs.ErrorID]; d.Samples[i].SameError == 0 {
+		if d.Samples[i].OtherTests = shared[fs.ErrorID]; d.Samples[i].OtherTests == 0 {
 			d.Samples[i].ErrorID = ""
 		}
 	}

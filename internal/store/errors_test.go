@@ -39,6 +39,8 @@ func TestSharedErrors(t *testing.T) {
 			upload("web", "bug", "", append(ok, res("ok0x", junit.Failed, 1, 1, late), res("ok1x", junit.Failed, 1, 1, late))...)
 		}
 	}
+	// A test that is not flaky fails with the error of the others.
+	upload("web", "bug", "", append(ok, res("H", junit.Failed, 1, 1, "dial tcp 10.0.0.9: connection refused"))...)
 	now := t0.Add(48 * time.Hour)
 	scoreAll(t, s, now)
 
@@ -74,8 +76,15 @@ func TestSharedErrors(t *testing.T) {
 		t.Errorf("counts = %v, %v; want 3 tests", counts, err)
 	}
 	d, err := s.Test(ctx, tests[0].TestID, 10, now)
-	if err != nil || d.Samples[0].ErrorID != id || d.Samples[0].SameError != 3 {
+	if err != nil || d.Samples[0].ErrorID != id || d.Samples[0].OtherTests != 2 {
 		t.Errorf("sample = %+v, %v; want the error that three tests share", d.Samples[0], err)
+	}
+	healthy, err := s.Statuses(ctx, Filter{Suite: "web", Search: "c::H", States: []score.State{score.New, score.Healthy}}, now)
+	if err != nil || len(healthy) != 1 {
+		t.Fatalf("H = %+v, %v", healthy, err)
+	}
+	if d, err := s.Test(ctx, healthy[0].TestID, 10, now); err != nil || d.Samples[0].OtherTests != 3 {
+		t.Errorf("sample of H = %+v, %v; want 3 other tests", d.Samples[0], err)
 	}
 	if e, err := s.SharedError(ctx, id); err != nil || e.Tests != 3 || e.Title != all[0].Title {
 		t.Errorf("SharedError = %+v, %v", e, err)

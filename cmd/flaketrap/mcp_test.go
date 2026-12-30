@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -71,5 +73,22 @@ func TestMCPStops(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("mcp does not stop")
+	}
+}
+
+// A client gives up on a slow start, but not on a slow answer.
+func TestLocalScoresGoOnWithoutTheCaller(t *testing.T) {
+	var runs atomic.Int32
+	goOn := make(chan struct{})
+	s := &localScores{score: func() error { runs.Add(1); <-goOn; return nil }}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := s.refresh(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a slow start gives %v, want the deadline", err)
+	}
+	close(goOn)
+	s.wait()
+	if err := s.refresh(context.Background()); err != nil || runs.Load() > 2 {
+		t.Errorf("refresh = %v after %d runs", err, runs.Load())
 	}
 }

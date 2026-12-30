@@ -61,6 +61,12 @@ type Server struct {
 	StartSearch func(context.Context) (done func(), ok bool)
 	// Failed is told about errors that the client only sees as "internal".
 	Failed func(error)
+	// Protected says which branches show what is broken. The default is main
+	// and master.
+	Protected store.Protected
+	// Refresh brings the states up to date before a tool reads them, if
+	// nothing else does.
+	Refresh func(context.Context) error
 }
 
 type request struct {
@@ -139,7 +145,11 @@ func (s *Server) handle(ctx context.Context, message []byte, header http.Header)
 		return req.ID, nil, rerr
 	}
 
-	switch req.Method {
+	method := req.Method
+	if method == "ping" && version == stateless {
+		method = "" // this version has none
+	}
+	switch method {
 	case "initialize":
 		v := p.ProtocolVersion
 		if v == stateless || !slices.Contains(versions, v) {
@@ -217,6 +227,9 @@ func negotiate(req request, p params, header http.Header) (string, *rpcError) {
 		return "", unsupported(version)
 	}
 	if version != stateless {
+		if inHeader != "" && inHeader != version {
+			return "", mismatch("MCP-Protocol-Version")
+		}
 		return version, nil
 	}
 	if c := bytes.TrimSpace(p.Meta[metaCapabilities]); len(c) == 0 || c[0] != '{' {
@@ -231,10 +244,14 @@ func negotiate(req request, p params, header http.Header) (string, *rpcError) {
 	}
 	for _, w := range want {
 		if got := header.Values(w[0]); len(got) != 1 || decodeHeader(got[0]) != w[1] {
-			return "", &rpcError{Code: codeHeader, Message: "the header " + w[0] + " does not match the message", status: http.StatusBadRequest}
+			return "", mismatch(w[0])
 		}
 	}
 	return version, nil
+}
+
+func mismatch(name string) *rpcError {
+	return &rpcError{Code: codeHeader, Message: "the header " + name + " does not match the message", status: http.StatusBadRequest}
 }
 
 func unsupported(version string) *rpcError {

@@ -25,7 +25,8 @@ const (
 	prSHA      = "abcdef0123456789abcdef0123456789abcdef01"
 )
 
-func newServer(t *testing.T) *Server {
+// newStore returns a store and functions that add a run and score all runs.
+func newStore(t *testing.T) (st *store.Store, ingest func(run store.Run, failed map[string]string), rescore func()) {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "f.db"))
@@ -33,7 +34,7 @@ func newServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	ingest := func(run store.Run, failed map[string]string) {
+	ingest = func(run store.Run, failed map[string]string) {
 		t.Helper()
 		var rs []junit.Result
 		for i := range 12 {
@@ -50,6 +51,21 @@ func newServer(t *testing.T) *Server {
 			t.Fatal(err)
 		}
 	}
+	rescore = func() {
+		t.Helper()
+		if _, err := st.Rescore(ctx, now, score.DefaultConfig(), store.ProtectedBranches([]string{"main"})); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpdateCosts(ctx, now, score.DefaultConfig().Window, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st, ingest, rescore
+}
+
+func newServer(t *testing.T) *Server {
+	t.Helper()
+	st, ingest, rescore := newStore(t)
 	for i := range 20 {
 		run := store.Run{SHA: fmt.Sprintf("%040x", i+1), Branch: "main", StartedAt: now.Add(time.Duration(i-40) * time.Hour)}
 		failed := map[string]string{"TestB": "always wrong"}
@@ -65,16 +81,11 @@ func newServer(t *testing.T) *Server {
 	ingest(store.Run{SHA: prSHA, Branch: "fix", PR: 7, StartedAt: now.Add(-2 * time.Hour), CIJob: "one"},
 		map[string]string{"TestA": flakyError, "TestB": "always wrong", "TestC": "expected 1, got 2"})
 	ingest(store.Run{SHA: prSHA, Branch: "fix", PR: 7, StartedAt: now.Add(-1 * time.Hour), CIJob: "two"},
-		map[string]string{"TestA": "store.go:9: nil pointer dereference", "TestC": "expected 1, got 2"})
+		map[string]string{"TestA": "store.go:9: nil pointer dereference", "TestB": "always wrong", "TestC": "expected 1, got 2"})
 	// This one passed on the same commit in the other job.
 	ingest(store.Run{SHA: strings.Repeat("d", 40), Branch: "other", StartedAt: now.Add(-2 * time.Hour), CIJob: "one"}, map[string]string{"TestE": "lost connection"})
 	ingest(store.Run{SHA: strings.Repeat("d", 40), Branch: "other", StartedAt: now.Add(-1 * time.Hour), CIJob: "two"}, nil)
-	if _, err := st.Rescore(ctx, now, score.DefaultConfig(), store.ProtectedBranches([]string{"main"})); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.UpdateCosts(ctx, now, score.DefaultConfig().Window, nil); err != nil {
-		t.Fatal(err)
-	}
+	rescore()
 	return &Server{Store: st, Version: "1.2.3", BaseURL: "https://flaky.example.com/", Now: func() time.Time { return now },
 		Failed: func(err error) { t.Error(err) }}
 }
@@ -104,6 +115,90 @@ func into(t *testing.T, s *Server, name, args string, v any) {
 	}
 	if err := json.Unmarshal([]byte(text), v); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func check(t *testing.T, st *store.Store, args string) (checkResult, string) {
+	t.Helper()
+	var got checkResult
+	into(t, &Server{Store: st, Now: func() time.Time { return now }, Failed: func(err error) { t.Error(err) }}, "check_failures", args, &got)
+	verdicts := ""
+	for _, f := range got.Failures {
+		verdicts += f.Key[len("example.com/a::"):] + "=" + string(f.Verdict) + " "
+	}
+	return got, strings.TrimSpace(verdicts)
+}
+
+func TestCheckFailuresOfABrokenTest(t *testing.T) {
+	st, ingest, rescore := newStore(t)
+	for i := range 13 {
+		run := store.Run{SHA: fmt.Sprintf("%040x", i+1), Branch: "main", StartedAt: now.Add(time.Duration(i-40) * time.Hour)}
+		if i >= 10 {
+			ingest(run, map[string]string{"TestA": "cannot load the cart"})
+		} else {
+			ingest(run, nil)
+		}
+	}
+	ingest(store.Run{SHA: strings.Repeat("a", 40), Branch: "x", PR: 7, StartedAt: now.Add(-3 * time.Hour)}, map[string]string{"TestA": "cannot load the cart"})
+	ingest(store.Run{SHA: strings.Repeat("b", 40), Branch: "y", PR: 8, StartedAt: now.Add(-2 * time.Hour)}, map[string]string{"TestA": "cannot save the user"})
+	rescore()
+	for args, want := range map[string]Verdict{
+		fmt.Sprintf(`{"sha":"%040x"}`, 11): Unknown, // the change that broke it
+		fmt.Sprintf(`{"sha":"%040x"}`, 13): Broken,
+		`{"pr":7}`:                         Broken,
+		`{"pr":8}`:                         BrokenNewError,
+	} {
+		if _, got := check(t, st, args); got != "TestA="+string(want) {
+			t.Errorf("%s: %s, want %s", args, got, want)
+		}
+	}
+}
+
+// Quarantine accepts the errors on record, also those of real bugs.
+func TestCheckFailuresWithAnAcceptedError(t *testing.T) {
+	ctx := context.Background()
+	st, ingest, rescore := newStore(t)
+	for i := range 10 {
+		ingest(store.Run{SHA: fmt.Sprintf("%040x", i+1), Branch: "main", StartedAt: now.Add(time.Duration(i-40) * time.Hour)}, nil)
+	}
+	wrong := map[string]string{"TestC": "order total is computed wrongly"}
+	ingest(store.Run{SHA: strings.Repeat("a", 40), Branch: "x", PR: 11, StartedAt: now.Add(-3 * time.Hour)}, wrong)
+	rescore()
+	ref := store.TestRef{Repo: "acme/api", Suite: "unit", Key: "example.com/a::TestC"}
+	if err := st.Quarantine(ctx, store.QuarantineRequest{TestRef: ref, Actor: "me"}, now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	ingest(store.Run{SHA: strings.Repeat("b", 40), Branch: "y", PR: 12, StartedAt: now.Add(-time.Hour)}, wrong)
+	rescore()
+	if _, got := check(t, st, `{"pr":12}`); got != "TestC="+string(Accepted) {
+		t.Errorf("in quarantine: %s", got)
+	}
+	if err := st.Unquarantine(ctx, ref, "me", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := check(t, st, `{"pr":12}`); got != "TestC="+string(Unknown) {
+		t.Errorf("after quarantine: %s", got)
+	}
+}
+
+func TestCheckFailuresPicksTheRightCommit(t *testing.T) {
+	st, ingest, rescore := newStore(t)
+	sha := func(c string) string { return strings.Repeat(c, 40) }
+	ingest(store.Run{SHA: sha("a"), Branch: "main", StartedAt: now.Add(-5 * time.Hour)}, nil)
+	// A fork can call its branch main too.
+	ingest(store.Run{SHA: sha("b"), Branch: "main", PR: 9, StartedAt: now.Add(-1 * time.Hour)}, map[string]string{"TestA": "boom"})
+	// Somebody ran the job of the first commit again.
+	ingest(store.Run{SHA: sha("d"), Branch: "x", PR: 7, StartedAt: now.Add(-3 * time.Hour), CommitTime: now.Add(-3 * time.Hour)}, map[string]string{"TestB": "boom"})
+	ingest(store.Run{SHA: sha("c"), Branch: "x", PR: 7, StartedAt: now.Add(-2 * time.Hour), CommitTime: now.Add(-4 * time.Hour)}, nil)
+	ingest(store.Run{SHA: sha("e"), Branch: "x", PR: 5, StartedAt: now.Add(-9 * time.Hour), CommitTime: now.Add(-9 * time.Hour)}, nil)
+	rescore()
+	for args, want := range map[string]string{`{"branch":"main"}`: sha("a"), `{"pr":9}`: sha("b"), `{"pr":7}`: sha("d"), `{"branch":"x"}`: sha("d")} {
+		if got, _ := check(t, st, args); got.Commit != want {
+			t.Errorf("%s looked at %s, want %s", args, got.Commit, want)
+		}
+	}
+	if got, _ := check(t, st, `{"branch":"x"}`); got.PR != 7 || !strings.Contains(got.Note, "such as 5") {
+		t.Errorf("a branch of two pull requests = %+v", got)
 	}
 }
 
@@ -270,6 +365,8 @@ func TestHTTP(t *testing.T) {
 		{"encoded name", msg("tools/call", `,"name":"list_shared_errors"`), modern("tools/call", "=?base64?bGlzdF9zaGFyZWRfZXJyb3Jz?="), 200, 0},
 		{"other name in the header", msg("tools/call", `,"name":"get_test"`), modern("tools/call", "list_shared_errors"), 400, codeHeader},
 		{"no headers", msg("tools/list", ""), nil, 400, codeHeader},
+		{"ping, which this version does not have", msg("ping", ""), modern("ping", ""), 404, codeMethod},
+		{"an old version in the message only", strings.Replace(msg("tools/list", ""), stateless, "2025-11-25", 1), modern("tools/list", ""), 400, codeHeader},
 		{"unknown method", msg("prompts/list", ""), modern("prompts/list", ""), 404, codeMethod},
 		{"unknown tool", msg("tools/call", `,"name":"x"`), modern("tools/call", "x"), 400, codeParams},
 		{"unknown version", strings.Replace(msg("tools/list", ""), stateless, "1900-01-01", 1), nil, 400, codeVersion},

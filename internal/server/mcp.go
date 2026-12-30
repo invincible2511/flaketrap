@@ -10,7 +10,7 @@ import (
 
 // mcpHandler serves AI assistants. They use the same tokens as the API.
 func (s *Server) mcpHandler() http.Handler {
-	h := &mcp.Server{Store: s.st, Version: s.cfg.Version, BaseURL: s.cfg.PublicURL, Now: s.cfg.Now, StartSearch: s.searchTurn,
+	h := &mcp.Server{Store: s.st, Version: s.cfg.Version, BaseURL: s.cfg.PublicURL, Now: s.cfg.Now, StartSearch: s.searchTurn, Protected: s.cfg.Protected,
 		Failed: func(err error) { s.log.Error("MCP request failed", "err", err) }}
 	auth := s.authAPI(h.ServeHTTP, store.ScopeRead, store.ScopeAdmin)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
