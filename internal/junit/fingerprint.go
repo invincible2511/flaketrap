@@ -17,20 +17,25 @@ var (
 
 	// frameREs match stack frames and source excerpts of all supported
 	// runners. They change with every edit and with the scheduling of threads.
-	frameREs = []*regexp.Regexp{
-		regexp.MustCompile(`^at (?:(?:async|new) )?\S+ ?\(.*\)(?: in .*)?$`), // Java, JavaScript, .NET
-		regexp.MustCompile(`^at .*:\d+:\d+\)?$`),                             // JavaScript
-		regexp.MustCompile(`^\.\.\. \d+ (?:more|common frames)`),             // Java
-		regexp.MustCompile(`^File ".*", line \d+`),                           // Python
-		regexp.MustCompile(`^\S+\.py:\d+: \w*$`),                             // pytest
-		regexp.MustCompile(`^\S+\.rb:\d+:in `),                               // Ruby
-		regexp.MustCompile(`^❯ .*:\d+`),                                      // Vitest
-		regexp.MustCompile(`^\d+\s*\|`),                                      // JavaScript source excerpt
-		regexp.MustCompile(`^\|\s*\^*$`),                                     // the marker below it
-		regexp.MustCompile(`^goroutine \d+ \[`),                              // Go
-		regexp.MustCompile(`^created by \S+ in goroutine`),
-		regexp.MustCompile(`^\S+\.go:\d+(?: \+0x[0-9a-f]+)?$`),
-		goFunction,
+	//
+	// A pattern is only tried on lines that contain the text before it.
+	frameREs = []struct {
+		has string
+		re  *regexp.Regexp
+	}{
+		{"at ", regexp.MustCompile(`^at (?:(?:async|new) )?\S+ ?\(.*\)(?: in .*)?$`)}, // Java, JavaScript, .NET
+		{"at ", regexp.MustCompile(`^at .*:\d+:\d+\)?$`)},                             // JavaScript
+		{"... ", regexp.MustCompile(`^\.\.\. \d+ (?:more|common frames)`)},            // Java
+		{"File ", regexp.MustCompile(`^File ".*", line \d+`)},                         // Python
+		{".py:", regexp.MustCompile(`^\S+\.py:\d+: \w*$`)},                            // pytest
+		{".rb:", regexp.MustCompile(`^\S+\.rb:\d+:in `)},                              // Ruby
+		{"❯ ", regexp.MustCompile(`^❯ .*:\d+`)},                                       // Vitest
+		{"|", regexp.MustCompile(`^\d+\s*\|`)},                                        // JavaScript source excerpt
+		{"|", regexp.MustCompile(`^\|\s*\^*$`)},                                       // the marker below it
+		{"goroutine ", regexp.MustCompile(`^goroutine \d+ \[`)},                       // Go
+		{"goroutine", regexp.MustCompile(`^created by \S+ in goroutine`)},
+		{".go:", regexp.MustCompile(`^\S+\.go:\d+(?: \+0x[0-9a-f]+)?$`)},
+		{"(", goFunction},
 	}
 
 	goFunction = regexp.MustCompile(`^([\w./*()\[\]-]+\.[\w.*()\[\]-]+)\((?:0x.*|\{.*|\.\.\.)?\)$`)
@@ -93,7 +98,9 @@ func joinFingerprints(fps []string) string {
 }
 
 func signature(raw string) string {
-	raw = builtinSecrets.ReplaceAllString(raw, redacted)
+	if mayHaveSecret(raw) {
+		raw = builtinSecrets.ReplaceAllString(raw, redacted)
+	}
 	lines := strings.Split(stripANSI(raw), "\n")
 	message := essential(lines)
 	out := join(message, isFrame)
@@ -106,6 +113,9 @@ func signature(raw string) string {
 // stripANSI removes colours. Without the escape character in front, "[1m30s]"
 // looks like one.
 func stripANSI(s string) string {
+	if !strings.Contains(s, "[") {
+		return s
+	}
 	var b strings.Builder
 	last := 0
 	for _, m := range ansiRE.FindAllStringIndex(s, -1) {
@@ -146,7 +156,7 @@ func essential(lines []string) []string {
 	var out []string
 	marked := false
 	for _, l := range lines {
-		if pytestLine.MatchString(l) {
+		if l != "" && (l[0] == 'E' || l[0] == '>') && pytestLine.MatchString(l) {
 			marked = marked || l[0] == 'E'
 			out = append(out, l[1:])
 		}
@@ -157,7 +167,7 @@ func essential(lines []string) []string {
 	out = nil
 	indent := -1
 	for i, l := range lines {
-		if m := goTestLine.FindStringSubmatch(l); m != nil {
+		if m := findIn(goTestLine, ".go:", l); m != nil {
 			indent = len(m[1])
 			out = append(out, l[len(m[0]):])
 			continue
@@ -197,10 +207,10 @@ func origin(lines []string) []string {
 	var races []string
 	for i, l := range lines {
 		l = strings.TrimSpace(l)
-		if m := failingLine.FindString(l); strings.HasSuffix(m, "|") {
-			return []string{"in " + normalize(l[len(m):])}
+		if m := findIn(failingLine, ">", l); m != nil && strings.HasSuffix(m[0], "|") {
+			return []string{"in " + normalize(l[len(m[0]):])}
 		}
-		if goRaceSide.MatchString(l) && i+1 < len(lines) {
+		if strings.Contains(l, " 0x") && goRaceSide.MatchString(l) && i+1 < len(lines) {
 			races = append(races, "in "+normalize(strings.TrimSpace(lines[i+1])))
 		}
 	}
@@ -215,12 +225,12 @@ func origin(lines []string) []string {
 			running = true
 			continue
 		}
-		if m := goFunction.FindStringSubmatch(l); running && m != nil {
-			if !strings.HasPrefix(m[1], "testing.") && !strings.HasPrefix(m[1], "runtime.") && !strings.HasPrefix(m[1], "runtime/") {
+		if running {
+			if m := findIn(goFunction, "(", l); m != nil && !strings.HasPrefix(m[1], "testing.") && !strings.HasPrefix(m[1], "runtime.") && !strings.HasPrefix(m[1], "runtime/") {
 				return []string{"in " + normalize(m[1])}
 			}
 		}
-		if m := projectFrame.FindStringSubmatch(l); m != nil && strings.Contains(m[1], ".") && !libraries.MatchString(m[1]) &&
+		if m := findIn(projectFrame, "at ", l); m != nil && strings.Contains(m[1], ".") && !libraries.MatchString(m[1]) &&
 			!strings.HasPrefix(m[1], "Object.") && !strings.HasPrefix(m[1], "Promise.") {
 			return []string{"in " + normalize(m[1])}
 		}
@@ -229,12 +239,21 @@ func origin(lines []string) []string {
 }
 
 func isFrame(line string) bool {
-	for _, re := range frameREs {
-		if re.MatchString(line) {
+	for _, f := range frameREs {
+		if strings.Contains(line, f.has) && f.re.MatchString(line) {
 			return true
 		}
 	}
 	return false
+}
+
+// findIn is re.FindStringSubmatch(line) for lines that contain has, which
+// every match of re does. Looking for that first is much faster.
+func findIn(re *regexp.Regexp, has, line string) []string {
+	if !strings.Contains(line, has) {
+		return nil
+	}
+	return re.FindStringSubmatch(line)
 }
 
 func normalize(line string) string {

@@ -1,6 +1,7 @@
 package junit
 
 import (
+	"math/rand/v2"
 	"strings"
 	"testing"
 )
@@ -171,4 +172,38 @@ func bounded(s string) string {
 		s = s[n:]
 	}
 	return b.string()
+}
+
+// Lines and texts are only searched when they contain what every match has.
+func TestShortcutsMissNothing(t *testing.T) {
+	parts := []string{"at ", "at a.B.c(", "async ", "new ", "(B.java:3)", ")", ":4:5", "... ", "12 ", "more", "common frames", "File \"", "a.py", "\", line 3",
+		":3: ", "Err", "a.rb", ":3:in `", "❯ ", "x:3", "3 |", "|", "^", "goroutine ", "7 [", "created by ", "f ", "in goroutine", "a.go", ":3", " +0x1f", "pkg.F", "(0x1)", "(...)", " "}
+	rng := rand.New(rand.NewPCG(1, 2))
+	matches := make([]int, len(frameREs))
+	for range 300_000 {
+		line := ""
+		for range 1 + rng.IntN(5) {
+			line += parts[rng.IntN(len(parts))]
+		}
+		for i, f := range frameREs {
+			if f.re.MatchString(line) {
+				matches[i]++
+				if !strings.Contains(line, f.has) {
+					t.Fatalf("%s matches %q, which has no %q", f.re, line, f.has)
+				}
+			}
+		}
+	}
+	for i, n := range matches {
+		if n == 0 {
+			t.Errorf("no line matches %s", frameREs[i].re)
+		}
+	}
+	id := strings.Repeat("a1B2", 10)
+	for i, secret := range []string{"ghp_" + id, "ghr_" + id, "ft_" + strings.Repeat("0a", 32), "fts_" + strings.Repeat("0a", 32), "github_pat_" + id,
+		"AKIA" + strings.Repeat("A1", 8), "ASIA" + strings.Repeat("A1", 8), "AWS_Secret_access_key = x", "aws_\u017fecret_access_\u212aey=x", "eyJa.eyJb.c", "Bearer x"} {
+		if !builtinSecrets.MatchString(secret) || !mayHaveSecret(secret) {
+			t.Errorf("secret %d is not found", i)
+		}
+	}
 }
