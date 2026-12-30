@@ -75,14 +75,15 @@ We measured this on a GitHub-hosted Linux runner. The database held 14 days of r
 
 | | SQLite, 1M a day | SQLite, 3M a day | PostgreSQL, 1M a day | PostgreSQL, 3M a day |
 |---|---|---|---|---|
-| Uploads of 5,000 tests, 4 at a time | 45 a minute | 58 a minute | 570 a minute | 426 a minute |
-| One such upload, median | 5.1 s | 3.8 s | 0.4 s | 0.5 s |
-| Scoring every test, once an hour | 21 s | 43 s | 9 s | 35 s |
-| List of flaky and broken tests | 2 ms | 2 ms | 2 ms | 2 ms |
-| Memory of flaketrap | 60 MB | 61 MB | 46 MB | 45 MB |
-| Database | 0.9 GB | 2.8 GB | 3.0 GB | 8.8 GB |
+| Uploads of 5,000 tests, 4 at a time | 201 a minute | 125 a minute | 497 a minute | 316 a minute |
+| One such upload, median | 1.4 s | 1.2 s | 0.4 s | 0.7 s |
+| After one minute of uploads, until all are scored | 164 s | 167 s | 49 s | 10 s |
+| Scoring every test, once an hour | 15 s | 53 s | 11 s | 51 s |
+| List of flaky and broken tests | 1 ms | 2 ms | 2 ms | 3 ms |
+| Memory of flaketrap | 73 MB | 91 MB | 60 MB | 72 MB |
+| Database | 1.0 GB | 2.8 GB | 4.1 GB | 9.3 GB |
 
-These are single measurements, meant to show the order of magnitude. SQLite varies most: over several runs it took between about 40 and 130 uploads a minute, with no clear difference between the two sizes. With the default retention of 30 days the database is about twice as large.
+These are single measurements, meant to show the order of magnitude. The machines differ, and on another one the same version can be half as fast. With the default retention of 30 days the database is about twice as large.
 
 - Up to about 1 million results a day, SQLite is enough.
 - Above that, or when many jobs finish at the same moment, use [PostgreSQL](/flaketrap/server/postgres/).
