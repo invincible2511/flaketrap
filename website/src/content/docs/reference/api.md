@@ -150,6 +150,10 @@ AI assistants do not need this API: they can use the [MCP server](/flaketrap/tas
 
 `GET /api/v1/runs/42/summary` returns the `run` and its `tests` that failed at least one attempt. `"pending": true` means that the run is not scored yet; ask again in a few seconds.
 
+`GET /api/v1/setup?repo=acme/api` returns the version and time of the server, the scope of your token, and for each suite how many uploads of the last 14 days have a commit or come from a protected branch. [`flaketrap doctor`](/flaketrap/help/troubleshooting/) explains these numbers.
+
+`GET /api/v1/ci-runs?repo=acme/api` lists the `run_id`, `attempt` and `job` of everything that CI sent for a repository. [`flaketrap import`](/flaketrap/start/import/) uses it to leave out what the server already has. An ingest token may ask about its own repository.
+
 ## Quarantine
 
 `GET /api/v1/quarantine?repo=acme/api&suite=api` lists the entries. Add `format=yaml` for the committed file, or a [skip format](/flaketrap/tasks/skip-tests/) such as `format=pytest`.

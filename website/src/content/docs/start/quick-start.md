@@ -43,7 +43,7 @@ For another language, see [how to write JUnit XML](/flaketrap/runners/other/) wi
 
 Go to `http://localhost:8080` and sign in with the admin token. Your run is under **Recent runs**.
 
-New tests start as NEW. flaketrap needs at least 5 runs of a test before it calls it FLAKY or HEALTHY, so the list fills up over your next few builds.
+New tests start as NEW. flaketrap needs at least 5 runs of a test before it calls it FLAKY or HEALTHY, so the list fills up over your next few builds. If your GitHub workflows already store JUnit reports, [import them](/flaketrap/start/import/) and see your flaky tests now.
 
 ## Next steps
 

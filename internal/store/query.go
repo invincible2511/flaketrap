@@ -73,6 +73,32 @@ var shaPrefix = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 // enough to mean one commit.
 func ValidSHAPrefix(s string) bool { return shaPrefix.MatchString(s) }
 
+// CIRun is an upload seen from the CI.
+type CIRun struct {
+	RunID   string `json:"run_id"`
+	Attempt int    `json:"attempt,omitempty"`
+	Job     string `json:"job,omitempty"`
+}
+
+// CIRuns lists what the CI runs of a repository have uploaded.
+func (s *Store) CIRuns(ctx context.Context, repo string) ([]CIRun, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ru.ci_run_id, ru.ci_attempt, ru.ci_job`+runJoins+`
+		WHERE re.name = ? AND ru.ci_run_id <> '' ORDER BY 1, 2, 3`, repo)
+	if err != nil {
+		return nil, fmt.Errorf("store: list CI runs: %w", err)
+	}
+	defer rows.Close()
+	out := []CIRun{}
+	for rows.Next() {
+		var r CIRun
+		if err := rows.Scan(&r.RunID, &r.Attempt, &r.Job); err != nil {
+			return nil, fmt.Errorf("store: scan CI run: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // Runs lists recent runs.
 func (s *Store) Runs(ctx context.Context, f RunFilter) ([]RunInfo, error) {
 	query := `SELECT ` + runColumns + runJoins + ` WHERE 1 = 1`

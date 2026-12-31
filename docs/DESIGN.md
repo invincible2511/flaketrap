@@ -52,6 +52,7 @@ Dozens of 2026 "flaky JUnit" scripts have under 10 stars. Buggy (last 5 runs, pe
   3. Trends: daily totals kept for one year, drawn as charts by the server.
   4. Search, filters, sorting and pages in the UI and the API. The list starts with the tests that broke the most builds.
 - **v0.0.6, help fix it:** tests that fail with the same error as one group, a ready command that makes a test fail again (the runner is recognized from its report, the number of runs follows from the failure rate), and a read-only MCP server for AI assistants.
+- **v0.0.7, useful in five minutes:** an import of past GitHub Actions runs, a command that writes the CI steps, and one that finds what is wrong with a setup.
 
 **v0.3:** `select`, history-based, plus Go change-based selection via `go list -deps -test`.
 
@@ -281,6 +282,7 @@ All six were checked on 2026-12-07. The path `github.com/invincible2511/<name>` 
 16. Tests share an error only when the text is the same without its variable parts and, apart from errors of the environment such as a refused connection, comes from the same place in the code. An error that every kind of bug can cause, such as `undefined`, has no group if the report does not show the place. Fuzzy matching would find more groups, but one wrong group makes people distrust all of them. The ID is computed at upload, so that the page needs no text comparison.
 17. The MCP server is part of the server and written without the official library: it has four tools that only read, and answers every request with one JSON object. That is a few hundred lines against a dependency with sessions, streams and OAuth. It keeps no state, as the protocol of 2026-07-28 wants it, and serves the handshake of older versions from the same code. A failure is called flaky only when its error came and went without a change in the code. An error that a person accepted with quarantine has a verdict of its own, and so has a new error of a test that was broken before.
 18. The command that reproduces a failure is built from names in reports, and people copy it into a shell. So every part is quoted, and there is no command at all when a name has invisible characters or could be read as an option.
+19. The import from GitHub runs on the user's machine with their login, so the server still holds no GitHub credentials (4). It reads artifacts in parts: the directory of a zip file is at its end, so looking into a build of 1 GB costs a few hundred kilobytes, and nobody has to say which artifacts hold reports. A run of a pull request gets its own commit ID, that of the pull request plus the ID of the run: GitHub does not name the merge commit that was tested, and two runs with the same ID can have tested different code. This loses evidence between runs and never invents any. The name of an artifact is a variant for the same reason. Imported uploads have a CI job that starts with "artifact ", which GitHub does not allow in the ID of a job. So a repeated import knows what it did, and what the CI sent itself, without another column.
 
 ## 12. Workflow
 

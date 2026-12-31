@@ -3,6 +3,29 @@ title: Troubleshooting
 description: "Fix common flaketrap problems: tests stay NEW, no flaky tests found, quarantine does not work, uploads fail or names change."
 ---
 
+## Let flaketrap look first
+
+`flaketrap doctor` checks most of this page for you: the server, the token, what your CI tells about the commit, the uploads of the last 14 days, and your reports. It says how to fix each problem that it finds.
+
+```sh
+flaketrap doctor 'reports/*.xml'
+```
+
+```text
+This CI job
+  ok       repository acme/api
+  ok       commit c0ffee1234
+  ok       branch main
+
+Server https://flaketrap.example.com
+  ok       reachable, version 0.0.7
+  PROBLEM  The token is for the repository acme/web, but this one is acme/api.
+           The names must be exactly the same, with upper and lower case. Create a token for this repository on the server:
+           flaketrap token create -scope ingest -repo acme/api
+```
+
+Run it where the problem is, for example as a step of the CI job, with the same `FLAKETRAP_SERVER` and `FLAKETRAP_TOKEN`. It changes nothing.
+
 ## Every test stays NEW
 
 A test needs 5 runs before it gets another state. Wait for a few more builds.
@@ -66,4 +89,4 @@ The same suite name is used in several repositories. Add `-repo owner/name` to t
 
 ## Still stuck?
 
-[Open an issue](https://github.com/invincible2511/flaketrap/issues) with the output of `flaketrap version`, the command you ran and what it printed. Remove tokens and private names first.
+[Open an issue](https://github.com/invincible2511/flaketrap/issues) with the output of `flaketrap doctor`, the command you ran and what it printed. Remove tokens and private names first.

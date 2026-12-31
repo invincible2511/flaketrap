@@ -178,6 +178,26 @@ func Parse(r io.Reader, opt Options) ([]Result, error) {
 	return fold(cases, hostIsVariant, d.result(cases, hostIsVariant), opt), nil
 }
 
+// IsReport reports whether an XML document starts like a JUnit report. It reads
+// only the beginning.
+func IsReport(r io.Reader) bool {
+	in, err := decompress(r)
+	if err != nil {
+		return false
+	}
+	d := xml.NewDecoder(newSanitizer(io.LimitReader(in, 1<<20)))
+	d.CharsetReader = charsetReader
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return false
+		}
+		if t, ok := tok.(xml.StartElement); ok {
+			return t.Name.Local == "testsuites" || t.Name.Local == "testsuite"
+		}
+	}
+}
+
 func decompress(r io.Reader) (io.Reader, error) {
 	br := bufio.NewReader(r)
 	head, _ := br.Peek(3)

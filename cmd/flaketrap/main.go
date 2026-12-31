@@ -40,8 +40,10 @@ Commands:
   run         run a test command; exit 0 if every failure is quarantined
   verify      run a test many times to check that it is fixed
   ingest      store JUnit reports from one CI run, locally or on a server
+  import      get the reports of past GitHub Actions runs
   report      list FLAKY and BROKEN tests, or summarise one run
   quarantine  list, add, remove or export quarantined tests
+  doctor      find out why something does not work
   mcp         let an AI assistant ask about flaky tests
   serve       serve the HTTP API and web UI
   token       create, list or revoke API tokens
@@ -64,6 +66,8 @@ type app struct {
 	getenv         func(string) string
 	now            func() time.Time
 	log            *slog.Logger
+	// ghToken asks the gh command for its login; nil in tests.
+	ghToken func(ctx context.Context, host string) string
 }
 
 func main() {
@@ -76,6 +80,8 @@ func main() {
 		getenv: os.Getenv,
 		now:    time.Now,
 		log:    slog.New(slog.NewTextHandler(os.Stderr, nil)),
+
+		ghToken: ghToken,
 	}
 	os.Exit(a.run(ctx, os.Args[1:]))
 }
@@ -93,6 +99,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.verify(ctx, rest)
 	case "ingest":
 		err = a.ingest(ctx, rest)
+	case "import":
+		err = a.importCmd(ctx, rest)
 	case "quarantine":
 		err = a.quarantineCmd(ctx, rest)
 	case "serve":
@@ -103,6 +111,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.migrate(ctx, rest)
 	case "mcp":
 		err = a.mcp(ctx, rest)
+	case "doctor":
+		err = a.doctor(ctx, rest)
 	case "report":
 		err = a.report(ctx, rest)
 	case "analyze":

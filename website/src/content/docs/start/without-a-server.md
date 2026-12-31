@@ -5,7 +5,7 @@ sidebar:
   label: Without a server
 ---
 
-You can try flaketrap on reports you already have, before you run anything.
+You can try flaketrap on reports you already have, before you run anything. If they are in GitHub Actions, [one command imports them](/flaketrap/start/import/).
 
 ## Score a folder of old reports
 

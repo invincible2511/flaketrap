@@ -172,6 +172,52 @@ Flags:
         matrix axis such as linux or py3.12; scored separately
 ```
 
+## flaketrap import
+
+```text
+Usage: flaketrap import github [flags]
+
+Reads the JUnit reports of past GitHub Actions runs, so that flaketrap knows
+your flaky tests right away. It needs reports that a workflow stored with
+actions/upload-artifact, and looks into the artifacts to find them. Without
+-server it keeps the results in the local database and lists the FLAKY and
+BROKEN tests.
+
+It runs with your own GitHub login: GH_TOKEN, GITHUB_TOKEN or that of the gh
+command. It only reads, and the flaketrap server never gets the login.
+
+Run it again at any time, it only gets what is new. A workflow run that
+flaketrap got directly from the CI is left out.
+
+Flags:
+  -artifact pattern
+        only artifacts whose name matches this pattern, for example 'junit-*'; what * stands for becomes the variant
+  -days days
+        go back this many days; scoring looks at 14 (default 14)
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB); ignored with -server (default flaketrap.db)
+  -dry-run
+        only show what would be imported
+  -limit number
+        import at most this number of workflow runs, the newest first (default 300)
+  -protected patterns
+        without -server: comma-separated protected branch patterns; the default branch of the repository is always one (default "main,master")
+  -redact regexp
+        extra regexp redacted from failure messages (repeatable)
+  -repo owner/name
+        repository owner/name (default that of the current directory)
+  -server URL
+        flaketrap server URL to upload to instead of a local database (env FLAKETRAP_SERVER)
+  -strip regexp
+        extra regexp removed from test names (repeatable)
+  -suite name
+        test suite name (default the name of the workflow file)
+  -token token
+        API token for -server (default env FLAKETRAP_TOKEN)
+  -workflow file
+        only the workflow with this file name, for example ci.yml
+```
+
 ## flaketrap report
 
 ```text
@@ -271,6 +317,36 @@ Flags:
         flaketrap server URL (env FLAKETRAP_SERVER)
   -suite name
         suite name
+  -token token
+        API token for -server (default env FLAKETRAP_TOKEN)
+```
+
+## flaketrap doctor
+
+```text
+Usage: flaketrap doctor [flags] [REPORT|DIR|GLOB...]
+
+Finds out why flaketrap does not work as expected: checks the server, the
+token, what CI tells about the commit, the uploads of the last 14 days, and
+the JUnit reports that you name. Says for each problem how to fix it. It changes
+nothing, and exits 1 if there is a problem.
+
+Run it where the problem is: in the CI job, or in your clone with the same
+flags or environment variables.
+
+Flags:
+  -db database
+        SQLite file or postgres:// URL of the database (env FLAKETRAP_DB); ignored with -server (default flaketrap.db)
+  -protected patterns
+        without -server: comma-separated protected branch patterns (default "main,master")
+  -quarantine file
+        committed quarantine file to check, if it exists (default ".flaketrap/quarantine.yaml")
+  -repo owner/name
+        repository owner/name (default from CI or the git remote)
+  -server URL
+        flaketrap server URL (env FLAKETRAP_SERVER)
+  -strip regexp
+        extra regexp removed from test names (repeatable)
   -token token
         API token for -server (default env FLAKETRAP_TOKEN)
 ```

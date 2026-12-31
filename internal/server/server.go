@@ -226,6 +226,8 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.Handle("POST /api/v1/uploads", apiScopes(s.upload, store.ScopeIngest, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/runs", apiScopes(s.listRuns, store.ScopeRead, store.ScopeAdmin))
+	mux.Handle("GET /api/v1/setup", apiScopes(s.setup, store.ScopeIngest, store.ScopeRead, store.ScopeAdmin))
+	mux.Handle("GET /api/v1/ci-runs", apiScopes(s.listCIRuns, store.ScopeIngest, store.ScopeRead, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/runs/{id}/summary", apiScopes(s.runSummary, store.ScopeIngest, store.ScopeRead, store.ScopeAdmin))
 	mux.Handle("GET /api/v1/quarantine", apiScopes(s.listQuarantine, store.ScopeIngest, store.ScopeRead, store.ScopeAdmin))
 	mux.Handle("POST /api/v1/quarantine", apiScopes(s.addQuarantine, store.ScopeAdmin))

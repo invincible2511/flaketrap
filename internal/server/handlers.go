@@ -350,6 +350,40 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	}{runs})
 }
 
+// setup tells "flaketrap doctor" how the server sees a repository and the
+// token.
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
+	p := principalFrom(r.Context())
+	now := s.cfg.Now().UTC()
+	out := api.Setup{Version: s.cfg.Version, Time: now, Scope: p.token.Scope, TokenRepo: p.token.Repo, Suites: []store.SuiteHealth{}}
+	repo := r.URL.Query().Get("repo")
+	// Without access to repo the answer still tells which one the token is for.
+	if repo != "" && p.canRead(repo) {
+		suites, err := s.st.Health(r.Context(), repo, now.Add(-s.cfg.Score.Window), s.cfg.Protected)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		out.Suites = append(out.Suites, suites...)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// listCIRuns tells an import what the server already has.
+func (s *Server) listCIRuns(w http.ResponseWriter, r *http.Request) {
+	repo := r.URL.Query().Get("repo")
+	if p := principalFrom(r.Context()); !p.canRead(repo) {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("this token may only read %s", p.token.Repo))
+		return
+	}
+	runs, err := s.st.CIRuns(r.Context(), repo)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, api.CIRunList{Runs: runs})
+}
+
 // listQuarantine returns JSON by default, the committed file format with
 // format=yaml, or a skip export with format=<runner>.
 func (s *Server) listQuarantine(w http.ResponseWriter, r *http.Request) {

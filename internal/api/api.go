@@ -118,6 +118,23 @@ type QuarantineList struct {
 	Tests []store.QuarantineEntry `json:"tests"`
 }
 
+// Setup is the body of GET setup.
+type Setup struct {
+	Version string    `json:"version"`
+	Time    time.Time `json:"time"`
+	// Scope and TokenRepo describe the token of the request. TokenRepo is
+	// empty unless the token is for one repository.
+	Scope     string `json:"scope"`
+	TokenRepo string `json:"token_repo,omitempty"`
+	// Suites are those of the repository that was asked for.
+	Suites []store.SuiteHealth `json:"suites"`
+}
+
+// CIRunList is the body of GET ci-runs.
+type CIRunList struct {
+	Runs []store.CIRun `json:"runs"`
+}
+
 // TestList is the body of GET tests.
 type TestList struct {
 	Tests []store.TestStatus `json:"tests"`
@@ -238,6 +255,20 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, co
 		return fmt.Errorf("api: decode %s %s: %w", method, path, err)
 	}
 	return nil
+}
+
+// Setup asks how the server sees a repository and the token.
+func (c *Client) Setup(ctx context.Context, repo string) (Setup, error) {
+	var out Setup
+	err := c.do(ctx, http.MethodGet, "/api/v1/setup?repo="+url.QueryEscape(repo), nil, "", &out)
+	return out, err
+}
+
+// CIRuns lists what the CI runs of a repository have uploaded.
+func (c *Client) CIRuns(ctx context.Context, repo string) ([]store.CIRun, error) {
+	var out CIRunList
+	err := c.do(ctx, http.MethodGet, "/api/v1/ci-runs?repo="+url.QueryEscape(repo), nil, "", &out)
+	return out.Runs, err
 }
 
 // Upload sends report files, each gzip-compressed, with the run metadata.

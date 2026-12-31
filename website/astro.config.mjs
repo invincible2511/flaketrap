@@ -30,7 +30,7 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start here',
-          items: ['start/what-is-flaketrap', 'start/quick-start', 'start/without-a-server', { label: 'Download and install', slug: 'start/install' }],
+          items: ['start/what-is-flaketrap', 'start/quick-start', 'start/import', 'start/without-a-server', { label: 'Download and install', slug: 'start/install' }],
         },
         {
           label: 'Connect your CI',
