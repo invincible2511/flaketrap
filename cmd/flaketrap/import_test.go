@@ -96,11 +96,22 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	}))
 	t.Cleanup(g.Close)
 	t.Cleanup(func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
 		for _, e := range g.badAuth {
 			t.Error(e)
 		}
 	})
 	return g
+}
+
+// downloaded returns how often each artifact was loaded since the last call.
+func (g *fakeGitHub) downloaded() map[int64]int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	d := g.downloads
+	g.downloads = map[int64]int{}
+	return d
 }
 
 type countingWriter struct {
@@ -234,8 +245,8 @@ func TestImportGitHubFindsFlakyTest(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stderr, "Found 6 workflow runs with reports, 8 artifacts") || strings.Contains(r.stderr, "variant") {
 		t.Fatalf("dry run: %+v", r)
 	}
-	if len(g.downloads) != 2 {
-		t.Errorf("looked into %d artifacts, want one of each kind", len(g.downloads))
+	if n := len(g.downloaded()); n != 2 {
+		t.Errorf("looked into %d artifacts, want one of each kind", n)
 	}
 
 	r = g.run(t, db)
@@ -253,13 +264,13 @@ func TestImportGitHubFindsFlakyTest(t *testing.T) {
 		t.Errorf("first run stored as %+v", first)
 	}
 
-	g.downloads = map[int64]int{}
+	g.downloaded()
 	r = g.run(t, db)
 	if r.code != 0 || !strings.Contains(r.stderr, "Nothing new to import") || !strings.Contains(r.stdout, "TestLock") {
 		t.Errorf("second import: %+v", r)
 	}
-	if len(g.downloads) > 2 || len(storedRuns(t, db)) != 8 {
-		t.Errorf("the second import loaded %v again", g.downloads)
+	if d := g.downloaded(); len(d) > 2 || len(storedRuns(t, db)) != 8 {
+		t.Errorf("the second import loaded %v again", d)
 	}
 }
 
@@ -458,6 +469,9 @@ func TestImportGitHubReadsParts(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stdout, "Imported 2 test results") {
 		t.Fatalf("import: %+v", r)
 	}
+	// The server can still be at work on a part that the import gave up.
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.bytes > 10<<20 {
 		t.Errorf("downloaded %d MB of a 24 MB artifact twice for 1 KB", g.bytes>>20)
 	}

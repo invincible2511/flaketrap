@@ -70,7 +70,9 @@ func For(d store.TestDetail) *Plan {
 	if last < 0 || len(d.Runners) == 0 || !safe(d.Classname, d.Name, d.File) {
 		return nil
 	}
-	p := &Plan{SHA: history[last].SHA, Variant: history[last].Variant}
+	p := &Plan{Variant: history[last].Variant}
+	// An import adds the CI run to the commit of a pull request.
+	p.SHA, _, _ = strings.Cut(history[last].SHA, "-run")
 	var ms, ran int64
 	for _, h := range history {
 		if h.Variant != p.Variant || h.Attempts == 0 || h.Outcome == string(junit.Skipped) {

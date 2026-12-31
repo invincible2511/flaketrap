@@ -40,7 +40,7 @@ docker exec flaketrap /flaketrap token create -scope admin                    # 
 docker exec flaketrap /flaketrap token create -scope ingest -repo acme/api    # for CI
 ```
 
-and run your tests through the action:
+and run your tests through the action. `flaketrap init -server https://flaketrap.example.com` makes this change for you, and shows it first:
 
 ```yaml
 - uses: invincible2511/flaketrap@v0.0.6   # pin to a commit SHA in practice

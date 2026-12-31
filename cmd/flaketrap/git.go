@@ -54,6 +54,25 @@ func gitTree(ctx context.Context, sha string) string {
 	return tree
 }
 
+// localCommit returns the commit and branch of the working tree around the
+// current directory, or nothing if it has changes: two versions of the code
+// must not pass for one commit. Reports of earlier runs do not count.
+func localCommit(ctx context.Context) (sha, branch string) {
+	// Status can start the filters that the settings name, so here git does
+	// check who owns the directory.
+	out, err := git(ctx, "-c", "safe.directory=", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all",
+		"--", ":/", ":(top,exclude)*.xml")
+	if err != nil || out != "" {
+		return "", ""
+	}
+	if sha, err = git(ctx, "rev-parse", "HEAD"); err != nil {
+		return "", ""
+	}
+	// This fails when no branch is checked out.
+	branch, _ = git(ctx, "symbolic-ref", "--short", "HEAD")
+	return strings.TrimSpace(sha), strings.TrimSpace(branch)
+}
+
 // gitRoot returns the top directory of the working tree around the current
 // directory.
 func gitRoot(ctx context.Context) (string, error) {

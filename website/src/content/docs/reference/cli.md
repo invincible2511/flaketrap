@@ -23,6 +23,8 @@ from the command's environment.
 The quarantine list comes from -server; if the server cannot be reached,
 or no server is set, from the committed -quarantine file. With neither,
 the original status stands. Reports are uploaded when -ingest is set.
+Without -sha and outside a known CI, the commit and branch are those of your
+git clone, if it has no uncommitted changes.
 
 With -rerun, the failed tests that quarantine does not mute run again, and
 run exits 0 when each of them passes and nothing new fails. A test that passes this way is still
@@ -170,6 +172,31 @@ Flags:
         API token for -server (default env FLAKETRAP_TOKEN)
   -variant axis
         matrix axis such as linux or py3.12; scored separately
+```
+
+## flaketrap init
+
+```text
+Usage: flaketrap init [flags] [WORKFLOW...]
+
+Connects a repository to flaketrap: finds the steps of your GitHub workflows
+that run tests, and puts the flaketrap action around them. It only shows the
+change, until you add -write. Name workflow files, for example ci.yml, to
+leave the others alone.
+
+It knows Go, pytest, Jest, Vitest, Playwright, Cypress, RSpec, .NET, Maven and
+Gradle. A step that it cannot change safely stays as it is, and you see why.
+For GitLab CI, CircleCI and Buildkite it shows the commands to use.
+
+Flags:
+  -action-version release
+        release of the action to use (default the version of this command)
+  -dir directory
+        directory of the repository (default the one you are in)
+  -server URL
+        flaketrap server URL that the CI can reach (env FLAKETRAP_SERVER)
+  -write
+        change the workflow files
 ```
 
 ## flaketrap import

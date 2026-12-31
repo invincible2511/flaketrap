@@ -76,3 +76,68 @@ func TestIngestReadsTheTreeOfTheCommit(t *testing.T) {
 		t.Errorf("tree %q outside the repository", got)
 	}
 }
+
+func TestRunTakesTheCommitFromGit(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		args = append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)
+		out, err := exec.Command("git", args...).CombinedOutput()
+		if err != nil {
+			t.Skipf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "topic")
+	write("a.txt", "a")
+	git("add", ".")
+	git("commit", "-q", "-m", "one")
+	head := git("rev-parse", "HEAD")
+	t.Chdir(repo)
+	t.Setenv("FT_HELPER_EXIT", "0")
+	t.Setenv("FT_HELPER_REPORT", "r.xml")
+	n := 0
+	stored := func(env map[string]string, args ...string) (sha, branch string) {
+		t.Helper()
+		n++
+		db := filepath.Join(t.TempDir(), "f.db")
+		// Other content, because a report as old as the last one is ignored.
+		t.Setenv("FT_HELPER_XML", strings.Replace(xmlAllPass, "TestOK", "TestOK"+strings.Repeat("x", n), 1))
+		args = append([]string{"run", "-db", db, "-suite", "api", "-junit", "*.xml", "-ingest"}, args...)
+		if r := runCLI(t, env, append(args, "--", os.Args[0])...); r.code != exitOK || !strings.Contains(r.stdout, "ingested run 1") {
+			t.Fatalf("run: %+v", r)
+		}
+		run := storedRuns(t, db)[0]
+		return run.SHA, run.Branch
+	}
+	// The second run finds the report of the first one.
+	for range 2 {
+		if sha, branch := stored(nil); sha != head || branch != "topic" {
+			t.Errorf("stored commit %q on %q, want %s on topic", sha, branch, head)
+		}
+	}
+	if sha, branch := stored(nil, "-branch", "other"); sha != "" || branch != "other" {
+		t.Errorf("with -branch: commit %q on %q", sha, branch)
+	}
+	write("new.txt", "b")
+	if sha, branch := stored(nil); sha+branch != "" {
+		t.Errorf("with a new file: commit %q on %q", sha, branch)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "two")
+	write("a.txt", "changed")
+	if sha, _ := stored(nil); sha != "" {
+		t.Errorf("with a changed file: commit %q", sha)
+	}
+	git("checkout", "-q", "--", ".")
+	git("checkout", "-q", "--detach")
+	if sha, branch := stored(nil); sha != git("rev-parse", "HEAD") || branch != "" {
+		t.Errorf("without a branch: commit %q on %q", sha, branch)
+	}
+}

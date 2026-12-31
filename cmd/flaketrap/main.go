@@ -40,6 +40,7 @@ Commands:
   run         run a test command; exit 0 if every failure is quarantined
   verify      run a test many times to check that it is fixed
   ingest      store JUnit reports from one CI run, locally or on a server
+  init        put flaketrap into your CI workflow
   import      get the reports of past GitHub Actions runs
   report      list FLAKY and BROKEN tests, or summarise one run
   quarantine  list, add, remove or export quarantined tests
@@ -99,6 +100,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.verify(ctx, rest)
 	case "ingest":
 		err = a.ingest(ctx, rest)
+	case "init":
+		err = a.initCmd(ctx, rest)
 	case "import":
 		err = a.importCmd(ctx, rest)
 	case "quarantine":

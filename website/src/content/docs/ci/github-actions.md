@@ -12,7 +12,36 @@ The flaketrap action runs your test command, uploads the results, and keeps a re
 - A [flaketrap server](/flaketrap/start/quick-start/) that GitHub's runners can reach.
 - An ingest token for the repository, saved as the secret `FLAKETRAP_TOKEN` under **Settings > Secrets and variables > Actions**.
 
-## Add the action
+## Let flaketrap change your workflow
+
+```sh
+cd your-repository
+flaketrap init -server https://flaketrap.example.com
+```
+
+`init` finds the steps that run your tests, lets each command write a JUnit report, and puts the action around it. It shows the change first:
+
+```text
+.github/workflows/ci.yml
+  line 14, job test: go, suite ci
+
+        - uses: actions/checkout@v4
+        - name: Test
+-         run: go test ./...
++         uses: invincible2511/flaketrap@v0.0.6
++         with:
++           suite: ci
++           junit: reports/*.xml
++           command: go run gotest.tools/gotestsum@v1.13.0 --junitfile reports/unit.xml -- ./...
++           server-url: https://flaketrap.example.com
++           token: ${{ secrets.FLAKETRAP_TOKEN }}
+```
+
+Then it lists what is left for you, such as a package that Jest needs. Run it again with `-write` to change the file.
+
+It knows Go, pytest, Jest, Vitest, Playwright, Cypress, RSpec, .NET, Maven and Gradle, also behind a script in `package.json`. A step that it cannot change safely, for example one with a pipe, stays as it is and you see why. For those, and for `make test`, follow the next section.
+
+## Add the action yourself
 
 ```yaml
 name: test

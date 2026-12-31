@@ -39,6 +39,8 @@ from the command's environment.
 The quarantine list comes from -server; if the server cannot be reached,
 or no server is set, from the committed -quarantine file. With neither,
 the original status stands. Reports are uploaded when -ingest is set.
+Without -sha and outside a known CI, the commit and branch are those of your
+git clone, if it has no uncommitted changes.
 
 With -rerun, the failed tests that quarantine does not mute run again, and
 run exits 0 when each of them passes and nothing new fails. A test that passes this way is still
@@ -71,6 +73,11 @@ recorded as flaky. For example:
 		return err
 	}
 
+	if m.ci.SHA == "" && m.ci.Branch == "" && m.ci.PR == 0 && *ingest {
+		if m.ci.SHA, m.ci.Branch = localCommit(ctx); m.ci.SHA == "" {
+			fmt.Fprintln(a.stderr, "flaketrap: this is no commit without changes, so the run is stored without one; that is weak evidence for flaky tests")
+		}
+	}
 	before := snapshot(*junitGlob)
 	start := time.Now()
 	code, err := a.exec(ctx, fs.Args())

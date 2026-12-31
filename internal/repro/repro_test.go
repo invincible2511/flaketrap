@@ -155,3 +155,11 @@ func TestShellRunsNothingInNames(t *testing.T) {
 		t.Errorf("the command made %v", left)
 	}
 }
+
+func TestCommitOfAnImportedPullRequest(t *testing.T) {
+	d := detail("go", "example.com/a", "TestA", "")
+	d.History[3].SHA = sha + "-run123"
+	if p := For(d); p == nil || p.SHA != sha || !strings.HasSuffix(p.Checkout, " "+sha) {
+		t.Errorf("plan = %+v", p)
+	}
+}
