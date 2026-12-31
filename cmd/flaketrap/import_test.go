@@ -533,3 +533,29 @@ func TestSeparate(t *testing.T) {
 		t.Errorf("systems were mixed: %+v", apart)
 	}
 }
+
+// The directory of the artifact tells the size, so nobody waits for the
+// download of a report that is too large.
+func TestExtractRefusesLargeReportsEarly(t *testing.T) {
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	w, err := zw.Create("r.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(w, `<testsuite><testcase name="a"><system-out>`+strings.Repeat("log\n", 1<<18)+`</system-out></testcase></testsuite>`)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(b.Bytes()), int64(b.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, ok, err := extract(zr.File[0], filepath.Join(t.TempDir(), "r.xml"), 512<<10)
+	if ok || err == nil || !strings.Contains(err.Error(), "larger than") || n > 64<<10 {
+		t.Errorf("read %d bytes, ok %v, error %v", n, ok, err)
+	}
+	if n, ok, err = extract(zr.File[0], filepath.Join(t.TempDir(), "r.xml"), 2<<20); !ok || err != nil || n < 1<<20 {
+		t.Errorf("a report within the limit: read %d bytes, ok %v, error %v", n, ok, err)
+	}
+}

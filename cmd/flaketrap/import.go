@@ -915,6 +915,10 @@ func extract(f *zip.File, name string, limit int64) (n int64, ok bool, err error
 	if _, err := w.Seek(0, io.SeekEnd); err != nil {
 		return n, false, err
 	}
+	tooLarge := fmt.Errorf("its reports are larger than %d MB", junit.DefaultLimits.MaxBytes>>20)
+	if f.UncompressedSize64 > uint64(limit) {
+		return n, false, tooLarge
+	}
 	if !whole {
 		more, err := io.Copy(w, io.LimitReader(r, limit-n+1))
 		if n += more; err != nil {
@@ -922,7 +926,7 @@ func extract(f *zip.File, name string, limit int64) (n int64, ok bool, err error
 		}
 	}
 	if n > limit {
-		return n, false, fmt.Errorf("its reports are larger than %d MB", junit.DefaultLimits.MaxBytes>>20)
+		return n, false, tooLarge
 	}
 	return n, true, nil
 }

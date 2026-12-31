@@ -161,6 +161,29 @@ func goCrashed(raw string) bool {
 		goPanic.MatchString(raw) && strings.Contains(raw, "\ngoroutine ")
 }
 
+// goOutput looks for a panic in an output that comes in parts.
+type goOutput struct {
+	panicked, goroutine bool
+	// last is the byte before the next part, or 0 at the start.
+	last byte
+}
+
+func (o *goOutput) write(part []byte) {
+	if len(part) == 0 {
+		return
+	}
+	o.goroutine = o.goroutine || bytes.Contains(part, []byte("\ngoroutine ")) || o.last == '\n' && bytes.HasPrefix(part, []byte("goroutine "))
+	lines := part
+	if o.last != 0 && o.last != '\n' {
+		// The part starts in the middle of a line.
+		_, lines, _ = bytes.Cut(part, []byte{'\n'})
+	}
+	o.panicked = o.panicked || goPanic.Match(lines)
+	o.last = part[len(part)-1]
+}
+
+func (o *goOutput) crashed() bool { return o.panicked && o.goroutine }
+
 // Parse reads one JUnit XML document, optionally gzip-compressed. It never
 // keeps system-out or system-err.
 func Parse(r io.Reader, opt Options) ([]Result, error) {
@@ -241,8 +264,8 @@ func scan(r io.Reader, lim Limits, runner *detector) (cases []*rawCase, hostIsVa
 		// declared errors and failures, and test cases seen inside
 		declared, cases int
 		// first is the index of the first case of this suite.
-		first   int
-		crashed bool
+		first int
+		out   goOutput
 	}
 	var (
 		suites []suite
@@ -332,7 +355,7 @@ func scan(r io.Reader, lim Limits, runner *detector) (cases []*rawCase, hostIsVa
 				if len(suites) > 0 {
 					su := suites[len(suites)-1]
 					suites = suites[:len(suites)-1]
-					if su.crashed {
+					if su.out.crashed() {
 						for _, c := range cases[su.first:] {
 							c.crashed = c.crashed || c.outcome == Failed
 						}
@@ -361,8 +384,7 @@ func scan(r io.Reader, lim Limits, runner *detector) (cases []*rawCase, hostIsVa
 		case xml.CharData:
 			if cur == nil && len(suites) > 0 && stack[len(stack)-1] == "system-out" {
 				// go-junit-report puts a panic here, not into the test.
-				su := &suites[len(suites)-1]
-				su.crashed = su.crashed || goPanic.Match(t) && bytes.Contains(t, []byte("\ngoroutine "))
+				suites[len(suites)-1].out.write(t)
 			}
 			if cur == nil || capture == 0 {
 				continue
