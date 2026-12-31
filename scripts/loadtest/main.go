@@ -84,6 +84,7 @@ func measure(ctx context.Context, bin, db string, suites, parallel int, period t
 	if err := srv.Start(); err != nil {
 		return err
 	}
+	started := time.Now()
 	defer func() { _ = srv.Process.Kill(); _ = srv.Wait() }()
 
 	fmt.Printf("\n| %d suites, %dM results a day | |\n|---|---|\n", suites, suites)
@@ -144,6 +145,10 @@ func measure(ctx context.Context, bin, db string, suites, parallel int, period t
 			}
 		}
 	}()
+	// The server scores new uploads on every full minute after its start.
+	// Starting halfway gives each version the same work during the uploads,
+	// however long its first scoring took.
+	time.Sleep(time.Minute - (time.Since(started)+30*time.Second)%time.Minute)
 	next := make(chan int)
 	at = time.Now()
 	for range parallel {
