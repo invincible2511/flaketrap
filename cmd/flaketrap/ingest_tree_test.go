@@ -122,6 +122,13 @@ func TestRunTakesTheCommitFromGit(t *testing.T) {
 			t.Errorf("stored commit %q on %q, want %s on topic", sha, branch, head)
 		}
 	}
+	write("pom.xml", "<project/>")
+	if sha, _ := stored(nil, "-junit", "r.xml"); sha != "" {
+		t.Errorf("with a new XML file that is no report: commit %q", sha)
+	}
+	if err := os.Remove(filepath.Join(repo, "pom.xml")); err != nil {
+		t.Fatal(err)
+	}
 	if sha, branch := stored(nil, "-branch", "other"); sha != "" || branch != "other" {
 		t.Errorf("with -branch: commit %q on %q", sha, branch)
 	}

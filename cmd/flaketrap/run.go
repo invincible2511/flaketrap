@@ -73,12 +73,12 @@ recorded as flaky. For example:
 		return err
 	}
 
+	before := snapshot(*junitGlob)
 	if m.ci.SHA == "" && m.ci.Branch == "" && m.ci.PR == 0 && *ingest {
-		if m.ci.SHA, m.ci.Branch = localCommit(ctx); m.ci.SHA == "" {
+		if m.ci.SHA, m.ci.Branch = localCommit(ctx, before); m.ci.SHA == "" {
 			fmt.Fprintln(a.stderr, "flaketrap: this is no commit without changes, so the run is stored without one; that is weak evidence for flaky tests")
 		}
 	}
-	before := snapshot(*junitGlob)
 	start := time.Now()
 	code, err := a.exec(ctx, fs.Args())
 	if err != nil {

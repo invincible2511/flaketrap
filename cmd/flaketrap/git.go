@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -56,14 +58,28 @@ func gitTree(ctx context.Context, sha string) string {
 
 // localCommit returns the commit and branch of the working tree around the
 // current directory, or nothing if it has changes: two versions of the code
-// must not pass for one commit. Reports of earlier runs do not count.
-func localCommit(ctx context.Context) (sha, branch string) {
+// must not pass for one commit. reports of earlier runs do not count, if git
+// does not know them.
+func localCommit(ctx context.Context, reports map[string]fileState) (sha, branch string) {
+	prefix, err := git(ctx, "rev-parse", "--show-prefix")
+	if err != nil {
+		return "", ""
+	}
+	prefix = strings.TrimRight(prefix, "\r\n")
+	known := map[string]bool{}
+	for r := range reports {
+		known[path.Join(prefix, filepath.ToSlash(r))] = true
+	}
 	// Status can start the filters that the settings name, so here git does
 	// check who owns the directory.
-	out, err := git(ctx, "-c", "safe.directory=", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all",
-		"--", ":/", ":(top,exclude)*.xml")
-	if err != nil || out != "" {
+	out, err := git(ctx, "-c", "safe.directory=", "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
 		return "", ""
+	}
+	for entry := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
+		if name, untracked := strings.CutPrefix(entry, "?? "); entry != "" && (!untracked || !known[name]) {
+			return "", ""
+		}
 	}
 	if sha, err = git(ctx, "rev-parse", "HEAD"); err != nil {
 		return "", ""
