@@ -20,14 +20,14 @@ A flaky test passes and fails on the same code. flaketrap reads the JUnit XML yo
 - **Any CI.** A ready-made action for [GitHub Actions](https://invincible2511.github.io/flaketrap/ci/github-actions/), and one command to wrap your tests in [GitLab CI](https://invincible2511.github.io/flaketrap/ci/gitlab-ci/), [Buildkite](https://invincible2511.github.io/flaketrap/ci/buildkite/), [CircleCI](https://invincible2511.github.io/flaketrap/ci/circleci/) and [everywhere else](https://invincible2511.github.io/flaketrap/ci/other-ci/).
 - **Runs on your own machine.** One binary and one SQLite file, or PostgreSQL when you need several servers. Test names and failure messages stay with you.
 
-The current release is v0.0.5. Commands, the API and the database schema may still change before 1.0.
+The current release is v0.0.6. Commands, the API and the database schema may still change before 1.0.
 
 ## Try it
 
 Score a folder of JUnit reports you already have, without a server:
 
 ```sh
-go install github.com/invincible2511/flaketrap/cmd/flaketrap@v0.0.5
+go install github.com/invincible2511/flaketrap/cmd/flaketrap@v0.0.6
 flaketrap analyze artifacts/
 ```
 
@@ -35,7 +35,7 @@ Or start the server:
 
 ```sh
 docker run -d --name flaketrap -p 8080:8080 -v flaketrap:/home/nonroot \
-  ghcr.io/invincible2511/flaketrap:0.0.5
+  ghcr.io/invincible2511/flaketrap:0.0.6
 docker exec flaketrap /flaketrap token create -scope admin                    # for you
 docker exec flaketrap /flaketrap token create -scope ingest -repo acme/api    # for CI
 ```
@@ -43,7 +43,7 @@ docker exec flaketrap /flaketrap token create -scope ingest -repo acme/api    # 
 and run your tests through the action:
 
 ```yaml
-- uses: invincible2511/flaketrap@v0.0.5   # pin to a commit SHA in practice
+- uses: invincible2511/flaketrap@v0.0.6   # pin to a commit SHA in practice
   with:
     suite: api
     junit: reports/*.xml
