@@ -122,12 +122,29 @@ func TestRunTakesTheCommitFromGit(t *testing.T) {
 			t.Errorf("stored commit %q on %q, want %s on topic", sha, branch, head)
 		}
 	}
+	// Another project inside the clone, which the clone ignores.
+	inner := filepath.Join(repo, "inner")
+	if err := os.Mkdir(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(".git/info/exclude", "inner/\n")
+	write("inner/main.go", "package main")
+	t.Chdir(inner)
+	if sha, branch := stored(nil); sha+branch != "" {
+		t.Errorf("in a project that is not part of the clone: commit %q on %q", sha, branch)
+	}
+	t.Chdir(repo)
 	write("pom.xml", "<project/>")
-	if sha, _ := stored(nil, "-junit", "r.xml"); sha != "" {
-		t.Errorf("with a new XML file that is no report: commit %q", sha)
+	for _, pattern := range []string{"r.xml", "*.xml"} {
+		if sha, _ := stored(nil, "-junit", pattern); sha != "" {
+			t.Errorf("with a new XML file that is no report, and -junit %s: commit %q", pattern, sha)
+		}
 	}
 	if err := os.Remove(filepath.Join(repo, "pom.xml")); err != nil {
 		t.Fatal(err)
+	}
+	if sha, _ := stored(nil, "-junit", filepath.Join(repo, "*.xml")); sha != git("rev-parse", "HEAD") {
+		t.Errorf("with the whole path of the reports: commit %q", sha)
 	}
 	if sha, branch := stored(nil, "-branch", "other"); sha != "" || branch != "other" {
 		t.Errorf("with -branch: commit %q on %q", sha, branch)

@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/api"
+	"github.com/invincible2511/flaketrap/internal/junit"
 	"github.com/invincible2511/flaketrap/internal/source"
 )
 
@@ -61,14 +62,35 @@ func gitTree(ctx context.Context, sha string) string {
 // must not pass for one commit. reports of earlier runs do not count, if git
 // does not know them.
 func localCommit(ctx context.Context, reports map[string]fileState) (sha, branch string) {
-	prefix, err := git(ctx, "rev-parse", "--show-prefix")
+	root, err := gitRoot(ctx)
 	if err != nil {
 		return "", ""
 	}
-	prefix = strings.TrimRight(prefix, "\r\n")
-	known := map[string]bool{}
-	for r := range reports {
-		known[path.Join(prefix, filepath.ToSlash(r))] = true
+	// The clone around the directory can be another project that ignores it.
+	if own, err := git(ctx, "ls-files", "-z", "--", "."); err != nil || own == "" {
+		return "", ""
+	}
+	var known []os.FileInfo
+	isReport := func(name string) bool {
+		if known == nil {
+			for r := range reports {
+				if info, err := os.Stat(r); err == nil {
+					known = append(known, info)
+				}
+			}
+		}
+		name = filepath.Join(root, filepath.FromSlash(name))
+		info, err := os.Stat(name)
+		if err != nil || !slices.ContainsFunc(known, func(k os.FileInfo) bool { return os.SameFile(k, info) }) {
+			return false
+		}
+		// The pattern can match other files, such as a pom.xml.
+		f, err := os.Open(name)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		return junit.IsReport(f)
 	}
 	// Status can start the filters that the settings name, so here git does
 	// check who owns the directory.
@@ -77,7 +99,7 @@ func localCommit(ctx context.Context, reports map[string]fileState) (sha, branch
 		return "", ""
 	}
 	for entry := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
-		if name, untracked := strings.CutPrefix(entry, "?? "); entry != "" && (!untracked || !known[name]) {
+		if name, untracked := strings.CutPrefix(entry, "?? "); entry != "" && (!untracked || !isReport(name)) {
 			return "", ""
 		}
 	}

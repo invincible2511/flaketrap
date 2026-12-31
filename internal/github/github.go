@@ -70,8 +70,15 @@ type Artifact struct {
 	Run       struct {
 		ID      int64  `json:"id"`
 		HeadSHA string `json:"head_sha"`
+		// Repository and HeadRepository differ for a pull request from a fork.
+		// The second is 0 if the fork is deleted.
+		Repository     int64 `json:"repository_id"`
+		HeadRepository int64 `json:"head_repository_id"`
 	} `json:"workflow_run"`
 }
+
+// OfFork reports whether the artifact holds what somebody else's code wrote.
+func (a Artifact) OfFork() bool { return a.Run.Repository != a.Run.HeadRepository }
 
 // Run is one attempt of a workflow run.
 type Run struct {

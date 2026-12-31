@@ -356,6 +356,27 @@ func (im *importer) plan(ctx context.Context) ([]importJob, error) {
 		im.say("No workflow run stored an artifact. Store the reports with actions/upload-artifact, or send them with the flaketrap action.")
 		return nil, nil
 	}
+	if !*im.flags.forks {
+		// Before anything else, because an artifact of a fork could also change
+		// what the import thinks of the others.
+		left := map[int64]bool{}
+		all = slices.DeleteFunc(all, func(a github.Artifact) bool {
+			if a.OfFork() {
+				left[a.Run.ID] = true
+			}
+			return a.OfFork()
+		})
+		im.ofForks.Add(int64(len(left)))
+	}
+	defer func() {
+		if n := im.ofForks.Load(); n > 0 {
+			im.say("Left out %s of forks, whose authors decide what is in the reports. Get them with -forks.", plural(int(n), "workflow run"))
+		}
+	}()
+	if len(all) == 0 {
+		im.say("Nothing to import.")
+		return nil, nil
+	}
 	withReports, variantOf, err := im.choose(ctx, all)
 	if err != nil {
 		return nil, err
@@ -404,9 +425,6 @@ func (im *importer) plan(ctx context.Context) ([]importJob, error) {
 			jobs = append(jobs, js...)
 		}
 	}
-	if n := im.ofForks.Load(); n > 0 {
-		im.say("Left out %s of forks, whose authors decide what is in the reports. Get them with -forks.", plural(int(n), "workflow run"))
-	}
 	if len(jobs) == 0 {
 		im.say("Nothing new to import.")
 		return nil, nil
@@ -438,8 +456,8 @@ var digits = regexp.MustCompile(`[0-9]+`)
 const (
 	// maxKinds bounds how many kinds of artifacts are looked into.
 	maxKinds = 60
-	// looks is how many artifacts of a kind are tried when they have no XML at
-	// all, because the build can break before the tests.
+	// looks is how many artifacts of a kind are tried, because the build can
+	// break before the tests.
 	looks = 3
 )
 
@@ -492,11 +510,12 @@ func (im *importer) choose(ctx context.Context, all []github.Artifact) ([]github
 	if err := github.Each(ctx, len(names), func(ctx context.Context, i int) error {
 		kind := kinds[names[i]]
 		for _, a := range kind[:min(looks, len(kind))] {
-			found, sure, err := im.hasReports(ctx, a)
+			found, err := im.hasReports(ctx, a)
 			if err != nil {
 				return err
 			}
-			if has[i] = found; sure {
+			if found {
+				has[i] = true
 				break
 			}
 		}
@@ -531,16 +550,15 @@ func (im *importer) choose(ctx context.Context, all []github.Artifact) ([]github
 	}, nil
 }
 
-// hasReports looks for a JUnit report in an artifact. It is sure when there is
-// any XML file.
-func (im *importer) hasReports(ctx context.Context, a github.Artifact) (found, sure bool, err error) {
+// hasReports looks for a JUnit report in an artifact.
+func (im *importer) hasReports(ctx context.Context, a github.Artifact) (bool, error) {
 	files, err := im.gh.XMLFiles(ctx, a)
 	if err != nil {
 		if ctx.Err() != nil || fatal(err) {
-			return false, false, err
+			return false, err
 		}
 		im.log.Warn("could not look into an artifact", "err", err)
-		return false, false, nil
+		return false, nil
 	}
 	for _, f := range files[:min(5, len(files))] {
 		r, err := f.Open()
@@ -550,10 +568,10 @@ func (im *importer) hasReports(ctx context.Context, a github.Artifact) (found, s
 		ok := junit.IsReport(r)
 		r.Close()
 		if ok {
-			return true, true, nil
+			return true, nil
 		}
 	}
-	return false, len(files) > 0, nil
+	return false, nil
 }
 
 // fatal reports whether an error of GitHub will come back for every artifact.
@@ -586,12 +604,38 @@ func cleanName(name string, run github.Run) string {
 	if out == name {
 		return name
 	}
-	for _, sep := range []string{"-", "_", ".", " "} {
-		for strings.Contains(out, sep+sep) {
-			out = strings.ReplaceAll(out, sep+sep, sep)
+	return tidyName(out)
+}
+
+// tidyName removes separators that have nothing between them any more.
+func tidyName(s string) string {
+	for _, sep := range []string{"-", "_", ".", " ", "/"} {
+		for strings.Contains(s, sep+sep) {
+			s = strings.ReplaceAll(s, sep+sep, sep)
 		}
 	}
-	return strings.Trim(out, "-_. ")
+	return strings.Trim(s, "-_. /")
+}
+
+var (
+	// retried is the part of a name that marks another attempt.
+	retried = regexp.MustCompile(`(?i)(^|[^a-z0-9])(?:retry|retries|reruns?|attempt|try)[-_. ]?[0-9]*($|[^a-z0-9])`)
+	// stamp is a date or a UUID.
+	stamp = regexp.MustCompile(`(?i)[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9]{8}T[0-9]+Z?`)
+	// serial is a number or a hash that is probably different in each run.
+	serial = regexp.MustCompile(`(?i)^(?:[0-9]{5,}|[0-9a-f]*[0-9][0-9a-f]*)$`)
+)
+
+// stableName returns what of a file name can tell jobs apart: not the attempt,
+// and not what differs in every run.
+func stableName(s string) string {
+	s = stamp.ReplaceAllString(retried.ReplaceAllString(s, "$1$2"), "")
+	return tidyName(nameParts.ReplaceAllStringFunc(s, func(p string) string {
+		if len(p) >= 5 && serial.MatchString(p) && (len(p) >= 7 || strings.Trim(p, "0123456789") == "") {
+			return ""
+		}
+		return p
+	}))
 }
 
 // kindNames lists some names of artifacts for a message.
@@ -1044,7 +1088,8 @@ type reportFile struct {
 // same test, the artifact can hold the results of several jobs, for example of
 // all systems. As one upload, a test that fails on one of them would look
 // flaky. So each directory becomes a variant, and within one each file that
-// shares a test with another.
+// shares a test with another. Names that only tell attempts apart do not count:
+// that a test failed first and passed then is what the import looks for.
 func separate(files []reportFile) []importedReport {
 	type test struct{ key, variant string }
 	type place struct{ dir, key, variant string }
@@ -1065,15 +1110,21 @@ func separate(files []reportFile) []importedReport {
 			}
 		}
 	}
+	names := map[string][]string{} // of the files that share tests, by directory
+	for i, f := range files {
+		if n := stableName(f.name); shared[i] && n != "" && !slices.Contains(names[f.dir], n) {
+			names[f.dir] = append(names[f.dir], n)
+		}
+	}
 	byVariant := map[string]*importedReport{}
 	var order []string
 	for i, f := range files {
 		v := ""
 		if several && f.dir != "." {
-			v = f.dir
+			v = stableName(f.dir)
 		}
-		if shared[i] {
-			v = store.JoinVariant(v, f.name)
+		if shared[i] && len(names[f.dir]) > 1 {
+			v = store.JoinVariant(v, cmp.Or(stableName(f.name), f.name))
 		}
 		r := byVariant[v]
 		if r == nil {

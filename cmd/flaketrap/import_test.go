@@ -184,7 +184,8 @@ func (g *fakeGitHub) addArtifact(run int64, name string, files map[string]string
 	g.zips[id] = buf.Bytes()
 	g.artifacts = slices.Insert(g.artifacts, 0, map[string]any{
 		"id": id, "name": name, "size_in_bytes": buf.Len(), "expired": false, "created_at": at.Add(5 * time.Minute).Format(time.RFC3339),
-		"workflow_run": map[string]any{"id": run, "head_sha": last["head_sha"]},
+		"workflow_run": map[string]any{"id": run, "head_sha": last["head_sha"], "repository_id": 1,
+			"head_repository_id": map[bool]int{true: 1, false: 2}[last["head_repository"].(map[string]any)["full_name"] == "acme/api"]},
 	})
 	return id
 }
@@ -248,8 +249,8 @@ func TestImportGitHubFindsFlakyTest(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stderr, "Found 6 workflow runs with reports, 8 artifacts") || strings.Contains(r.stderr, "variant") {
 		t.Fatalf("dry run: %+v", r)
 	}
-	if n := len(g.downloaded()); n != 2 {
-		t.Errorf("looked into %d artifacts, want one of each kind", n)
+	if n := len(g.downloaded()); n != 1+looks {
+		t.Errorf("looked into %d artifacts, want one with reports and %d of the kind without", n, looks)
 	}
 
 	r = g.run(t, db)
@@ -272,7 +273,7 @@ func TestImportGitHubFindsFlakyTest(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stderr, "Nothing new to import") || !strings.Contains(r.stdout, "TestLock") {
 		t.Errorf("second import: %+v", r)
 	}
-	if d := g.downloaded(); len(d) > 2 || len(storedRuns(t, db)) != 8 {
+	if d := g.downloaded(); len(d) > 1+looks || len(storedRuns(t, db)) != 8 {
 		t.Errorf("the second import loaded %v again", d)
 	}
 }
@@ -640,6 +641,78 @@ func TestSeparate(t *testing.T) {
 	})
 	if len(inOne) != 3 || inOne[0].variant != "py39" || inOne[1].variant != "py313" || inOne[2].variant != "" || len(inOne[2].files) != 2 {
 		t.Errorf("jobs in one directory were mixed: %+v", inOne)
+	}
+}
+
+func TestStableName(t *testing.T) {
+	for name, want := range map[string]string{
+		"py39": "py39", "windows-2022": "windows-2022", "shard-2": "shard-2", "retry": "", "junit_retry_1": "junit",
+		"junit-attempt-2": "junit", "rerun1.unit": "unit", "entry": "entry", "country-1": "country-1",
+		"results-9f8a7b6c5d": "results", "deadbeef": "deadbeef", "junit-20593748213": "junit",
+		"py39-2026-12-31": "py39", "py39-20261231T101500Z": "py39",
+		"a-4e1f22ab-0c9d-4e11-9a77-0123456789ab": "a", "linux/attempt-1": "linux", "attempt-1/linux": "linux",
+	} {
+		if got := stableName(name); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+// A test that failed and then passed is what the import looks for, however the
+// files of the attempts are called.
+func TestImportGitHubFindsRetriesInFiles(t *testing.T) {
+	for name, files := range map[string]func(run int) [2]string{
+		"retry":  func(int) [2]string { return [2]string{"first.xml", "retry.xml"} },
+		"number": func(int) [2]string { return [2]string{"junit-attempt-1.xml", "junit-attempt-2.xml"} },
+		"dir":    func(int) [2]string { return [2]string{"attempt-1/r.xml", "attempt-2/r.xml"} },
+		"hash": func(n int) [2]string {
+			return [2]string{fmt.Sprintf("r-%x.xml", 0xabc12345+n), fmt.Sprintf("r-%x.xml", 0xdef12345+n)}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newFakeGitHub(t)
+			for i := range 6 {
+				id := int64(1 + i)
+				g.addRun(id, attempt{at: importNow.Add(-time.Duration(6-i) * 24 * time.Hour), sha: sha(i)})
+				f := files(i)
+				reports := map[string]string{f[0]: suiteXML(i%2 == 0)}
+				if i%2 == 0 {
+					reports[f[1]] = suiteXML(false)
+				}
+				g.addArtifact(id, "junit", reports)
+			}
+			r := g.run(t, filepath.Join(t.TempDir(), "f.db"))
+			if r.code != 0 || !strings.Contains(r.stdout, "store::TestLock") || !strings.Contains(r.stdout, "FLAKY") {
+				t.Errorf("%+v", r)
+			}
+		})
+	}
+}
+
+// Whoever opens a pull request must not decide what is imported.
+func TestImportGitHubForksHideNothing(t *testing.T) {
+	g := newFakeGitHub(t)
+	for i := range 3 {
+		id := int64(1 + i)
+		g.addRun(id, attempt{at: importNow.Add(-time.Duration(9-i) * time.Hour), sha: sha(i)})
+		g.addArtifact(id, "junit", lockReport(false))
+	}
+	for i := range 4 {
+		id := int64(10 + i)
+		g.addRun(id, attempt{at: importNow.Add(-time.Duration(4-i) * time.Hour), sha: sha(10 + i), event: "pull_request", headRepo: "eve/api"})
+		g.addArtifact(id, []string{"junit", "junit", "junit", "junit-x"}[i], map[string]string{"r.xml": []string{"<x/>", "<x/>", "<x/>", suiteXML(true)}[i]})
+	}
+	db := filepath.Join(t.TempDir(), "f.db")
+	r := g.run(t, db)
+	if r.code != 0 || !strings.Contains(r.stderr, "Left out 4 workflow runs of forks") || strings.Contains(r.stderr, "variant") || len(storedRuns(t, db)) != 3 {
+		t.Errorf("%d stored: %+v", len(storedRuns(t, db)), r)
+	}
+
+	only := newFakeGitHub(t)
+	only.addRun(1, attempt{at: importNow.Add(-time.Hour), sha: sha(1), event: "pull_request", headRepo: "eve/api"})
+	only.addArtifact(1, "junit", lockReport(true))
+	if r := only.run(t, filepath.Join(t.TempDir(), "f.db")); r.code != 0 || !strings.Contains(r.stderr, "Left out 1 workflow run of forks") {
+		t.Errorf("only forks: %+v", r)
 	}
 }
 

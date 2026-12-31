@@ -94,6 +94,6 @@ See [how to write JUnit XML](/flaketrap/runners/other/) with your runner. GitHub
 A test is flaky when it fails and passes on the same code. The import is careful about what "the same code" is:
 
 - **A workflow run that somebody ran again** is the best evidence. The reports of all its attempts are imported.
-- **Systems and versions stay apart.** Each name of an artifact is a variant of its own, so a test that fails only on Windows is not flaky. If one artifact holds the reports of several jobs, their directories are the variants.
+- **Systems and versions stay apart.** Each name of an artifact is a variant of its own, so a test that fails only on Windows is not flaky. If one artifact holds the reports of several jobs, their directories are the variants, or the names of the files. Names that only count attempts, such as `retry.xml`, are not: a test that failed first and then passed is what the import looks for.
 - **Each run of a pull request counts for itself.** It tests a merge with the target branch, and GitHub does not say with which state of it.
 - **Left out** are runs that are not finished, runs that another workflow started, because they can hold the results of any code, and runs that flaketrap already got from the action.
