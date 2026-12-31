@@ -201,10 +201,6 @@ func storableText(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
 }
 
-// maxIdleLog is the size in bytes that the write-ahead log shrinks to when
-// SQLite starts it again.
-const maxIdleLog = 16 << 20
-
 func openSQLite(path string) (*sql.DB, error) {
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)")
@@ -214,6 +210,8 @@ func openSQLite(path string) (*sql.DB, error) {
 	// The write-ahead log grows while something reads for a long time, and
 	// SQLite keeps the file at its largest size unless told otherwise.
 	q.Add("_pragma", fmt.Sprintf("journal_size_limit(%d)", maxIdleLog))
+	// Otherwise SQLite tidies the log at the end of almost every upload.
+	q.Add("_pragma", fmt.Sprintf("wal_autocheckpoint(%d)", autoCheckpoint))
 	// A deferred transaction that reads before it writes gets SQLITE_BUSY
 	// at once when another writer holds the lock, without waiting for
 	// busy_timeout. Taking the write lock up front makes it wait.

@@ -44,6 +44,10 @@ type Store struct {
 	locks  [lockCount]chan struct{} // SQLite only
 	// conn is the connection that holds the lock of WithLock; writes use it.
 	conn *sql.Conn
+
+	wrote    chan struct{} // tells tidyLog about a write; SQLite only
+	stopTidy context.CancelFunc
+	tidied   chan struct{} // closed when tidyLog has ended
 }
 
 // Open opens the database and applies migrations. db is the path of a
@@ -73,11 +77,27 @@ func Open(ctx context.Context, db string) (*Store, error) {
 		conn.Close()
 		return nil, err
 	}
+	if !s.db.postgres {
+		var ctx context.Context
+		ctx, s.stopTidy = context.WithCancel(context.Background())
+		s.wrote = make(chan struct{}, 1)
+		s.tidied = make(chan struct{})
+		go func() {
+			defer close(s.tidied)
+			s.tidyLog(ctx)
+		}()
+	}
 	return s, nil
 }
 
 // Close releases the database.
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	if s.stopTidy != nil {
+		s.stopTidy()
+		<-s.tidied
+	}
+	return s.db.Close()
+}
 
 // Migrate applies pending migrations in file-name order.
 func (s *Store) Migrate(ctx context.Context) error {
@@ -154,8 +174,13 @@ func (s *Store) lockWriter(ctx context.Context) error {
 }
 
 func (s *Store) unlockWriter() {
-	if !s.db.postgres {
-		<-s.writer
+	if s.db.postgres {
+		return
+	}
+	<-s.writer
+	select {
+	case s.wrote <- struct{}{}:
+	default: // tidyLog has not looked yet, or does not run
 	}
 }
 
