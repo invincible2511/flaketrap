@@ -32,7 +32,7 @@ flaketrap import github
 **If not,** run your tests through flaketrap. For Go:
 
 ```sh
-flaketrap run -suite api -junit 'reports/*.xml' -ingest -- \
+flaketrap run -suite api -repo acme/api -junit 'reports/*.xml' -ingest -- \
   go run gotest.tools/gotestsum@v1.13.0 --junitfile reports/unit.xml ./...
 ```
 
