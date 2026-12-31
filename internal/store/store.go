@@ -3,6 +3,7 @@
 package store
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -673,62 +674,48 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 	if err != nil {
 		return 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT test_id, variant, run_id, attempts, failed_attempts FROM results
-		WHERE run_id >= ?`+subset+` ORDER BY test_id, variant`, append([]any{first}, subArgs...)...)
-	if err != nil {
-		return 0, fmt.Errorf("store: rescore query: %w", err)
-	}
-	defer rows.Close()
-
 	next := map[statusKey]score.Status{}
 	flakes := map[statusKey]map[string]int{}
 	broken := map[statusKey]map[string]bool{}
-	var (
-		cur  statusKey
-		obs  []score.Observation
-		have bool
-	)
-	flush := func() {
-		if !have {
-			return
-		}
+	var obs []score.Observation
+	// Most tests of a suite have the same runs and never fail, so they have the
+	// same status, except for what depends on the one before.
+	passing := map[string]score.Status{}
+	err = s.histories(ctx, first, subset, subArgs, func(k statusKey, history []byte) error {
 		var p *score.Status
-		if st, ok := prev[cur]; ok {
+		if st, ok := prev[k]; ok {
 			p = &st
 		}
-		next[cur] = score.Evaluate(obs, p, now, cfg)
-		if f := score.Flakes(obs, next[cur], now, cfg); len(f) > 0 {
-			flakes[cur] = f
+		if st, ok := passing[string(history)]; ok && (p == nil || p.State != score.Flaky) {
+			next[k] = st.Following(p, now)
+			return nil
 		}
-		if b := score.BrokenBefore(obs, next[cur], now, cfg); len(b) > 0 {
-			broken[cur] = b
+		var failed bool
+		var err error
+		if obs, failed, err = readHistory(obs[:0], history, runs); err != nil || len(obs) == 0 {
+			return err
 		}
-		obs = obs[:0]
+		next[k] = score.Evaluate(obs, p, now, cfg)
+		if !failed {
+			if p == nil || p.State != score.Flaky {
+				if len(passing) == maxPassing {
+					clear(passing)
+				}
+				passing[string(history)] = next[k]
+			}
+			return nil
+		}
+		if f := score.Flakes(obs, next[k], now, cfg); len(f) > 0 {
+			flakes[k] = f
+		}
+		if b := score.BrokenBefore(obs, next[k], now, cfg); len(b) > 0 {
+			broken[k] = b
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
-	for rows.Next() {
-		var (
-			k                statusKey
-			run              int64
-			attempts, failed int
-		)
-		if err := rows.Scan(&k.testID, &k.variant, &run, &attempts, &failed); err != nil {
-			return 0, fmt.Errorf("store: rescore scan: %w", err)
-		}
-		o, ok := runs[run]
-		if !ok {
-			continue
-		}
-		if !have || k != cur {
-			flush()
-			cur, have = k, true
-		}
-		o.Attempts, o.FailedAttempts = attempts, failed
-		obs = append(obs, o)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("store: rescore rows: %w", err)
-	}
-	flush()
 	for k, p := range prev {
 		if _, ok := next[k]; !ok {
 			next[k] = score.Evaluate(nil, &p, now, cfg)
@@ -746,6 +733,99 @@ func (s *Store) rescore(ctx context.Context, now time.Time, cfg score.Config, pr
 	return len(next), nil
 }
 
+// maxPassing bounds how many different histories rescore remembers. Tests are
+// read in the order in which they were first seen, so those of one suite and
+// its variants mostly follow each other.
+const maxPassing = 16
+
+// histories calls fn with the results of each test and variant from the run
+// first on: the run IDs separated by commas, each with "/attempts/failed"
+// unless it is one attempt that passed. history is valid until fn returns.
+func (s *Store) histories(ctx context.Context, first int64, subset string, subArgs []any, fn func(k statusKey, history []byte) error) error {
+	query := `SELECT test_id, variant, run_id, attempts, failed_attempts FROM results
+		WHERE run_id >= ?` + subset + ` ORDER BY test_id, variant, run_id`
+	if !s.db.postgres {
+		// Each row that leaves SQLite costs more than reading it, and there are
+		// millions.
+		query = `SELECT test_id, variant, group_concat(CASE WHEN attempts = 1 AND failed_attempts = 0 THEN run_id
+				ELSE run_id || '/' || attempts || '/' || failed_attempts END)
+			FROM results WHERE run_id >= ?` + subset + ` GROUP BY test_id, variant`
+	}
+	rows, err := s.db.QueryContext(ctx, query, append([]any{first}, subArgs...)...)
+	if err != nil {
+		return fmt.Errorf("store: rescore query: %w", err)
+	}
+	defer rows.Close()
+	var (
+		cur     statusKey
+		history []byte
+	)
+	for rows.Next() {
+		var k statusKey
+		if !s.db.postgres {
+			var text sql.RawBytes
+			if err := rows.Scan(&k.testID, &k.variant, &text); err != nil {
+				return fmt.Errorf("store: rescore scan: %w", err)
+			}
+			if err := fn(k, text); err != nil {
+				return err
+			}
+			continue
+		}
+		var run, attempts, failed int64
+		if err := rows.Scan(&k.testID, &k.variant, &run, &attempts, &failed); err != nil {
+			return fmt.Errorf("store: rescore scan: %w", err)
+		}
+		if len(history) > 0 && k != cur {
+			if err := fn(cur, history); err != nil {
+				return err
+			}
+			history = history[:0]
+		}
+		if cur = k; len(history) > 0 {
+			history = append(history, ',')
+		}
+		history = strconv.AppendInt(history, run, 10)
+		if attempts != 1 || failed != 0 {
+			history = strconv.AppendInt(append(history, '/'), attempts, 10)
+			history = strconv.AppendInt(append(history, '/'), failed, 10)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: rescore rows: %w", err)
+	}
+	if len(history) > 0 {
+		return fn(cur, history)
+	}
+	return nil
+}
+
+// readHistory appends what histories found to obs, without runs that are not
+// in runs, and reports whether an attempt failed.
+func readHistory(obs []score.Observation, history []byte, runs map[int64]score.Observation) ([]score.Observation, bool, error) {
+	anyFailed := false
+	for entry := range bytes.SplitSeq(history, []byte{','}) {
+		id, counts, more := bytes.Cut(entry, []byte{'/'})
+		run, err := strconv.ParseInt(string(id), 10, 64)
+		attempts, failed := 1, 0
+		if more && err == nil {
+			a, f, _ := bytes.Cut(counts, []byte{'/'})
+			if attempts, err = strconv.Atoi(string(a)); err == nil {
+				failed, err = strconv.Atoi(string(f))
+			}
+		}
+		if err != nil {
+			return nil, false, fmt.Errorf("store: read history: %w", err)
+		}
+		if o, ok := runs[run]; ok {
+			o.Attempts, o.FailedAttempts = attempts, failed
+			obs = append(obs, o)
+			anyFailed = anyFailed || failed > 0
+		}
+	}
+	return obs, anyFailed, nil
+}
+
 // testsToScore lists the tests in the given runs, except those that are
 // HEALTHY and have no failure.
 func (s *Store) testsToScore(ctx context.Context, runIDs []int64) ([]int64, error) {
@@ -753,9 +833,11 @@ func (s *Store) testsToScore(ctx context.Context, runIDs []int64) ([]int64, erro
 		return nil, nil
 	}
 	in, args := anyOf(s.db.postgres, runIDs)
+	// The tests that ever failed are listed once. Looking for a failure of each
+	// result makes SQLite read the history of its test again and again.
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT r.test_id FROM results r WHERE r.run_id `+in+` AND (
-		NOT EXISTS (SELECT 1 FROM test_status h WHERE h.test_id = r.test_id AND h.variant = r.variant AND h.state = 'HEALTHY')
-		OR EXISTS (SELECT 1 FROM results f WHERE f.test_id = r.test_id AND f.failed_attempts > 0))`, args...)
+		r.test_id IN (SELECT test_id FROM failures)
+		OR NOT EXISTS (SELECT 1 FROM test_status h WHERE h.test_id = r.test_id AND h.variant = r.variant AND h.state = 'HEALTHY'))`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: tests to score: %w", err)
 	}

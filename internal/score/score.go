@@ -316,6 +316,13 @@ func Evaluate(obs []Observation, prev *Status, now time.Time, cfg Config) Status
 		st.State = Healthy
 	}
 
+	return st.Following(prev, now)
+}
+
+// Following returns st as evaluated now, after prev: Since is when the state
+// began. For runs that all passed, this is all that prev changes, unless it is
+// FLAKY.
+func (st Status) Following(prev *Status, now time.Time) Status {
 	st.Since = now
 	if prev != nil && prev.State == st.State && !prev.Since.IsZero() {
 		st.Since = prev.Since
