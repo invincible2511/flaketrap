@@ -14,7 +14,7 @@ const gotestsum = "go run gotest.tools/gotestsum@v1.13.0 --junitfile reports/uni
 func TestForCommand(t *testing.T) {
 	scripts := map[string]string{
 		"test": "npm run test:unit", "test:unit": "jest", "e2e": "playwright test", "both": "eslint . && jest",
-		"lint": "eslint .", "ci": "vitest run", "loop": "npm run loop", "env": "CI=1 vitest run",
+		"lint": "eslint .", "ci": "vitest run", "loop": "npm run loop", "env": "CI=1 vitest run", "hooked": "jest", "posthooked": "echo",
 	}
 	const (
 		jest   = " --reporters=default --reporters=jest-junit"
@@ -61,6 +61,11 @@ func TestForCommand(t *testing.T) {
 		"npx cypress run --browser chrome":    "cypress: npx cypress run --browser chrome",
 		"bundle exec rspec":                   "rspec: bundle exec rspec --format progress --format RspecJunitFormatter --out reports/unit.xml",
 		"mvn -B verify":                       "surefire: mvn -B verify",
+		"mvn -B verify | tee build.log":       "surefire: mvn -B verify | tee build.log",
+		"npm run hooked":                      "jest: ",
+		"npx playwright test ${{ a || b }}":   "playwright: npx playwright test ${{ a || b }}",
+		"npx playwright test; echo":           "playwright: ",
+		"pytest --junitxml=a.xml && echo":     "pytest: ",
 		"mvn -B package -DskipTests":          "",
 		"./gradlew :api:test --continue":      "gradle: ./gradlew :api:test --continue",
 		"./gradlew build -x test":             "",
@@ -178,10 +183,20 @@ func TestWorkflowLeavesSteps(t *testing.T) {
 		{"PowerShell", job("    runs-on: windows-latest\n", "      - run: |\n          $env:A = 1\n          pytest\n"), "PowerShell"},
 		{"PowerShell in a matrix", job("    strategy: {matrix: {os: [ubuntu-latest, windows-latest]}}\n    runs-on: ${{ matrix.os }}\n", "      - run: dotnet test\n"), "PowerShell"},
 		{"container", job(linux+"    container: golang:1.26\n", "      - run: go test ./...\n"), "container"},
-		{"outputs", job(linux, "      - id: t\n        run: |\n          go test ./...\n          echo a=b >> $GITHUB_OUTPUT\n"), "outputs"},
+		{"outputs", job(linux, "      - id: t\n        run: |\n          echo a=b >> $GITHUB_OUTPUT\n          go test ./...\n"), "outputs"},
 		{"braces", job(linux, "      - {run: pytest}\n"), "braces"},
 		{"comment", job(linux, "      - run: pytest # all\n"), "cannot change"},
 		{"two lines", job(linux, "      - run: pytest\n          -q\n"), "cannot change"},
+		{"report option and pipe", job(linux, "      - run: pytest --junitxml=r.xml; coverage report\n"), partOfMore},
+		{"no option needed, and pipe", job(linux, "      - run: npx playwright test | tee out\n        shell: bash\n"), partOfMore},
+		{"command after the tests", job(linux, "      - run: |\n          pytest\n\n          ./integration.sh\n"), "commands follow the tests"},
+		{"loop", job(linux, "      - run: |\n          for d in a b; do\n            pytest $d\n          done\n"), "commands follow the tests"},
+		{"heredoc", job(linux, "      - run: |\n          cat >run.sh <<X\n          pytest\n          X\n"), "commands follow the tests"},
+		{"token", job(linux, "      - run: go test ./...\n        env:\n          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"), "GitHub token"},
+		{"token of the job", job(linux+"    env: {GH_TOKEN: x}\n", "      - run: go test ./...\n"), "GitHub token"},
+		{"computed matrix", job(linux+"    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n", "      - run: pytest\n"), "its matrix"},
+		{"computed axis", job(linux+"    strategy:\n      matrix:\n        os: ${{ fromJSON(needs.a.outputs.m) }}\n", "      - run: pytest\n"), "its matrix"},
+		{"Maven in a loop", job(linux, "      - run: |\n          for d in a b; do\n            mvn -f $d test\n          done\n"), "in a loop"},
 		{"shell first", job(linux, "      - shell: bash\n        run: pytest\n"), "cannot change"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,6 +212,82 @@ func TestWorkflowLeavesSteps(t *testing.T) {
 	got, _ := change(t, job("    runs-on: windows-latest\n", "      - run: go test ./...\n"))
 	if !strings.Contains(got, "command: go run") {
 		t.Errorf("a plain command on Windows was not changed:\n%s", got)
+	}
+}
+
+// These steps do more than run tests, so nothing about them may change.
+func TestWorkflowUploadsAfterBuildTools(t *testing.T) {
+	const src = `jobs:
+  build:
+    runs-on: windows-latest
+    env: {GITHUB_TOKEN: x}
+    steps:
+      # Builds all.
+      - name: Build
+        run: mvn -B verify ${{ matrix.args || '' }} | tee build.log
+        working-directory: app
+
+      # Then this.
+      - run: echo done
+  last:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          ./gradlew check
+          ./gradlew --stop
+`
+	const with = `        if: ${{ !cancelled() && github.event.pull_request.head.repo.fork != true }}
+        continue-on-error: true
+        with:
+          suite: ci-NAME
+          junit: 'GLOB'
+          server-url: https://flaketrap.acme.dev
+          token: ${{ secrets.FLAKETRAP_TOKEN }}
+`
+	upload := func(name, dir, glob string) string {
+		return "      - uses: invincible2511/flaketrap@v1.2.3\n" +
+			strings.NewReplacer("NAME\n", name+"\n"+dir, "GLOB", glob).Replace(with)
+	}
+	want := strings.Replace(src, "        working-directory: app\n", "        working-directory: app\n"+
+		upload("build", "          working-directory: app\n", "**/target/surefire-reports/TEST-*.xml"), 1) +
+		upload("last", "", "**/build/test-results/**/TEST-*.xml")
+	got, steps := change(t, src)
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if len(steps) != 2 || !steps[0].Upload || steps[0].Reason+steps[1].Reason != "" {
+		t.Errorf("steps %+v", steps)
+	}
+	crlf, _ := change(t, strings.ReplaceAll(src, "\n", "\r\n"))
+	if crlf != strings.ReplaceAll(want, "\n", "\r\n") {
+		t.Errorf("with the line endings of Windows:\n%q", crlf)
+	}
+	out, steps, _, err := Workflow([]byte(src), Options{Name: "ci", Version: "1.2.3"})
+	if err != nil || string(out) != src || !strings.Contains(steps[0].Reason, "-server") {
+		t.Errorf("without a server: %+v, %v", steps, err)
+	}
+}
+
+func TestVariants(t *testing.T) {
+	for matrix, want := range map[string]string{
+		"{os: [a, b], go: ['1', '2']}":                             "${{ matrix.os }}-${{ matrix.go }}",
+		"{os: [a, b], exclude: [{os: a}]}":                         "${{ matrix.os }}",
+		"{include: [{os: a, py: '3.9'}, {os: a, py: '3.13'}]}":     "${{ matrix.os }}-${{ matrix.py }}",
+		"{os: [a], include: [{os: mac, db: x}, {os: mac, db: y}]}": "${{ matrix.os }}-${{ matrix.db }}",
+		"{cfg: [{name: a, n: 1}, {name: b}]}":                      "${{ matrix.cfg.name }}-${{ matrix.cfg.n }}",
+		"{cfg: [{a: {b: c}}]}":                                     "-",
+		"{cfg: [[a, b]]}":                                          "-",
+		"{include: '${{ fromJSON(x) }}', os: [a]}":                 "-",
+		"{'a b': [c]}":                                             "-",
+	} {
+		got, steps := change(t, "jobs:\n  a:\n    strategy:\n      matrix: "+matrix+"\n    steps:\n      - run: pytest\n")
+		if want == "-" {
+			if !strings.Contains(steps[0].Reason, "its matrix") {
+				t.Errorf("%s: %+v", matrix, steps)
+			}
+		} else if !strings.Contains(got, "variant: "+want+"\n") {
+			t.Errorf("%s:\n%s", matrix, got)
+		}
 	}
 }
 

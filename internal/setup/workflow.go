@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -106,23 +107,50 @@ func Workflow(src []byte, opt Options) (out []byte, steps []Step, used bool, err
 		shell := setting(root, job, step, "shell")
 		run := text(step, "run")
 		windows := onWindows(job)
+		legs, named := variant(job)
 		switch {
 		case s.Reason != "":
+		case value(job, "container") != nil:
+			s.Reason = "the job runs in a container, and the action needs bash, curl and gh there"
+		case !named:
+			s.Reason = "its matrix has values that this command cannot name, and the results of the legs must stay apart"
+		case step.Style&yaml.FlowStyle != 0:
+			s.Reason = "it is written in one line with braces"
+		case s.Upload && opt.Server == "":
+			s.Reason = "its reports can only go to a server; name one with -server"
+		case s.Upload:
 		case shell != "" && shell != "bash":
 			s.Reason = "it runs in the shell " + shell + ", and the action uses bash"
 		case windows && shell == "" && (strings.ContainsAny(strings.TrimSpace(run), "\n$`\\") || s.Runner == "dotnet"):
 			s.Reason = "it runs in PowerShell on Windows, and the action uses bash"
-		case value(job, "container") != nil:
-			s.Reason = "the job runs in a container, and the action needs bash, curl and gh there"
 		case text(step, "id") != "" && strings.Contains(run, "GITHUB_OUTPUT"):
 			s.Reason = "it sets outputs, which the action does not pass on"
-		case step.Style&yaml.FlowStyle != 0:
-			s.Reason = "it is written in one line with braces"
+		case hasToken(root, job, step):
+			s.Reason = "it gets a GitHub token in its environment, which the action keeps from tests"
 		}
 		if s.Reason != "" {
 			continue
 		}
-		in := inputs{Step: *s, opt: opt, variant: variant(job), dir: setting(root, job, step, "working-directory")}
+		in := inputs{Step: *s, opt: opt, variant: legs, dir: setting(root, job, step, "working-directory")}
+		if s.Upload {
+			at := after(step, lines)
+			in.indent = step.Column - 1
+			with := in.lines()
+			// step.Column is that of the first key, behind the dash.
+			dash := strings.LastIndexByte(lines[step.Line-1][:step.Column-1], '-')
+			if dash < 0 {
+				s.Reason = "it is written in a way that this command cannot change"
+				continue
+			}
+			with[0] = lines[step.Line-1][:step.Column-1] + with[0][in.indent:]
+			if strings.HasSuffix(lines[step.Line-1], "\r") {
+				for i := range with {
+					with[i] += "\r"
+				}
+			}
+			edits = append(edits, edit{at, at, with})
+			continue
+		}
 		if strings.Contains(s.Command, "\n") {
 			// GitHub ends a step at the first command that fails; the action
 			// leaves that to the command.
@@ -158,7 +186,7 @@ func Workflow(src []byte, opt Options) (out []byte, steps []Step, used bool, err
 			edits = append(edits, own...)
 		}
 	}
-	slices.SortFunc(edits, func(a, b edit) int { return b.from - a.from })
+	slices.SortStableFunc(edits, func(a, b edit) int { return b.from - a.from })
 	for _, e := range edits {
 		lines = slices.Replace(lines, e.from, e.to, e.with...)
 	}
@@ -249,6 +277,32 @@ func Commands(src []byte, scripts map[string]string) ([]Step, error) {
 	return steps, nil
 }
 
+// after returns the line behind a step, from 0.
+func after(step *yaml.Node, lines []string) int {
+	to := step.Line
+	for ; to < len(lines); to++ {
+		l := strings.TrimRight(lines[to], " \r")
+		if l != "" && len(l)-len(strings.TrimLeft(l, " ")) < step.Column-1 {
+			break
+		}
+	}
+	for to > step.Line && strings.TrimSpace(lines[to-1]) == "" {
+		to--
+	}
+	return to
+}
+
+// hasToken reports whether the environment of a step has a variable that
+// "flaketrap run" removes.
+func hasToken(nodes ...*yaml.Node) bool {
+	return slices.ContainsFunc(nodes, func(n *yaml.Node) bool {
+		vars := value(n, "env")
+		return text(vars, "GITHUB_TOKEN") != "" || text(vars, "GH_TOKEN") != ""
+	})
+}
+
+var loop = regexp.MustCompile(`^\s*(?:for|while|until)\b`)
+
 // testStep looks for the test command in a script.
 func testStep(run string, scripts map[string]string) (Step, bool) {
 	var (
@@ -262,6 +316,10 @@ func testStep(run string, scripts map[string]string) (Step, bool) {
 		}
 		p, ok := ForCommand(l, scripts)
 		if !ok {
+			if d := strings.TrimSpace(l); found == 1 && s.Reason == "" && !s.Upload && d != "" && !strings.HasPrefix(d, "#") {
+				// The script ends at a failure, also when it is muted.
+				s.Reason = "commands follow the tests, and a muted failure would skip them; give them a step of their own"
+			}
 			continue
 		}
 		if found++; found > 1 {
@@ -269,6 +327,14 @@ func testStep(run string, scripts map[string]string) (Step, bool) {
 			continue
 		}
 		s.Plan = p
+		if p.Upload {
+			// The working directory does not matter for the pattern.
+			s.Reason = ""
+			if slices.ContainsFunc(lines, loop.MatchString) {
+				s.Reason = "it runs the tests in a loop"
+			}
+			continue
+		}
 		switch {
 		case s.Reason != "":
 		case p.Command == "" || i > 0 && strings.HasSuffix(strings.TrimSpace(lines[i-1]), `\`):
@@ -285,7 +351,7 @@ func testStep(run string, scripts map[string]string) (Step, bool) {
 		}
 		return s, false
 	}
-	if s.Reason == "" {
+	if s.Reason == "" && !s.Upload {
 		s.Command = strings.Join(lines, "\n")
 	} else {
 		s.Command = strings.TrimRight(run, "\n")
@@ -302,7 +368,12 @@ type inputs struct {
 }
 
 func (in inputs) lines() []string {
-	out := []string{"uses: " + action + "@v" + in.opt.Version, "with:", "  suite: " + scalar(in.Suite)}
+	out := []string{"uses: " + action + "@v" + in.opt.Version}
+	if in.Upload {
+		// Forks have no token, and a server that is down must not fail the job.
+		out = append(out, "if: ${{ !cancelled() && github.event.pull_request.head.repo.fork != true }}", "continue-on-error: true")
+	}
+	out = append(out, "with:", "  suite: "+scalar(in.Suite))
 	if in.variant != "" {
 		out = append(out, "  variant: "+in.variant)
 	}
@@ -310,7 +381,8 @@ func (in inputs) lines() []string {
 		out = append(out, "  working-directory: "+scalar(in.dir))
 	}
 	out = append(out, "  junit: "+scalar(in.JUnit))
-	if c := strings.Split(in.Command, "\n"); len(c) > 1 {
+	if in.Upload {
+	} else if c := strings.Split(in.Command, "\n"); len(c) > 1 {
 		out = append(out, "  command: |")
 		for _, l := range c {
 			out = append(out, strings.TrimRight("    "+l, " "))
@@ -343,37 +415,67 @@ func scalar(s string) string {
 	return strings.TrimSuffix(string(b), "\n")
 }
 
-// variant names the legs of a matrix, so that each is scored on its own.
-func variant(job *yaml.Node) string {
+var plainKey = regexp.MustCompile(`^[A-Za-z_][\w-]*$`)
+
+// variant names the legs of a matrix, so that each is scored on its own: a test
+// that fails in one leg only would look flaky otherwise. It returns false if it
+// cannot tell all legs apart.
+func variant(job *yaml.Node) (name string, ok bool) {
 	matrix := value(value(job, "strategy"), "matrix")
-	if matrix == nil || matrix.Kind != yaml.MappingNode {
-		return ""
+	if matrix == nil {
+		return "", true
 	}
-	var axes []string
-	add := func(k string) {
-		if k = "${{ matrix." + k + " }}"; !slices.Contains(axes, k) {
-			axes = append(axes, k)
+	if matrix.Kind != yaml.MappingNode {
+		return "", false
+	}
+	var parts []string
+	// add names the values of a key, which are texts, or objects of texts.
+	var add func(key string, values []*yaml.Node, deep bool) bool
+	add = func(key string, values []*yaml.Node, deep bool) bool {
+		for _, v := range values {
+			switch {
+			case v.Kind == yaml.ScalarNode:
+				if p := "${{ matrix." + key + " }}"; !slices.Contains(parts, p) {
+					parts = append(parts, p)
+				}
+			case v.Kind == yaml.MappingNode && !deep:
+				for i := 0; i+1 < len(v.Content); i += 2 {
+					if k := v.Content[i].Value; !plainKey.MatchString(k) || !add(key+"."+k, v.Content[i+1:i+2], true) {
+						return false
+					}
+				}
+			default:
+				return false
+			}
 		}
+		return true
 	}
 	for i := 0; i+1 < len(matrix.Content); i += 2 {
 		k, v := matrix.Content[i].Value, matrix.Content[i+1]
-		if k == "include" || k == "exclude" {
+		if k == "exclude" {
 			continue
 		}
-		// An axis of objects has no text of its own.
-		if v.Kind == yaml.SequenceNode && len(v.Content) > 0 && v.Content[0].Kind != yaml.ScalarNode {
+		if v.Kind != yaml.SequenceNode {
+			return "", false
+		}
+		if k != "include" {
+			if !plainKey.MatchString(k) || !add(k, v.Content, false) {
+				return "", false
+			}
 			continue
 		}
-		add(k)
-	}
-	if include := value(matrix, "include"); len(axes) == 0 && include != nil && include.Kind == yaml.SequenceNode {
-		for _, leg := range include.Content {
-			if leg.Kind == yaml.MappingNode && len(leg.Content) > 1 && leg.Content[1].Kind == yaml.ScalarNode {
-				add(leg.Content[0].Value)
+		for _, leg := range v.Content {
+			if leg.Kind != yaml.MappingNode {
+				return "", false
+			}
+			for i := 0; i+1 < len(leg.Content); i += 2 {
+				if k := leg.Content[i].Value; !plainKey.MatchString(k) || !add(k, leg.Content[i+1:i+2], false) {
+					return "", false
+				}
 			}
 		}
 	}
-	return strings.Join(axes, "-")
+	return strings.Join(parts, "-"), true
 }
 
 // extent returns the lines of a key and its value in a step.
@@ -415,6 +517,7 @@ func onlySteps(before, after []byte) error {
 		y, _ := jb[id].(map[string]any)
 		sx, _ := x["steps"].([]any)
 		sy, _ := y["steps"].([]any)
+		sy = slices.DeleteFunc(sy, isUpload)
 		if len(sx) != len(sy) {
 			return bad
 		}
@@ -440,6 +543,14 @@ func onlySteps(before, after []byte) error {
 		return bad
 	}
 	return nil
+}
+
+// isUpload recognizes an added step. The action was not there before.
+func isUpload(step any) bool {
+	s, _ := step.(map[string]any)
+	uses, _ := s["uses"].(string)
+	with, _ := s["with"].(map[string]any)
+	return strings.HasPrefix(uses, action) && with != nil && with["command"] == nil
 }
 
 func keyNode(m *yaml.Node, key string) *yaml.Node {

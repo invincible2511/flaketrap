@@ -39,7 +39,9 @@ flaketrap init -server https://flaketrap.example.com
 
 Then it lists what is left for you, such as a package that Jest needs. Run it again with `-write` to change the file.
 
-It knows Go, pytest, Jest, Vitest, Playwright, Cypress, RSpec, .NET, Maven and Gradle, also behind a script in `package.json`. A step that it cannot change safely, for example one with a pipe, stays as it is and you see why. For those, and for `make test`, follow the next section.
+It knows Go, pytest, Jest, Vitest, Playwright, Cypress, RSpec and .NET, also behind a script in `package.json`. Maven and Gradle do more than run tests, so their step stays as it is, and another step after it [uploads the reports](#upload-reports-from-an-earlier-step).
+
+A step that it cannot change safely stays as it is and you see why, for example one with a pipe or with commands after the tests. For those, and for `make test`, follow the next section.
 
 ## Add the action yourself
 

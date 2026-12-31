@@ -22,6 +22,10 @@ type Plan struct {
 	Command string
 	// JUnit is the pattern of the reports.
 	JUnit string
+	// Upload is set for build tools that write reports anyway. Tests are only a
+	// part of what they do, and they stop when a test fails. So their step stays
+	// as it is, and another one after it uploads the reports.
+	Upload bool
 	// Todo is what a person has to do in the project first.
 	Todo string
 }
@@ -38,6 +42,7 @@ type rule struct {
 	change func(string) string
 	junit  string
 	todo   string
+	upload bool
 }
 
 const (
@@ -84,15 +89,15 @@ var rules = []rule{
 		todo:  ".NET needs the package JunitXml.TestLogger in the test projects: " + pages + "dotnet/"},
 	{runner: "surefire", match: regexp.MustCompile(`^(?:\./mvnw|mvn|mvnd)(?: \S+)* (?:test|package|verify|install|deploy)(?: |$)`),
 		not:   regexp.MustCompile(` -D(?:skipTests|maven\.test\.skip)(?:=true)?(?: |$)`),
-		junit: "**/target/surefire-reports/TEST-*.xml"},
+		junit: "**/target/surefire-reports/TEST-*.xml", upload: true},
 	{runner: "gradle", match: regexp.MustCompile(`^(?:\./gradlew|gradle)(?: \S+)* (?:\S+:)?(?:test|check|build)(?: |$)`),
 		not:   regexp.MustCompile(` (?:-x|--exclude-task) (?:\S+:)?(?:test|check)(?: |$)`),
-		junit: "**/build/test-results/**/TEST-*.xml"},
+		junit: "**/build/test-results/**/TEST-*.xml", upload: true},
 }
 
 // special are characters with a meaning to the shell that the rules do not
-// understand: after a pipe or a second command an added option would go to the
-// wrong program.
+// understand. After a pipe or a second command an added option would go to the
+// wrong program, and the exit status can be that of another one.
 const special = "|&;<>`\\#"
 
 var (
@@ -101,8 +106,9 @@ var (
 	env       = regexp.MustCompile(`^(?:[A-Za-z_]\w*=[\w./:=-]* +)+`)
 	separator = regexp.MustCompile(`[|&;]+`)
 	// maybe is a program that can start the tests, with any runner.
-	maybe = regexp.MustCompile(`^(?:uv run (?:\S+ )*)?(?:(?:make|just|task|rake|bundle exec rake|cargo|bazel|npm run|yarn|pnpm|bun|composer) (?:\S+ )*(?:\S*test|ci$|check$)|tox\b|nox\b|mocha\b|ctest\b|(?:bash |sh )?(?:\./)?(?:vendor/bin/phpunit|scripts?/\S*(?:test|ci\b|cibuild))|npm test)`)
-	info  = regexp.MustCompile(` --(?:help|version)(?: |$)`)
+	maybe      = regexp.MustCompile(`^(?:uv run (?:\S+ )*)?(?:(?:make|just|task|rake|bundle exec rake|cargo|bazel|npm run|yarn|pnpm|bun|composer) (?:\S+ )*(?:\S*test|ci$|check$)|tox\b|nox\b|mocha\b|ctest\b|(?:bash |sh )?(?:\./)?(?:vendor/bin/phpunit|scripts?/\S*(?:test|ci\b|cibuild))|npm test)`)
+	expression = regexp.MustCompile(`\$\{\{.*?\}\}`)
+	info       = regexp.MustCompile(` --(?:help|version)(?: |$)`)
 )
 
 // ForCommand returns how to run one line of a shell script, and whether it
@@ -118,17 +124,30 @@ func ForCommand(line string, scripts map[string]string) (p Plan, tests bool) {
 		return p, tests
 	}
 	if m := script.FindStringSubmatch(line); m != nil && scripts[m[3]] != "" && (m[2] == "" || m[3] == "test") {
-		return forScript(line, m[1]+m[2] != "", m[4], strings.TrimSpace(scripts[m[3]]), without(scripts, m[3]))
+		p, tests := forScript(line, m[1]+m[2] != "", m[4], strings.TrimSpace(scripts[m[3]]), without(scripts, m[3]))
+		if scripts["post"+m[3]] != "" {
+			// It would not run after a failure that is muted.
+			p.Command = ""
+		}
+		return p, tests
 	}
 	first := line
-	if i := strings.IndexAny(line, special); i >= 0 {
+	masked := expression.ReplaceAllStringFunc(line, func(e string) string { return strings.Repeat("x", len(e)) })
+	if i := strings.IndexAny(masked, special); i >= 0 {
 		first = strings.TrimSpace(line[:i])
 	}
 	for _, r := range rules {
 		if !r.match.MatchString(first) || info.MatchString(first) || r.not != nil && r.not.MatchString(first) {
 			continue
 		}
-		p := Plan{Runner: r.runner, Command: line, JUnit: r.junit, Todo: r.todo}
+		p := Plan{Runner: r.runner, Command: line, JUnit: r.junit, Todo: r.todo, Upload: r.upload}
+		if p.Upload {
+			return p, true
+		}
+		if first != line {
+			p.Command = ""
+			return p, true
+		}
 		if r.has != nil {
 			if m := r.has.FindStringSubmatch(first); m != nil {
 				p.JUnit = strings.Trim(m[1], `"'`)
@@ -140,8 +159,6 @@ func ForCommand(line string, scripts map[string]string) (p Plan, tests bool) {
 		}
 		switch {
 		case r.add == "" && r.change == nil || strings.Contains(first, "=jest-junit"):
-		case first != line:
-			p.Command = ""
 		case r.change != nil:
 			p.Command = r.change(line)
 		case strings.Contains(line, " -- "):
@@ -155,7 +172,9 @@ func ForCommand(line string, scripts map[string]string) (p Plan, tests bool) {
 	if first != line && first != "" {
 		for _, part := range separator.Split(line, -1)[1:] {
 			if p, ok := ForCommand(part, scripts); ok {
-				p.Command = ""
+				if !p.Upload {
+					p.Command = ""
+				}
 				return p, true
 			}
 		}
@@ -167,7 +186,7 @@ func ForCommand(line string, scripts map[string]string) (p Plan, tests bool) {
 // text inner.
 func forScript(line string, npm bool, args, inner string, scripts map[string]string) (Plan, bool) {
 	p, ok := ForCommand(inner, scripts)
-	if !ok || p.Command == "" {
+	if !ok || p.Command == "" || p.Upload {
 		return p, ok
 	}
 	added, ok := strings.CutPrefix(p.Command, inner)

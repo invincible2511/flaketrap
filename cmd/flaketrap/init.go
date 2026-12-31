@@ -37,7 +37,9 @@ change, until you add -write. Name workflow files, for example ci.yml, to
 leave the others alone.
 
 It knows Go, pytest, Jest, Vitest, Playwright, Cypress, RSpec, .NET, Maven and
-Gradle. A step that it cannot change safely stays as it is, and you see why.
+Gradle. The last two do more than run tests, so their step stays as it is, and
+another one after it uploads the reports. A step that it cannot change safely
+stays as it is, and you see why.
 For GitLab CI, CircleCI and Buildkite it shows the commands to use.`)
 	var (
 		srv   = flags.String("server", a.getenv("FLAKETRAP_SERVER"), "flaketrap server `URL` that the CI can reach (env FLAKETRAP_SERVER)")
@@ -184,7 +186,11 @@ func (in *initializer) workflows(only []string) error {
 			}
 			in.add(s)
 			in.comment = in.comment || !s.CanComment
-			in.say("  line %d, job %s: %s, suite %s", s.Line, s.Job, s.Runner, s.Suite)
+			after := ""
+			if s.Upload {
+				after = "; a step after it uploads the reports"
+			}
+			in.say("  line %d, job %s: %s, suite %s%s", s.Line, s.Job, s.Runner, s.Suite, after)
 		}
 		in.say("")
 		if !bytes.Equal(src, out) {
@@ -224,6 +230,10 @@ func (in *initializer) others() error {
 			suite := s.Runner
 			if slices.ContainsFunc(steps[:i], func(o setup.Step) bool { return o.Runner == s.Runner }) {
 				suite = fmt.Sprintf("%s-%d", suite, i+1)
+			}
+			if s.Upload {
+				in.say("  line %d: after it, also when it fails:\n    flaketrap ingest -suite %s '%s'", s.Line, suite, s.JUnit)
+				continue
 			}
 			in.say("  line %d:\n    flaketrap run -suite %s -junit '%s' -ingest -- %s", s.Line, suite, s.JUnit, s.Command)
 		}

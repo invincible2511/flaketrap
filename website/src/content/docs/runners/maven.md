@@ -13,6 +13,8 @@ flaketrap run -suite unit -junit 'target/surefire-reports/TEST-*.xml' -ingest --
 
 For a multi-module build use `-junit '**/target/surefire-reports/TEST-*.xml'`. For Failsafe integration tests run `mvn -B verify`, and use `target/failsafe-reports/TEST-*.xml` and another suite name.
 
+**Several modules, or `verify` and later phases:** Maven stops when a test fails, also when flaketrap then mutes the failure. The other modules, the packaging and the integration tests did not run, but the build is green. So [upload the reports after the build](/flaketrap/ci/github-actions/#upload-reports-from-an-earlier-step) instead, which is what `flaketrap init` sets up.
+
 ## Find flakes faster with reruns
 
 ```sh
