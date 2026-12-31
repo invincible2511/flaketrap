@@ -65,6 +65,20 @@ jobs:
           want="$(sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' action.yml)"
           test "$(docker run --rm "ghcr.io/invincible2511/flaketrap:$want" version)" = "flaketrap $want"
 
+  quickstart:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: follow the quick start with the download and the image
+        run: |
+          mkdir "$RUNNER_TEMP/bin"
+          curl -fsSL --retry 3 "$(grep -ohE 'https://[^ "]+_linux_amd64\.tar\.gz' website/src/content/docs/start/install.mdx | head -n 1)" | tar -xz -C "$RUNNER_TEMP/bin" flaketrap
+          PATH="$RUNNER_TEMP/bin:$PATH" scripts/quickstart.sh
+
   links:
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest

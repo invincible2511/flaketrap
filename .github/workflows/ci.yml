@@ -63,6 +63,22 @@ jobs:
           FLAKETRAP_TEST_POSTGRES: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
         run: go test -race ./internal/store ./internal/server ./cmd/flaketrap
 
+  quickstart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: follow the quick start with this version
+        run: |
+          version="$(sed -n '/^  version:/,/default:/s/.*default: "\(.*\)"/\1/p' action.yml)"
+          mkdir -p "$RUNNER_TEMP/image/linux/amd64" "$RUNNER_TEMP/bin"
+          CGO_ENABLED=0 go build -ldflags "-X main.version=$version" -o "$RUNNER_TEMP/bin/flaketrap" ./cmd/flaketrap
+          cp "$RUNNER_TEMP/bin/flaketrap" "$RUNNER_TEMP/image/linux/amd64/"
+          docker build -q --build-arg TARGETPLATFORM=linux/amd64 -f Dockerfile -t "ghcr.io/invincible2511/flaketrap:$version" "$RUNNER_TEMP/image"
+          PATH="$RUNNER_TEMP/bin:$PATH" scripts/quickstart.sh
+
   action:
     runs-on: ubuntu-latest
     permissions:
