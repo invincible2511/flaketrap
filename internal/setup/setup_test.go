@@ -3,6 +3,7 @@ package setup
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,6 +86,37 @@ func TestForCommand(t *testing.T) {
 	}
 }
 
+// A muted failure must not hide that other tests did not run.
+func TestForCommandThatStopsEarly(t *testing.T) {
+	scripts := map[string]string{"test": "jest --bail", "unit": "vitest run"}
+	for line, early := range map[string]bool{
+		"pytest -x":                                      true,
+		"pytest -xvs tests":                              true,
+		"pytest --maxfail=2":                             true,
+		"pytest --cov --cov-fail-under=80":               true,
+		"pytest --exitfirst | tee x":                     true,
+		"go test -failfast ./...":                        true,
+		"npx jest --bail=1":                              true,
+		"npm test":                                       true,
+		"npm run unit -- --bail 1":                       true,
+		"npx vitest run --coverage.thresholds.lines=80":  true,
+		"npx playwright test -x":                         true,
+		"npx playwright test --max-failures=3":           true,
+		"bundle exec rspec --fail-fast":                  true,
+		"dotnet test /p:Threshold=80":                    true,
+		"npx cypress run --auto-cancel-after-failures 1": true,
+		"pytest -v --cov tests/x":                        false,
+		"go test -x ./...":                               false,
+		"npm run unit":                                   false,
+		"mvn verify --fail-fast":                         false, // its step stays as it is
+	} {
+		p, ok := ForCommand(line, scripts)
+		if !ok || early != (p.Why != "") || early != (p.Command == "") {
+			t.Errorf("%s: %+v", line, p)
+		}
+	}
+}
+
 func change(t *testing.T, src string) (string, []Step) {
 	t.Helper()
 	out, steps, used, err := Workflow([]byte(src), Options{Name: "ci", Version: "1.2.3", Server: "https://flaketrap.acme.dev"})
@@ -135,7 +167,10 @@ func TestWorkflow(t *testing.T) {
           variant: ${{ matrix.go }}
           working-directory: api
           junit: reports/*.xml
-          command: `+gotestsum+` ./...
+          command: |
+            set -e
+            `+goInstall+`
+            "$RUNNER_TEMP/gotestsum" --junitfile reports/unit.xml -- ./...
           server-url: https://flaketrap.acme.dev
           token: ${{ secrets.FLAKETRAP_TOKEN }}
 `, `      - run: |
@@ -197,6 +232,12 @@ func TestWorkflowLeavesSteps(t *testing.T) {
 		{"computed matrix", job(linux+"    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n", "      - run: pytest\n"), "its matrix"},
 		{"computed axis", job(linux+"    strategy:\n      matrix:\n        os: ${{ fromJSON(needs.a.outputs.m) }}\n", "      - run: pytest\n"), "its matrix"},
 		{"Maven in a loop", job(linux, "      - run: |\n          for d in a b; do\n            mvn -f $d test\n          done\n"), "in a loop"},
+		{"stops early", job(linux, "      - run: |\n          pip install .\n          pytest -x\n"), "stops at the first failure"},
+		{"alias", "x: &e {GH_TOKEN: a}\n" + job(linux+"    env: *e\n", "      - run: pytest\n"), "anchors"},
+		{"merged alias", "x: &e {A: b}\n" + job(linux+"    env:\n      <<: *e\n", "      - run: pytest\n"), "anchors"},
+		{"steps for two jobs", "jobs:\n  a:\n" + linux + "    steps: &s\n      - run: pytest\n  b:\n    runs-on: windows-latest\n    steps: *s\n", "anchors"},
+		{"inputs of the caller", "on:\n  workflow_call:\n    inputs: {os: {type: string}}\njobs:\n  a:\n    runs-on: ${{ inputs.os }}\n    steps:\n      - run: pytest\n", "with inputs"},
+		{"inputs in another step", "on: [workflow_call]\njobs:\n  a:\n" + linux + "    steps:\n      - uses: actions/setup-python@v6\n        with: {python-version: '${{ inputs.py }}'}\n      - run: pytest\n", "with inputs"},
 		{"shell first", job(linux, "      - shell: bash\n        run: pytest\n"), "cannot change"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -210,7 +251,7 @@ func TestWorkflowLeavesSteps(t *testing.T) {
 		})
 	}
 	got, _ := change(t, job("    runs-on: windows-latest\n", "      - run: go test ./...\n"))
-	if !strings.Contains(got, "command: go run") {
+	if !strings.Contains(got, `"$RUNNER_TEMP/gotestsum" --junitfile`) {
 		t.Errorf("a plain command on Windows was not changed:\n%s", got)
 	}
 }
@@ -265,6 +306,38 @@ func TestWorkflowUploadsAfterBuildTools(t *testing.T) {
 	out, steps, _, err := Workflow([]byte(src), Options{Name: "ci", Version: "1.2.3"})
 	if err != nil || string(out) != src || !strings.Contains(steps[0].Reason, "-server") {
 		t.Errorf("without a server: %+v, %v", steps, err)
+	}
+}
+
+func TestWorkflowUploadsOncePerJob(t *testing.T) {
+	got, steps := change(t, `on:
+  workflow_dispatch:
+    inputs: {args: {type: string}}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: mvn -B test ${{ inputs.args }}
+      - run: mvn -B verify -Pit
+      - run: go test ./...
+      - run: ./gradlew test
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - run: mvn -B test
+`)
+	var lines []int
+	for _, s := range steps {
+		if lines = append(lines, s.Line); s.Reason != "" {
+			t.Errorf("%+v", s)
+		}
+	}
+	if !slices.Equal(lines, []int{9, 10, 11, 15}) {
+		t.Errorf("lines %v", lines)
+	}
+	second, upload, tests := strings.Index(got, "-Pit"), strings.Index(got, "surefire-reports"), strings.Index(got, "gotestsum")
+	if strings.Count(got, "surefire-reports") != 2 || second > upload || upload > tests {
+		t.Errorf("got\n%s", got)
 	}
 }
 

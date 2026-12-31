@@ -28,6 +28,9 @@ type Plan struct {
 	Upload bool
 	// Todo is what a person has to do in the project first.
 	Todo string
+	// Why says why there is no Command, if there is more to say than that the
+	// tests are a part of something longer.
+	Why string
 }
 
 type rule struct {
@@ -38,6 +41,9 @@ type rule struct {
 	// add is what makes the command write a report, unless has matches.
 	add string
 	has *regexp.Regexp
+	// early is for options like those of the variable early that mean something
+	// else to other runners.
+	early *regexp.Regexp
 	// change does the same for a command that needs more than that.
 	change func(string) string
 	junit  string
@@ -49,13 +55,20 @@ const (
 	// js is how a program of a Node.js project is started.
 	js    = `^(?:npx (?:--no-install |--yes |-y )?|yarn (?:run )?|pnpm (?:exec )?|bunx )?`
 	pages = "https://invincible2511.github.io/flaketrap/runners/"
+
+	goRun = "go run gotest.tools/gotestsum@v1.13.0"
+	// With go run, an older Go would switch to the version that gotestsum needs,
+	// and test with that one too. Installed on its own, for the machine it runs
+	// on, it takes the Go that the workflow set up.
+	goInstall = `GOBIN="$RUNNER_TEMP" GOTOOLCHAIN=auto GOFLAGS= GOOS= GOARCH= go install gotest.tools/gotestsum@v1.13.0`
+	goBinary  = `"$RUNNER_TEMP/gotestsum"`
 )
 
 var rules = []rule{
 	{runner: "go", match: regexp.MustCompile(`^go test(?: |$)`), junit: reportGlob,
 		not: regexp.MustCompile(` -(?:c|bench|fuzz|list|run[= ]\^\$)(?:[= ]|$)`),
 		change: func(c string) string {
-			return "go run gotest.tools/gotestsum@v1.13.0 --junitfile " + reportFile + " --" + strings.TrimPrefix(c, "go test")
+			return goRun + " --junitfile " + reportFile + " --" + strings.TrimPrefix(c, "go test")
 		}},
 	{runner: "go", match: regexp.MustCompile(`^(?:gotestsum|go run gotest\.tools/gotestsum@\S+)(?: |$)`), junit: reportGlob,
 		has: regexp.MustCompile(` --junitfile[= ](\S+)`),
@@ -63,8 +76,9 @@ var rules = []rule{
 			return regexp.MustCompile(`^(?:gotestsum|go run \S+)`).ReplaceAllString(c, "$0 --junitfile "+reportFile)
 		}},
 	{runner: "pytest", match: regexp.MustCompile(`^(?:(?:poetry|uv|pipenv|hatch|pdm|rye) run |python3? -m |coverage run (?:\S+ )*-m )*(?:pytest|py\.test)(?: |$)`),
-		not: regexp.MustCompile(` --(?:co|collect-only|fixtures)(?: |$)`),
-		has: regexp.MustCompile(` --junit-?xml[= ](\S+)`), add: " --junitxml=" + reportFile, junit: reportGlob},
+		not:   regexp.MustCompile(` --(?:co|collect-only|fixtures)(?: |$)`),
+		early: regexp.MustCompile(` -[a-zA-Z]*x[a-zA-Z]*(?: |$)`),
+		has:   regexp.MustCompile(` --junit-?xml[= ](\S+)`), add: " --junitxml=" + reportFile, junit: reportGlob},
 	{runner: "vitest", match: regexp.MustCompile(js + `vitest(?: |$)`),
 		not:   regexp.MustCompile(` (?:bench|list|init)(?: |$)`),
 		add:   " --reporter=default --reporter=junit --outputFile.junit=" + reportFile,
@@ -75,8 +89,9 @@ var rules = []rule{
 		junit: reportGlob,
 		todo:  "Jest needs the package jest-junit and its settings in package.json: " + pages + "jest/"},
 	{runner: "playwright", match: regexp.MustCompile(js + `playwright test(?: |$)`), junit: reportGlob,
-		not:  regexp.MustCompile(` --list(?: |$)`),
-		todo: "Playwright needs the junit reporter in playwright.config: " + pages + "playwright/"},
+		not:   regexp.MustCompile(` --list(?: |$)`),
+		early: regexp.MustCompile(` -x(?: |$)`),
+		todo:  "Playwright needs the junit reporter in playwright.config: " + pages + "playwright/"},
 	{runner: "cypress", match: regexp.MustCompile(js + `cypress run(?: |$)`), junit: "results/*.xml",
 		todo: "Cypress needs the package mocha-junit-reporter and its settings in cypress.config: " + pages + "cypress/"},
 	{runner: "rspec", match: regexp.MustCompile(`^(?:bundle exec )?rspec(?: |$)`),
@@ -94,6 +109,14 @@ var rules = []rule{
 		not:   regexp.MustCompile(` (?:-x|--exclude-task) (?:\S+:)?(?:test|check)(?: |$)`),
 		junit: "**/build/test-results/**/TEST-*.xml", upload: true},
 }
+
+// early matches options that end the tests at the first failure, or that fail
+// for another reason than a test. If the only failed test is muted, nobody
+// would see that the others did not run, or that the coverage is too low.
+var early = regexp.MustCompile(` (?:--?failfast|--fail-fast|--exitfirst|--maxfail|--stepwise|--sw|--bail|-b|--max-failures|--auto-cancel-after-failures|` +
+	`--cov-fail-under|--coverage[.-]?[tT]hresholds?\S*|[-/]p:Threshold\w*)(?:[= ]|$)`)
+
+const whyEarly = "it stops at the first failure or has a limit for the coverage, and a muted failure would hide that"
 
 // special are characters with a meaning to the shell that the rules do not
 // understand. After a pipe or a second command an added option would go to the
@@ -125,6 +148,9 @@ func ForCommand(line string, scripts map[string]string) (p Plan, tests bool) {
 	}
 	if m := script.FindStringSubmatch(line); m != nil && scripts[m[3]] != "" && (m[2] == "" || m[3] == "test") {
 		p, tests := forScript(line, m[1]+m[2] != "", m[4], strings.TrimSpace(scripts[m[3]]), without(scripts, m[3]))
+		if tests && !p.Upload && early.MatchString(m[4]) {
+			p.Command, p.Why = "", whyEarly
+		}
 		if scripts["post"+m[3]] != "" {
 			// It would not run after a failure that is muted.
 			p.Command = ""
@@ -142,6 +168,10 @@ func ForCommand(line string, scripts map[string]string) (p Plan, tests bool) {
 		}
 		p := Plan{Runner: r.runner, Command: line, JUnit: r.junit, Todo: r.todo, Upload: r.upload}
 		if p.Upload {
+			return p, true
+		}
+		if early.MatchString(first) || r.early != nil && r.early.MatchString(first) {
+			p.Command, p.Why = "", whyEarly
 			return p, true
 		}
 		if first != line {

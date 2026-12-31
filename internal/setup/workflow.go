@@ -1,6 +1,8 @@
 package setup
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
@@ -41,6 +43,9 @@ const (
 	partOfMore = "the test command is part of a longer one"
 )
 
+// oddBreak matches what also ends a line in YAML, but not in an editor.
+var oddBreak = regexp.MustCompile("[\r\u0085\u2028\u2029]")
+
 // Workflow puts the flaketrap action around the steps of a GitHub workflow
 // that run tests. It changes only these steps and keeps the rest of the file
 // as it is, with comments and line endings. used reports that the workflow
@@ -52,6 +57,9 @@ func Workflow(src []byte, opt Options) (out []byte, steps []Step, used bool, err
 	}
 	if len(doc.Content) == 0 {
 		return src, nil, false, nil
+	}
+	if oddBreak.Match(bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))) {
+		return nil, nil, false, errors.New("it has unusual line breaks")
 	}
 	root := doc.Content[0]
 	lines := strings.Split(string(src), "\n")
@@ -92,6 +100,7 @@ func Workflow(src []byte, opt Options) (out []byte, steps []Step, used bool, err
 			}
 		}
 	}
+	steps, nodes, of = oneUpload(root, steps, nodes, of)
 	var known []*Step
 	for i := range steps {
 		if steps[i].Runner != "" {
@@ -110,6 +119,10 @@ func Workflow(src []byte, opt Options) (out []byte, steps []Step, used bool, err
 		legs, named := variant(job)
 		switch {
 		case s.Reason != "":
+		case hasAlias(&doc):
+			s.Reason = "the workflow reuses parts of itself with YAML anchors, which this command does not follow"
+		case usesInputs(root, job):
+			s.Reason = "other workflows call this one with inputs, and the results of different inputs must stay apart; add them as the variant"
 		case value(job, "container") != nil:
 			s.Reason = "the job runs in a container, and the action needs bash, curl and gh there"
 		case !named:
@@ -186,7 +199,10 @@ func Workflow(src []byte, opt Options) (out []byte, steps []Step, used bool, err
 			edits = append(edits, own...)
 		}
 	}
-	slices.SortStableFunc(edits, func(a, b edit) int { return b.from - a.from })
+	slices.SortStableFunc(edits, func(a, b edit) int {
+		// A step is added before the line that another edit replaces.
+		return cmp.Or(b.from-a.from, b.to-a.to)
+	})
 	for _, e := range edits {
 		lines = slices.Replace(lines, e.from, e.to, e.with...)
 	}
@@ -195,6 +211,46 @@ func Workflow(src []byte, opt Options) (out []byte, steps []Step, used bool, err
 		return nil, nil, false, err
 	}
 	return out, steps, false, nil
+}
+
+// oneUpload keeps only the last of the steps of a job whose reports are in the
+// same place. An upload for each would find the reports of the ones before too.
+func oneUpload(root *yaml.Node, steps []Step, nodes, of []*yaml.Node) ([]Step, []*yaml.Node, []*yaml.Node) {
+	type place struct {
+		job        *yaml.Node
+		dir, junit string
+	}
+	seen := map[place]bool{}
+	for i := len(steps) - 1; i >= 0; i-- {
+		if !steps[i].Upload || steps[i].Reason != "" {
+			continue
+		}
+		p := place{of[i], setting(root, of[i], nodes[i], "working-directory"), steps[i].JUnit}
+		if seen[p] {
+			steps, nodes, of = slices.Delete(steps, i, i+1), slices.Delete(nodes, i, i+1), slices.Delete(of, i, i+1)
+		}
+		seen[p] = true
+	}
+	return steps, nodes, of
+}
+
+func hasAlias(n *yaml.Node) bool {
+	return n.Kind == yaml.AliasNode || slices.ContainsFunc(n.Content, hasAlias)
+}
+
+var input = regexp.MustCompile(`\$\{\{[^}]*\binputs\b`)
+
+// usesInputs reports whether other workflows can call this one, and the job
+// depends on what they pass.
+func usesInputs(root, job *yaml.Node) bool {
+	on := value(root, "on")
+	if on == nil || on.Value != "workflow_call" && value(on, "workflow_call") == nil &&
+		!slices.ContainsFunc(on.Content, func(n *yaml.Node) bool { return n.Value == "workflow_call" }) {
+		return false
+	}
+	var uses func(n *yaml.Node) bool
+	uses = func(n *yaml.Node) bool { return input.MatchString(n.Value) || slices.ContainsFunc(n.Content, uses) }
+	return uses(job)
 }
 
 // name gives each step a suite of its own.
@@ -263,7 +319,7 @@ func Commands(src []byte, scripts map[string]string) ([]Step, error) {
 						s.Line += i + 1
 					}
 					if p.Command == "" {
-						s.Reason, s.Command = partOfMore, strings.TrimSpace(l)
+						s.Reason, s.Command = cmp.Or(p.Why, partOfMore), strings.TrimSpace(l)
 					}
 					steps = append(steps, s)
 				}
@@ -338,9 +394,13 @@ func testStep(run string, scripts map[string]string) (Step, bool) {
 		switch {
 		case s.Reason != "":
 		case p.Command == "" || i > 0 && strings.HasSuffix(strings.TrimSpace(lines[i-1]), `\`):
-			s.Reason = partOfMore
+			s.Reason = cmp.Or(p.Why, partOfMore)
 		default:
-			lines[i] = l[:len(l)-len(strings.TrimLeft(l, " \t"))] + p.Command
+			space := l[:len(l)-len(strings.TrimLeft(l, " \t"))]
+			if !strings.Contains(l, "gotestsum") && strings.Contains(p.Command, goRun) {
+				p.Command = goInstall + "\n" + space + strings.Replace(p.Command, goRun, goBinary, 1)
+			}
+			lines[i] = space + p.Command
 		}
 	}
 	if found == 0 {

@@ -114,6 +114,7 @@ type initializer struct {
 	used    bool
 	unknown bool // a command can run tests, or not
 	comment bool // a job may not comment on pull requests
+	wrapped bool // flaketrap decides whether a step fails
 	todo    []string
 }
 
@@ -121,6 +122,7 @@ func (in *initializer) say(format string, args ...any) { fmt.Fprintf(in.stdout, 
 
 func (in *initializer) add(s setup.Step) {
 	in.found++
+	in.wrapped = in.wrapped || !s.Upload
 	if s.Todo != "" && !slices.Contains(in.todo, s.Todo) {
 		in.todo = append(in.todo, s.Todo)
 	}
@@ -251,6 +253,10 @@ func (in *initializer) next(ctx context.Context, written bool) {
 		}
 	}
 	steps := in.todo
+	if in.wrapped {
+		steps = append(steps, "If the settings of your test runner stop at the first failure or demand a coverage, do that in another step. "+
+			"When flaketrap mutes a failure, nobody would see it.")
+	}
 	if in.opt.Server == "" {
 		steps = append(steps, "Without -server the results are not stored, and only tests in "+
 			".flaketrap/quarantine.yaml are muted. To start a server: "+site+"start/quick-start/")

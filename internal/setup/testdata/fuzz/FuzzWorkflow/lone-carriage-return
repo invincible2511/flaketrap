@@ -1,0 +1,2 @@
+go test fuzz v1
+string("# The tests.\non: [push, pull_request]\n\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        go: ['1.25', '1.26'] \r\r# both\n    steps:\n      - uses: actions/checkout@v4\n\n      # Fast ones firstfirst.  - name: Test\n        xorking-directory: api\n        env: {CGO_ENABLED: 1}\n        run: go test ./...\n        timeout-minutes: 5\n\n      - run: echo done\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n       ")

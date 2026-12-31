@@ -19,6 +19,13 @@ flaketrap run -suite api -junit 'reports/*.xml' -ingest -- \
   go run gotest.tools/gotestsum@v1.13.0 --junitfile reports/unit.xml -- -race ./...
 ```
 
+**With a Go version before 1.24,** `go run` switches to a newer Go, because gotestsum needs one, and then your tests run with the newer one too. Install gotestsum in a step of its own instead, which uses the Go that you set up:
+
+```sh
+GOBIN="$PWD/bin" GOTOOLCHAIN=auto go install gotest.tools/gotestsum@v1.13.0
+bin/gotestsum --junitfile reports/unit.xml ./...
+```
+
 ## Find flakes faster with reruns
 
 gotestsum can rerun failed tests, and flaketrap sees every attempt:
