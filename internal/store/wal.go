@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -21,9 +22,14 @@ const (
 	// tidyPause lets changes collect. A page that changed several times is
 	// copied once.
 	tidyPause = 250 * time.Millisecond
+	// restartWait is how long uploads wait at most for those who still read
+	// from the log.
+	restartWait = 500 * time.Millisecond
+	busyTimeout = 5 * time.Second
 )
 
 func (s *Store) tidyLog(ctx context.Context) {
+	limit := maxBusyLog
 	for {
 		select {
 		case <-ctx.Done():
@@ -35,12 +41,18 @@ func (s *Store) tidyLog(ctx context.Context) {
 			return
 		case <-time.After(tidyPause):
 		}
-		if s.checkpoint(ctx) < maxBusyLog || s.lockWriter(ctx) != nil {
+		pages := s.checkpoint(ctx)
+		if pages < maxBusyLog {
+			limit = maxBusyLog
+		}
+		if pages < limit || s.lockWriter(ctx) != nil {
 			continue
 		}
-		// Little is left to copy, so this is short.
-		s.checkpoint(ctx)
+		s.restartLog(ctx)
 		<-s.writer
+		// Somebody who reads for long prevents it. Then uploads must not wait
+		// each time for nothing.
+		limit = 2 * pages
 	}
 }
 
@@ -51,4 +63,22 @@ func (s *Store) checkpoint(ctx context.Context) (pages int) {
 	var busy, copied int
 	_ = s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &pages, &copied)
 	return pages
+}
+
+// restartLog copies the little that is left, and waits until nobody reads from
+// the log, so that the next write starts it again. The caller is the writer.
+func (s *Store) restartLog(ctx context.Context) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	timeout := func(ctx context.Context, d time.Duration) error {
+		_, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA busy_timeout = %d`, d.Milliseconds()))
+		return err
+	}
+	defer func() { _ = timeout(context.WithoutCancel(ctx), busyTimeout) }()
+	if timeout(ctx, restartWait) == nil {
+		_, _ = conn.ExecContext(ctx, `PRAGMA wal_checkpoint(RESTART)`)
+	}
 }

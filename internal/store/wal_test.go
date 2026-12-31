@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -69,18 +71,43 @@ func TestWriteAheadLogShrinks(t *testing.T) {
 	}
 }
 
-// Uploads that never pause must not let the log grow without end.
-func TestWriteAheadLogStaysSmallWhileBusy(t *testing.T) {
-	l := newLogTest(t)
-	const limit = 4096 * maxBusyLog
-	var most, written int64
-	for end := time.Now().Add(20 * time.Second); written < 6*limit && time.Now().Before(end); written += 1 << 20 {
-		l.write(1)
-		most = max(most, l.size())
-	}
-	t.Logf("wrote %d MB, the log had up to %d MB", written>>20, most>>20)
-	if written > 3*limit && most > 3*limit {
-		t.Errorf("the log grew to %d MB", most>>20)
+// Uploads that never pause, and people who always read, must not let the log
+// grow without end.
+func TestWriteAheadLogStartsAgainWhileBusy(t *testing.T) {
+	for _, readers := range []int{0, 4} {
+		t.Run(fmt.Sprintf("%d readers", readers), func(t *testing.T) {
+			l := newLogTest(t)
+			l.write(1)
+			ctx, cancel := context.WithCancel(t.Context())
+			var wg sync.WaitGroup
+			defer wg.Wait()
+			defer cancel()
+			for i := range readers {
+				wg.Go(func() {
+					time.Sleep(time.Duration(i) * 50 * time.Millisecond)
+					for ctx.Err() == nil {
+						rows, err := l.s.db.QueryContext(ctx, `SELECT a FROM x`)
+						if err != nil {
+							continue
+						}
+						rows.Next()
+						time.Sleep(200 * time.Millisecond)
+						rows.Close()
+					}
+				})
+			}
+			for before, written := l.size(), 0; ; written++ {
+				l.write(1)
+				now := l.size()
+				if now < before {
+					t.Logf("the log had %d MB when it started again", before>>20)
+					return
+				}
+				if before = now; written == 1500 {
+					t.Fatalf("the log has %d MB and still grows", now>>20)
+				}
+			}
+		})
 	}
 }
 
