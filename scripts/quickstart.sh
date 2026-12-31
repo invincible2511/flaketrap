@@ -18,6 +18,9 @@ block() {
     END { exit n != 1 }' "$page" || die "want exactly one example with '$1'"
 }
 
+# A reader is not in a CI job, whose commit flaketrap would take.
+while read -r name; do unset "$name"; done < <(compgen -e | grep -E '^(CI|GITHUB_.*)$')
+
 start=$(block 'docker run')
 connect=$(block 'export FLAKETRAP_TOKEN')
 run=$(block 'flaketrap run')
