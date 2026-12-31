@@ -547,6 +547,28 @@ func TestQuarantineListRefusesAmbiguousSuite(t *testing.T) {
 	}
 }
 
+func TestSetupStaysInTheRepositoryOfTheToken(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	other, _, _ := e.st.CreateToken(ctx, "web", store.ScopeIngest, "acme/web", now)
+	if _, err := e.client(e.ingest).Upload(ctx, api.UploadMeta{Suite: "api", RunID: "77"}, []string{writeReport(t, reportXML)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, token string
+		allowed     bool
+	}{{"its own", e.ingest, true}, {"read", e.read, true}, {"another", other, false}} {
+		runs, err := e.client(c.token).CIRuns(ctx, "acme/api")
+		if c.allowed != (err == nil && len(runs) == 1) || !c.allowed && !api.IsStatus(err, http.StatusForbidden) {
+			t.Errorf("%s: CI runs %+v, %v", c.name, runs, err)
+		}
+		s, err := e.client(c.token).Setup(ctx, "acme/api")
+		if err != nil || c.allowed != (len(s.Suites) == 1) {
+			t.Errorf("%s: setup %+v, %v", c.name, s, err)
+		}
+	}
+}
+
 func TestUploadReruns(t *testing.T) {
 	e := newEnv(t, nil)
 	suite := func(cases string) string { return "<testsuite>" + cases + "</testsuite>" }

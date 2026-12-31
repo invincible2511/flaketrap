@@ -185,7 +185,9 @@ change, until you add -write. Name workflow files, for example ci.yml, to
 leave the others alone.
 
 It knows Go, pytest, Jest, Vitest, Playwright, Cypress, RSpec, .NET, Maven and
-Gradle. A step that it cannot change safely stays as it is, and you see why.
+Gradle. The last two do more than run tests, so their step stays as it is, and
+another one after it uploads the reports. A step that it cannot change safely
+stays as it is, and you see why.
 For GitLab CI, CircleCI and Buildkite it shows the commands to use.
 
 Flags:
@@ -218,13 +220,15 @@ flaketrap got directly from the CI is left out.
 
 Flags:
   -artifact pattern
-        only artifacts whose name matches this pattern, for example 'junit-*'; what * stands for becomes the variant
+        only artifacts whose name matches this pattern, for example 'junit-*'; what * and ? stand for becomes the variant
   -days days
         go back this many days; scoring looks at 14 (default 14)
   -db database
         SQLite file or postgres:// URL of the database (env FLAKETRAP_DB); ignored with -server (default flaketrap.db)
   -dry-run
         only show what would be imported
+  -forks
+        also pull requests from forks; their authors decide what is in the reports
   -limit number
         import at most this number of workflow runs, the newest first (default 300)
   -protected patterns

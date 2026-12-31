@@ -41,10 +41,11 @@ If the server sends [notifications](/flaketrap/tasks/notifications/), it reports
 | Flag | Meaning |
 |---|---|
 | `-workflow ci.yml` | Only this workflow |
-| `-artifact 'junit-*'` | Only artifacts with such a name. What `*` stands for becomes the variant, here `linux` and `windows` |
+| `-artifact 'junit-*'` | Only artifacts with such a name. What `*` or `?` stands for becomes the variant, here `linux` and `windows` |
 | `-suite api` | Name of the suite. Without it, each workflow is a suite with the name of its file |
 | `-days 30` | Go back further. Scoring looks at the last 14 days, which is the default |
 | `-limit 1000` | More workflow runs than 300 |
+| `-forks` | Also pull requests from forks. Leave it out where strangers can open one: they decide what is in their reports, and could make a test look flaky |
 
 **If you will also send new runs with the action,** use the same `-suite`, and a pattern that gives the same variants. Otherwise the old and the new results of a test are counted apart.
 

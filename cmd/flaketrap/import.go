@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/invincible2511/flaketrap/internal/api"
@@ -40,7 +41,7 @@ func (a *app) importCmd(ctx context.Context, args []string) error {
 type importFlags struct {
 	repo, workflow, artifact, suite *string
 	days, limit                     *int
-	dryRun                          *bool
+	dryRun, forks                   *bool
 }
 
 func (a *app) importGitHub(ctx context.Context, args []string) error {
@@ -61,10 +62,11 @@ flaketrap got directly from the CI is left out.`)
 		f = importFlags{
 			repo:     fs.String("repo", "", "repository `owner/name` (default that of the current directory)"),
 			workflow: fs.String("workflow", "", "only the workflow with this `file` name, for example ci.yml"),
-			artifact: fs.String("artifact", "", "only artifacts whose name matches this `pattern`, for example 'junit-*'; what * stands for becomes the variant"),
+			artifact: fs.String("artifact", "", "only artifacts whose name matches this `pattern`, for example 'junit-*'; what * and ? stand for becomes the variant"),
 			suite:    fs.String("suite", "", "test suite `name` (default the name of the workflow file)"),
 			days:     fs.Int("days", 14, "go back this many `days`; scoring looks at 14"),
 			limit:    fs.Int("limit", 300, "import at most this `number` of workflow runs, the newest first"),
+			forks:    fs.Bool("forks", false, "also pull requests from forks; their authors decide what is in the reports"),
 			dryRun:   fs.Bool("dry-run", false, "only show what would be imported"),
 		}
 		db        = a.dbFlag(fs, "; ignored with -server")
@@ -215,11 +217,14 @@ func (a *app) github(ctx context.Context, repo string) (*github.Client, error) {
 
 // githubToken finds the login for host; "" is the server that GITHUB_API_URL
 // names. A clone decides about any other host, so that one never gets the
-// token for github.com.
+// token for github.com, and that of a company server only if GH_HOST names it.
 func (a *app) githubToken(ctx context.Context, host string) string {
 	names := []string{"GH_TOKEN", "GITHUB_TOKEN"}
 	if host != "" && host != "github.com" {
-		names = []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+		names = nil
+		if strings.EqualFold(a.getenv("GH_HOST"), host) {
+			names = []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+		}
 	}
 	for _, n := range names {
 		if t := a.getenv(n); t != "" {
@@ -236,7 +241,14 @@ func (a *app) githubToken(ctx context.Context, host string) string {
 func ghToken(ctx context.Context, host string) string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", host).Output()
+	cmd := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", host)
+	// With one of these, gh returns it for any host.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+		name, _, _ := strings.Cut(v, "=")
+		return slices.ContainsFunc([]string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"},
+			func(t string) bool { return strings.EqualFold(name, t) })
+	})
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -276,6 +288,10 @@ type importer struct {
 
 	pulls []github.Pull
 	saved int
+	// ofForks counts the runs that were left out.
+	ofForks atomic.Int64
+	// unpacked bounds the reports that are on the disk and in memory.
+	unpacked budget
 }
 
 // importJob is one artifact to import.
@@ -387,6 +403,9 @@ func (im *importer) plan(ctx context.Context) ([]importJob, error) {
 			runs++
 			jobs = append(jobs, js...)
 		}
+	}
+	if n := im.ofForks.Load(); n > 0 {
+		im.say("Left out %s of forks, whose authors decide what is in the reports. Get them with -forks.", plural(int(n), "workflow run"))
 	}
 	if len(jobs) == 0 {
 		im.say("Nothing new to import.")
@@ -543,11 +562,11 @@ func fatal(err error) bool {
 	return errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden)
 }
 
-// artifactPattern translates a pattern in which * stands for any text, which
-// it captures, and ? for one character.
+// artifactPattern translates a pattern in which * stands for any text and ?
+// for one character. It captures both, because they can tell variants apart.
 func artifactPattern(p string) *regexp.Regexp {
 	p = regexp.QuoteMeta(p)
-	p = strings.NewReplacer(`\*`, `(.*)`, `\?`, `.`).Replace(p)
+	p = strings.NewReplacer(`\*`, `(.*)`, `\?`, `(.)`).Replace(p)
 	return regexp.MustCompile(`^(?s:` + p + `)$`)
 }
 
@@ -605,6 +624,10 @@ func (im *importer) jobsOf(ctx context.Context, id int64, artifacts []github.Art
 		return nil, fmt.Errorf("workflow run %d: %w", id, err)
 	}
 	if last.Status != "completed" || !slices.Contains(events, last.Event) {
+		return nil, nil
+	}
+	if !*im.flags.forks && !strings.EqualFold(last.HeadRepo.FullName, im.gh.Repo) {
+		im.ofForks.Add(1)
 		return nil, nil
 	}
 	if w := *im.flags.workflow; w != "" && last.Workflow() != strings.TrimSuffix(strings.TrimSuffix(path.Base(w), ".yml"), ".yaml") {
@@ -700,6 +723,9 @@ func megabytes(n int64) string {
 // same time, which bounds the memory. Small ones mostly wait for the network.
 const loadAhead = 64
 
+// maxUnpacked is how many megabytes of reports are unpacked at the same time.
+const maxUnpacked = 1024
+
 // weight is the part of loadAhead that an artifact takes.
 func (j importJob) weight() int { return min(int(j.artifact.Size>>20)+1, loadAhead) }
 
@@ -714,9 +740,12 @@ func (im *importer) load(ctx context.Context, jobs []importJob) error {
 	type loaded struct {
 		reports []importedReport
 		dir     string
+		broken  int
+		size    int
 		err     error
 	}
 	queue := make(chan chan loaded, github.Parallel-1)
+	im.unpacked = newBudget(maxUnpacked, len(jobs))
 	room := make(chan struct{}, loadAhead)
 	// The files are open until every download has ended.
 	done := make(chan struct{})
@@ -749,8 +778,9 @@ func (im *importer) load(ctx context.Context, jobs []importJob) error {
 			go func() {
 				defer func() { finished <- struct{}{} }()
 				d := filepath.Join(dir, strconv.Itoa(i))
-				reports, err := im.download(ctx, j, d)
-				out <- loaded{reports, d, err}
+				l := loaded{dir: d}
+				l.reports, l.broken, l.size, l.err = im.download(ctx, i, j, d)
+				out <- l
 			}()
 		}
 	}()
@@ -773,16 +803,34 @@ func (im *importer) load(ctx context.Context, jobs []importJob) error {
 		if l.err == nil && len(l.reports) == 0 {
 			empty++
 		}
-		for _, r := range l.reports {
+		if l.broken > 0 {
+			im.log.Warn("skipping unreadable reports", "files", l.broken, "artifact", j.artifact.Name, "run", j.run.ID)
+		}
+		for i, r := range l.reports {
 			m := im.meta(j)
 			m.Variant = store.JoinVariant(j.variant, r.variant)
-			if _, err := im.save(ctx, m, r); err != nil {
+			if i < len(l.reports)-1 {
+				// Only the last part has the name that plan looks for, so an
+				// import that stops before it starts again with this artifact.
+				// GitHub allows no colon in names.
+				m.Job += ":" + strconv.Itoa(i+1)
+			}
+			_, err := im.save(ctx, m, r)
+			var se *api.StatusError
+			if errors.As(err, &se) && slices.Contains([]int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity}, se.Code) {
+				// It would fail each time, and nothing after it would arrive.
+				im.log.Warn("skipping an artifact that the server refuses", "name", j.artifact.Name, "run", j.run.ID, "err", err)
+				failed++
+				break
+			}
+			if err != nil {
 				return fmt.Errorf("save the results of workflow run %d: %w", j.run.ID, err)
 			}
 			im.saved++
 			tests += len(r.results)
 		}
 		os.RemoveAll(l.dir)
+		im.unpacked.release(l.size)
 		for range j.weight() {
 			<-room
 		}
@@ -848,15 +896,70 @@ func (im *importer) pull(r github.Run) int {
 	return n
 }
 
-// download stores the JUnit reports of an artifact in dir and parses them.
-func (im *importer) download(ctx context.Context, j importJob, dir string) ([]importedReport, error) {
+// budget hands out megabytes in the order of the jobs. Each job waits only for
+// earlier ones, which are saved first, so no two wait for each other.
+type budget struct {
+	room  chan struct{}
+	turns []chan struct{}
+}
+
+func newBudget(megabytes, jobs int) budget {
+	b := budget{room: make(chan struct{}, megabytes), turns: make([]chan struct{}, jobs+1)}
+	for i := range b.turns {
+		b.turns[i] = make(chan struct{})
+	}
+	close(b.turns[0])
+	return b
+}
+
+// take reserves room for so many bytes, or all there is, and returns the
+// megabytes to release.
+func (b budget) take(ctx context.Context, job int, bytes uint64) (int, error) {
+	defer close(b.turns[job+1])
+	select {
+	case <-b.turns[job]:
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	want := int(min((bytes+1<<20-1)>>20, uint64(cap(b.room))))
+	for n := range want {
+		select {
+		case b.room <- struct{}{}:
+		case <-ctx.Done():
+			return n, ctx.Err()
+		}
+	}
+	return want, nil
+}
+
+func (b budget) release(n int) {
+	for range n {
+		<-b.room
+	}
+}
+
+// download stores the JUnit reports of an artifact in dir and parses them. It
+// also returns the number of files that it could not read, and what it took
+// from the budget.
+func (im *importer) download(ctx context.Context, i int, j importJob, dir string) (reports []importedReport, broken, size int, err error) {
 	files, err := im.gh.XMLFiles(ctx, j.artifact)
-	if err != nil || len(files) == 0 {
-		return nil, err
+	var bytes uint64
+	for _, f := range files {
+		bytes += min(f.UncompressedSize64, uint64(junit.DefaultLimits.MaxBytes))
 	}
+	size, terr := im.unpacked.take(ctx, i, bytes)
+	if err = cmp.Or(err, terr); err != nil || len(files) == 0 {
+		return nil, 0, size, err
+	}
+	reports, broken, err = im.unpack(files, dir)
+	return reports, broken, size, err
+}
+
+func (im *importer) unpack(files []*zip.File, dir string) ([]importedReport, int, error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	broken := 0
 	var parsed []reportFile
 	left, cases := junit.DefaultLimits.MaxBytes, junit.DefaultLimits.MaxCases
 	var firstErr error
@@ -864,27 +967,28 @@ func (im *importer) download(ctx context.Context, j importJob, dir string) ([]im
 		name := filepath.Join(dir, strconv.Itoa(i)+".xml")
 		n, ok, err := extract(f, name, left)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if left -= n; !ok {
 			continue
 		}
 		rs, err := parseFile(name, im.opt)
 		if err != nil {
-			if firstErr == nil {
+			if broken++; firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
 		if cases -= len(rs); cases < 0 {
-			return nil, fmt.Errorf("it has more than %d tests", junit.DefaultLimits.MaxCases)
+			return nil, 0, fmt.Errorf("it has more than %d tests", junit.DefaultLimits.MaxCases)
 		}
-		parsed = append(parsed, reportFile{name, path.Dir(strings.ReplaceAll(f.Name, `\`, "/")), rs})
+		inZip := strings.ReplaceAll(f.Name, `\`, "/")
+		parsed = append(parsed, reportFile{name, path.Dir(inZip), strings.TrimSuffix(path.Base(inZip), path.Ext(inZip)), rs})
 	}
 	if len(parsed) == 0 {
-		return nil, firstErr
+		return nil, 0, firstErr
 	}
-	return separate(parsed), nil
+	return separate(parsed), broken, nil
 }
 
 // extract writes a file of an artifact to name if it is a JUnit report, and
@@ -932,33 +1036,44 @@ func extract(f *zip.File, name string, limit int64) (n int64, ok bool, err error
 }
 
 type reportFile struct {
-	path, dir string
-	results   []junit.Result
+	path, dir, name string
+	results         []junit.Result
 }
 
-// separate combines the reports of an artifact. If reports in different
-// directories have the same test, the artifact holds the results of several
-// jobs, for example of all systems. As one upload, a test that fails on one of
-// them would look flaky, so each directory becomes a variant.
+// separate combines the reports of an artifact. If different reports have the
+// same test, the artifact can hold the results of several jobs, for example of
+// all systems. As one upload, a test that fails on one of them would look
+// flaky. So each directory becomes a variant, and within one each file that
+// shares a test with another.
 func separate(files []reportFile) []importedReport {
 	type test struct{ key, variant string }
-	dirOf := map[test]string{}
-	several := false
-	for _, f := range files {
+	type place struct{ dir, key, variant string }
+	dirOf, fileOf := map[test]string{}, map[place]int{}
+	several, shared := false, make([]bool, len(files))
+	for i, f := range files {
 		for _, r := range f.results {
 			t := test{r.Key, r.Variant}
 			if d, ok := dirOf[t]; ok && d != f.dir {
 				several = true
 			}
 			dirOf[t] = f.dir
+			p := place{f.dir, r.Key, r.Variant}
+			if other, ok := fileOf[p]; ok && other != i {
+				shared[other], shared[i] = true, true
+			} else {
+				fileOf[p] = i
+			}
 		}
 	}
 	byVariant := map[string]*importedReport{}
 	var order []string
-	for _, f := range files {
+	for i, f := range files {
 		v := ""
 		if several && f.dir != "." {
 			v = f.dir
+		}
+		if shared[i] {
+			v = store.JoinVariant(v, f.name)
 		}
 		r := byVariant[v]
 		if r == nil {

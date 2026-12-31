@@ -10,12 +10,15 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -350,8 +353,15 @@ func TestImportGitHubPullRequests(t *testing.T) {
 	}
 	g.pulls = []map[string]any{pull(8, "bob/api", "main", nil), pull(6, "bob/api", "main", at)}
 
+	// Without the flag, a stranger cannot bring in evidence.
 	db := filepath.Join(t.TempDir(), "f.db")
-	if r := g.run(t, db); r.code != 0 || strings.Contains(r.stdout, "store::TestLock") {
+	if r := g.run(t, db); r.code != 0 || !strings.Contains(r.stderr, "Left out 2 workflow runs of forks") {
+		t.Fatalf("import without forks: %+v", r)
+	}
+	if n := len(storedRuns(t, db)); n != 2 {
+		t.Errorf("%d runs stored without those of forks, want 2", n)
+	}
+	if r := g.run(t, db, "-forks"); r.code != 0 || strings.Contains(r.stdout, "store::TestLock") {
 		t.Fatalf("import: %+v", r)
 	}
 	got := map[string]string{}
@@ -457,6 +467,96 @@ func TestImportGitHubErrors(t *testing.T) {
 	}
 }
 
+// An import that stops halfway, a part that the server refuses, and a report
+// that nobody can read must not lose other results silently.
+func TestImportGitHubLosesNothing(t *testing.T) {
+	g := newFakeGitHub(t)
+	for id := range int64(3) {
+		g.addRun(id+1, attempt{at: importNow.Add(-time.Duration(3-id) * time.Hour), sha: sha(int(id))})
+		g.addArtifact(id+1, "junit", map[string]string{"linux/unit.xml": suiteXML(false), "windows/unit.xml": suiteXML(true), "windows/cut.xml": "<testsuite><testcase"})
+	}
+	e := newWrapperEnv(t)
+	target, err := url.Parse(e.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		uploads atomic.Int64
+		answer  func(upload int64) int
+	)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if code := answer(uploads.Add(1)); code != 0 {
+				http.Error(w, `{"error":"no"}`, code)
+				return
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	run := func() result {
+		return runCLI(t, map[string]string{"GITHUB_API_URL": g.URL, "GITHUB_TOKEN": "gh-token", "FLAKETRAP_TOKEN": e.ingest},
+			"import", "github", "-repo", "acme/api", "-server", server.URL)
+	}
+	stored := func() (n int) {
+		t.Helper()
+		runs, err := e.st.CIRuns(t.Context(), "acme/api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range runs {
+			if strings.HasPrefix(r.Job, artifactJob) {
+				n++
+			}
+		}
+		return n
+	}
+
+	answer = func(n int64) int { return map[bool]int{true: http.StatusForbidden}[n == 2] }
+	if r := run(); r.code != exitError || stored() != 1 || !strings.Contains(r.stderr, "skipping unreadable reports") {
+		t.Fatalf("stopped after one part, %d stored: %+v", stored(), r)
+	}
+	uploads.Store(0)
+	answer = func(n int64) int { return map[bool]int{true: http.StatusRequestEntityTooLarge}[n == 4] }
+	if r := run(); r.code != 0 || stored() != 5 || !strings.Contains(r.stderr, "the server refuses") || !strings.Contains(r.stdout, "1 could not be read") {
+		t.Fatalf("one part refused, %d stored: %+v", stored(), r)
+	}
+	answer = func(int64) int { return 0 }
+	if r := run(); r.code != 0 || stored() != 6 {
+		t.Errorf("at the end %d stored, want both parts of 3 artifacts: %+v", stored(), r)
+	}
+	if r := run(); r.code != 0 || !strings.Contains(r.stderr, "Nothing new to import") {
+		t.Errorf("nothing is left: %+v", r)
+	}
+}
+
+func TestBudgetGoesInOrder(t *testing.T) {
+	b := newBudget(2, 4)
+	var wg sync.WaitGroup
+	got := make([]chan int, 4)
+	for i := range got {
+		got[i] = make(chan int, 1)
+		// The last jobs ask first.
+		wg.Go(func() {
+			time.Sleep(time.Duration(4-i) * 5 * time.Millisecond)
+			n, err := b.take(t.Context(), i, []uint64{1, 2 << 20, 9 << 20, 0}[i])
+			if err != nil {
+				t.Error(err)
+			}
+			got[i] <- n
+		})
+	}
+	for i, want := range []int{1, 2, 2, 0} {
+		n := <-got[i]
+		if n != want {
+			t.Errorf("job %d took %d MB, want %d", i, n, want)
+		}
+		b.release(n)
+	}
+	wg.Wait()
+}
+
 // Looking into a large artifact must not download all of it.
 func TestImportGitHubReadsParts(t *testing.T) {
 	g := newFakeGitHub(t)
@@ -495,8 +595,10 @@ func TestSplitRemote(t *testing.T) {
 // The remote of a clone chooses the host, so another host must not get the
 // token for github.com.
 func TestGitHubTokenStaysAtItsHost(t *testing.T) {
-	a := &app{getenv: func(k string) string { return map[string]string{"GH_TOKEN": "public", "GH_ENTERPRISE_TOKEN": "own"}[k] }}
-	for host, want := range map[string]string{"github.com": "public", "": "public", "git.acme.dev": "own"} {
+	a := &app{getenv: func(k string) string {
+		return map[string]string{"GH_TOKEN": "public", "GH_ENTERPRISE_TOKEN": "own", "GH_HOST": "git.acme.dev"}[k]
+	}}
+	for host, want := range map[string]string{"github.com": "public", "": "public", "git.acme.dev": "own", "GIT.acme.dev": "own", "gitlab.com": ""} {
 		if got := a.githubToken(t.Context(), host); got != want {
 			t.Errorf("%q gets the token %q, want %q", host, got, want)
 		}
@@ -524,13 +626,20 @@ func TestSeparate(t *testing.T) {
 	r := func(key string, o junit.Outcome) junit.Result {
 		return junit.Result{Key: key, Classname: "c", Name: key, Outcome: o, Attempts: 1}
 	}
-	same := separate([]reportFile{{"1", "a", []junit.Result{r("x", junit.Passed)}}, {"2", "b", []junit.Result{r("y", junit.Passed)}}})
+	same := separate([]reportFile{{"1", "a", "u", []junit.Result{r("x", junit.Passed)}}, {"2", "b", "u", []junit.Result{r("y", junit.Passed)}}})
 	if len(same) != 1 || same[0].variant != "" || len(same[0].files) != 2 {
 		t.Errorf("modules were taken apart: %+v", same)
 	}
-	apart := separate([]reportFile{{"1", "a", []junit.Result{r("x", junit.Passed)}}, {"2", "b", []junit.Result{r("x", junit.Failed)}}})
+	apart := separate([]reportFile{{"1", "a", "u", []junit.Result{r("x", junit.Passed)}}, {"2", "b", "u", []junit.Result{r("x", junit.Failed)}}})
 	if len(apart) != 2 || apart[0].variant != "a" || apart[1].variant != "b" {
 		t.Errorf("systems were mixed: %+v", apart)
+	}
+	inOne := separate([]reportFile{
+		{"1", ".", "py39", []junit.Result{r("x", junit.Failed)}}, {"2", ".", "py313", []junit.Result{r("x", junit.Passed)}},
+		{"3", ".", "lint", []junit.Result{r("z", junit.Passed)}}, {"4", ".", "docs", []junit.Result{r("w", junit.Passed)}},
+	})
+	if len(inOne) != 3 || inOne[0].variant != "py39" || inOne[1].variant != "py313" || inOne[2].variant != "" || len(inOne[2].files) != 2 {
+		t.Errorf("jobs in one directory were mixed: %+v", inOne)
 	}
 }
 
