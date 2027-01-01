@@ -420,6 +420,19 @@ func ensureRow(ctx context.Context, tx *transaction, find, insert string, args .
 // row, but the time it needs for the arguments grows with their square.
 const sqliteBatch = 50
 
+// seenLongAgo matches tests whose times an upload has to change. Changing them
+// with each upload took much of its time, so last_seen can be seenPause behind.
+// But two different times mean that a test was seen more than once.
+const (
+	seenLongAgo = `last_seen <= ? OR first_seen > ? OR (first_seen = last_seen AND last_seen < ?)`
+	seenPause   = time.Hour
+)
+
+// seenArgs are the arguments of seenLongAgo for a run that started then.
+func seenArgs(started int64) []any {
+	return []any{started - seenPause.Milliseconds(), started, started}
+}
+
 func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, run Run, results []junit.Result, errorIDs []string, now time.Time) error {
 	started := run.StartedAt.UnixMilli()
 	type row struct {
@@ -432,27 +445,59 @@ func insertResults(ctx context.Context, tx *transaction, suiteID, runID int64, r
 		rows[i] = row{hash: identity.Hash(r.Classname, r.Name, r.IdentityFile), variant: JoinVariant(run.Variant, r.Variant), errorID: errorIDs[i], Result: r}
 	}
 	ids := make(map[string]int64, len(rows))
-	for batch := range slices.Chunk(rows, sqliteBatch) {
-		if err := insertRows(ctx, tx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen)`, batch,
-			func(r row) []any { return []any{suiteID, r.hash, r.Key, r.Classname, r.Name, r.File, started, started} },
-			`ON CONFLICT (suite_id, key_hash) DO UPDATE SET
-				last_seen = max(last_seen, excluded.last_seen),
-				first_seen = min(first_seen, excluded.first_seen),
-				file = CASE WHEN file = '' THEN excluded.file ELSE file END`); err != nil {
-			return fmt.Errorf("upsert tests: %w", err)
+	// find adds the ids of those tests that match where to found.
+	find := func(batch []row, found map[string]int64, where string, args ...any) error {
+		if len(batch) == 0 {
+			return nil
 		}
 		hashes := make([]string, len(batch))
 		for i, r := range batch {
 			hashes[i] = r.hash
 		}
-		in, args := anyOf(false, hashes)
-		found, err := tx.QueryContext(ctx, `SELECT key_hash, id FROM tests WHERE suite_id = ? AND key_hash `+in, append([]any{suiteID}, args...)...)
+		in, list := anyOf(false, hashes)
+		tests, err := tx.QueryContext(ctx, `SELECT key_hash, id FROM tests WHERE suite_id = ? AND key_hash `+in+where,
+			slices.Concat([]any{suiteID}, list, args)...)
 		if err != nil {
 			return fmt.Errorf("find tests: %w", err)
 		}
-		if err := collectIDs(found, ids); err != nil {
+		return collectIDs(tests, found)
+	}
+	for batch := range slices.Chunk(rows, sqliteBatch) {
+		var named, unnamed, old []row
+		for _, r := range batch {
+			if r.File != "" {
+				named = append(named, r)
+			} else {
+				unnamed = append(unnamed, r)
+			}
+		}
+		// A test can be in several batches, with a file in the last one only.
+		keep := map[string]int64{}
+		const unchanged = ` AND NOT (` + seenLongAgo + `)`
+		if err := errors.Join(find(named, keep, unchanged+` AND file <> ''`, seenArgs(started)...), find(unnamed, keep, unchanged, seenArgs(started)...)); err != nil {
 			return err
 		}
+		for _, r := range batch {
+			if _, ok := keep[r.hash]; !ok {
+				old = append(old, r)
+			}
+		}
+		if len(old) > 0 {
+			if err := insertRows(ctx, tx, `INSERT INTO tests (suite_id, key_hash, key, classname, name, file, first_seen, last_seen)`, old,
+				func(r row) []any {
+					return []any{suiteID, r.hash, r.Key, r.Classname, r.Name, r.File, started, started}
+				},
+				`ON CONFLICT (suite_id, key_hash) DO UPDATE SET
+				last_seen = max(last_seen, excluded.last_seen),
+				first_seen = min(first_seen, excluded.first_seen),
+				file = CASE WHEN file = '' THEN excluded.file ELSE file END`); err != nil {
+				return fmt.Errorf("upsert tests: %w", err)
+			}
+			if err := find(old, ids, ""); err != nil {
+				return err
+			}
+		}
+		maps.Copy(ids, keep)
 		for i := range batch {
 			batch[i].id = ids[batch[i].hash]
 			if batch[i].FailedAttempts > 0 {

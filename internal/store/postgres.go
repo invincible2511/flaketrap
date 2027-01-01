@@ -171,11 +171,11 @@ func touchTests(ctx context.Context, tx *transaction, run Run, done touched) err
 		}
 		if _, err := tx.ExecContext(ctx, `WITH seen AS (
 				SELECT t.id, u.file, u.owner FROM tests t JOIN unnest(?::bigint[], ?::text[], ?::text[]) AS u(id, file, owner) ON u.id = t.id
-				WHERE t.last_seen < ? OR t.first_seen > ? OR (t.file = '' AND u.file <> '') OR t.owner <> u.owner
+				WHERE `+seenLongAgo+` OR (t.file = '' AND u.file <> '') OR t.owner <> u.owner
 				ORDER BY t.key_hash FOR NO KEY UPDATE OF t)
 			UPDATE tests t SET last_seen = GREATEST(t.last_seen, ?), first_seen = LEAST(t.first_seen, ?),
 				file = CASE WHEN t.file = '' THEN seen.file ELSE t.file END, owner = COALESCE(seen.owner, t.owner)
-			FROM seen WHERE t.id = seen.id`, testIDs, files, owners, started, started, started, started); err != nil {
+			FROM seen WHERE t.id = seen.id`, append(append([]any{testIDs, files, owners}, seenArgs(started)...), started, started)...); err != nil {
 			return fmt.Errorf("update tests: %w", err)
 		}
 	}

@@ -422,6 +422,9 @@ func (s *Store) Test(ctx context.Context, testID int64, limit int, now time.Time
 			return d, fmt.Errorf("store: scan history: %w", err)
 		}
 		h.StartedAt = time.UnixMilli(started).UTC()
+		if h.StartedAt.After(d.LastSeen) {
+			d.LastSeen = h.StartedAt
+		}
 		d.History = append(d.History, h)
 		if len(d.Runners) == 0 && runner != "" {
 			d.Runners = strings.Split(runner, ",")
