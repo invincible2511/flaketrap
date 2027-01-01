@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"text/tabwriter"
 	"time"
@@ -448,6 +449,11 @@ FLAKY tests to auto-quarantine.`)
 	opt, err := parseOptions(strip, redact)
 	if err != nil {
 		return err
+	}
+	if os.Getenv("GOGC") == "" {
+		// Little is in use at a time, so cleaning up twice as often costs almost
+		// nothing, and saves about 8 MB while uploads arrive.
+		debug.SetGCPercent(50)
 	}
 	st, err := store.Open(ctx, *db)
 	if err != nil {
