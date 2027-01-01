@@ -75,15 +75,15 @@ We measured this on a GitHub-hosted Linux runner. The database held 14 days of r
 
 | | SQLite, 1M a day | SQLite, 3M a day | PostgreSQL, 1M a day | PostgreSQL, 3M a day |
 |---|---|---|---|---|
-| Uploads of 5,000 tests, 4 at a time | 150 a minute | 266 a minute | 504 a minute | 449 a minute |
-| One such upload, median | 1.7 s | 1.0 s | 0.4 s | 0.5 s |
-| Summary for the pull request, after an upload | 0.5 s | 0.3 s | 0.3 s | 0.3 s |
-| Scoring every test, once an hour | 5 s | 8 s | 4 s | 12 s |
-| List of flaky and broken tests | 3 ms | 2 ms | 2 ms | 2 ms |
-| Memory of flaketrap | 70 MB | 84 MB | 63 MB | 76 MB |
-| Database | 1.0 GB | 2.8 GB | 4.1 GB | 9.6 GB |
+| Uploads of 5,000 tests, 4 at a time | 358 a minute | 156 a minute | 463 a minute | 379 a minute |
+| One such upload, median | 0.6 s | 1.8 s | 0.5 s | 0.6 s |
+| Summary for the pull request, after an upload | 0.3 s | 0.3 s | 0.3 s | 0.3 s |
+| Scoring every test, once an hour | 3 s | 12 s | 3 s | 11 s |
+| List of flaky and broken tests | 2 ms | 3 ms | 3 ms | 4 ms |
+| Memory of flaketrap | 70 MB | 73 MB | 59 MB | 60 MB |
+| Database | 1.0 GB | 2.8 GB | 3.4 GB | 9.1 GB |
 
-These are single measurements, meant to show the order of magnitude. The machines differ, and on another one the same version can be half as fast. That is why SQLite looks faster with 3 million results than with 1 million here. With the default retention of 30 days the database is about twice as large. With SQLite, also leave 1 GB free for the `-wal` file next to it, which grows while many uploads arrive and shrinks again later.
+These are single measurements, meant to show the order of magnitude. The machines differ, and on another one the same version can be half as fast. With the default retention of 30 days the database is about twice as large. With SQLite, also leave 1 GB free for the `-wal` file next to it, which grows while many uploads arrive and shrinks again later.
 
 The server scores new uploads once a minute, and right away when a pull request waits for the summary. It kept up with the uploads in all four cases.
 
