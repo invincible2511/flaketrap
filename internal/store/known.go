@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -56,14 +57,37 @@ func (s *Store) learnEvidence(ctx context.Context, flakes map[statusKey]map[stri
 // known yet.
 func (s *Store) flakyErrors(ctx context.Context, tests []int64, flakes map[statusKey]map[string]int) (map[int64]map[string]bool, error) {
 	in, args := anyOf(s.db.postgres, tests)
-	// Results of older versions have fingerprints that no longer occur, so
-	// the message counts too, where there is one.
-	rows, err := s.db.QueryContext(ctx, `SELECT r.test_id, r.variant, r.run_id, r.failure_fp,
-			COALESCE((SELECT fs.message FROM failure_samples fs WHERE fs.test_id = r.test_id AND fs.run_id = r.run_id
-				ORDER BY fs.id DESC LIMIT 1), '')
-		FROM results r
-		WHERE r.test_id `+in+` AND r.failed_attempts > 0 AND r.failure_fp <> ''
-			AND NOT EXISTS (SELECT 1 FROM known_failures k WHERE k.test_id = r.test_id AND k.failure_fp = r.failure_fp)`, args...)
+	type sample struct{ test, run int64 }
+	messages := map[sample]string{}
+	samples, err := s.db.QueryContext(ctx, `SELECT test_id, run_id, message FROM failure_samples
+		WHERE run_id IS NOT NULL AND test_id `+in+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: messages of flaky errors: %w", err)
+	}
+	defer samples.Close()
+	for samples.Next() {
+		var k sample
+		var message string
+		if err := samples.Scan(&k.test, &k.run, &message); err != nil {
+			return nil, fmt.Errorf("store: scan message: %w", err)
+		}
+		messages[k] = message
+	}
+	if err := samples.Err(); err != nil {
+		return nil, fmt.Errorf("store: read messages: %w", err)
+	}
+
+	oldest := int64(math.MaxInt64)
+	for _, runs := range flakes {
+		for id := range runs {
+			if run, err := strconv.ParseInt(id, 10, 64); err == nil {
+				oldest = min(oldest, run)
+			}
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT f.test_id, f.variant, f.run_id, f.failure_fp FROM failures f
+		WHERE f.test_id `+in+` AND f.run_id >= ? AND f.failure_fp <> ''
+			AND NOT EXISTS (SELECT 1 FROM known_failures k WHERE k.test_id = f.test_id AND k.failure_fp = f.failure_fp)`, append(args, oldest)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: flaky errors: %w", err)
 	}
@@ -76,11 +100,11 @@ func (s *Store) flakyErrors(ctx context.Context, tests []int64, flakes map[statu
 	found := map[int64]map[string]bool{}
 	for rows.Next() {
 		var (
-			k           statusKey
-			run         int64
-			fp, message string
+			k   statusKey
+			run int64
+			fp  string
 		)
-		if err := rows.Scan(&k.testID, &k.variant, &run, &fp, &message); err != nil {
+		if err := rows.Scan(&k.testID, &k.variant, &run, &fp); err != nil {
 			return nil, fmt.Errorf("store: scan flaky error: %w", err)
 		}
 		period, ok := flakes[k][strconv.FormatInt(run, 10)]
@@ -88,7 +112,9 @@ func (s *Store) flakyErrors(ctx context.Context, tests []int64, flakes map[statu
 			continue
 		}
 		fps := junit.Fingerprints(fp)
-		if message != "" {
+		// Results of older versions have fingerprints that no longer occur, so
+		// the message counts too, where there is one.
+		if message := messages[sample{k.testID, run}]; message != "" {
 			fps = append(fps, junit.Fingerprint(message))
 		}
 		for _, fp := range fps {
