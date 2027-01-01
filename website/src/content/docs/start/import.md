@@ -64,7 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          curl -fsSL https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_linux_amd64.tar.gz | tar -xz flaketrap
+          curl -fsSL https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_linux_amd64.tar.gz | tar -xz flaketrap
           ./flaketrap import github -artifact 'junit-*' -suite api -days 2
         env:
           GITHUB_TOKEN: ${{ github.token }}

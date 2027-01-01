@@ -9,7 +9,7 @@ You need Docker for the server, and [flaketrap on your machine](/flaketrap/start
 
 ```sh
 docker run -d --name flaketrap -p 8080:8080 -v flaketrap:/home/nonroot \
-  ghcr.io/invincible2511/flaketrap:0.0.6
+  ghcr.io/invincible2511/flaketrap:0.0.7
 docker exec flaketrap /flaketrap token create -scope admin
 ```
 

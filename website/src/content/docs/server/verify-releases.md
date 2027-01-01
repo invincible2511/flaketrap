@@ -10,7 +10,7 @@ You do not have to do this. The GitHub Action checks its download on its own.
 With the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify flaketrap_0.0.6_linux_amd64.tar.gz --repo invincible2511/flaketrap
+gh attestation verify flaketrap_0.0.7_linux_amd64.tar.gz --repo invincible2511/flaketrap
 ```
 
 This proves that the archive was built by the release workflow of the flaketrap repository.
@@ -28,7 +28,7 @@ sha256sum --ignore-missing -c checksums.txt
 
 ```sh
 COSIGN_REPOSITORY=ghcr.io/invincible2511/flaketrap-signatures \
-cosign verify ghcr.io/invincible2511/flaketrap:0.0.6 \
+cosign verify ghcr.io/invincible2511/flaketrap:0.0.7 \
   --certificate-identity-regexp '^https://github.com/invincible2511/flaketrap/.github/workflows/release.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

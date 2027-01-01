@@ -17,7 +17,7 @@ This uses [Caddy](https://caddyserver.com), which gets a certificate by itself. 
 # compose.yaml
 services:
   flaketrap:
-    image: ghcr.io/invincible2511/flaketrap:0.0.6
+    image: ghcr.io/invincible2511/flaketrap:0.0.7
     command: ["serve", "-public-url", "https://flaketrap.example.com"]
     volumes:
       - flaketrap:/home/nonroot

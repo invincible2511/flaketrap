@@ -11,16 +11,16 @@ flaketrap is one program with no dependencies. The server and the command-line t
 
 <CardGrid>
   <Card title="Windows" icon="seti:windows">
-    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_windows_amd64.zip" icon="download">Intel or AMD</LinkButton>
-    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_windows_arm64.zip" icon="download" variant="secondary">ARM</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_windows_amd64.zip" icon="download">Intel or AMD</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_windows_arm64.zip" icon="download" variant="secondary">ARM</LinkButton>
   </Card>
   <Card title="macOS" icon="apple">
-    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_darwin_arm64.tar.gz" icon="download">Apple silicon</LinkButton>
-    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_darwin_amd64.tar.gz" icon="download" variant="secondary">Intel</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_darwin_arm64.tar.gz" icon="download">Apple silicon</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_darwin_amd64.tar.gz" icon="download" variant="secondary">Intel</LinkButton>
   </Card>
   <Card title="Linux" icon="linux">
-    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_linux_amd64.tar.gz" icon="download">x86-64</LinkButton>
-    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_linux_arm64.tar.gz" icon="download" variant="secondary">ARM64</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_linux_amd64.tar.gz" icon="download">x86-64</LinkButton>
+    <LinkButton href="https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_linux_arm64.tar.gz" icon="download" variant="secondary">ARM64</LinkButton>
   </Card>
   <Card title="Docker" icon="seti:docker">
     <LinkButton href="#docker" icon="right-arrow">Use the image</LinkButton>
@@ -32,7 +32,7 @@ Unpack the file and put `flaketrap` (`flaketrap.exe` on Windows) in a folder on 
 ## Linux and macOS in the terminal
 
 ```sh
-curl -fsSL https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_linux_amd64.tar.gz | tar -xz flaketrap
+curl -fsSL https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_linux_amd64.tar.gz | tar -xz flaketrap
 sudo mv flaketrap /usr/local/bin/
 flaketrap version
 ```
@@ -44,13 +44,13 @@ Replace `linux_amd64` with `linux_arm64`, `darwin_arm64` (Apple silicon) or `dar
 Go 1.25 or later. No C compiler is needed.
 
 ```sh
-go install github.com/invincible2511/flaketrap/cmd/flaketrap@v0.0.6
+go install github.com/invincible2511/flaketrap/cmd/flaketrap@v0.0.7
 ```
 
 ## Docker
 
 ```sh
-docker pull ghcr.io/invincible2511/flaketrap:0.0.6
+docker pull ghcr.io/invincible2511/flaketrap:0.0.7
 ```
 
 The image runs the server by default. See [Deploy the server](/flaketrap/server/deploy/).

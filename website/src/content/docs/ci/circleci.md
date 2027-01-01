@@ -28,7 +28,7 @@ jobs:
           name: Install flaketrap
           command: |
             mkdir -p ~/bin
-            curl -fsSL https://github.com/invincible2511/flaketrap/releases/download/v0.0.6/flaketrap_0.0.6_linux_amd64.tar.gz | tar -xz -C ~/bin flaketrap
+            curl -fsSL https://github.com/invincible2511/flaketrap/releases/download/v0.0.7/flaketrap_0.0.7_linux_amd64.tar.gz | tar -xz -C ~/bin flaketrap
             echo 'export PATH="$HOME/bin:$PATH"' >> "$BASH_ENV"
       - run:
           name: Test

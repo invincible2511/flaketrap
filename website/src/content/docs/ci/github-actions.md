@@ -28,7 +28,7 @@ flaketrap init -server https://flaketrap.example.com
         - uses: actions/checkout@v4
         - name: Test
 -         run: go test ./...
-+         uses: invincible2511/flaketrap@v0.0.6
++         uses: invincible2511/flaketrap@v0.0.7
 +         with:
 +           suite: ci
 +           junit: reports/*.xml
@@ -64,7 +64,7 @@ jobs:
       checks: write          # for the check run
     steps:
       - uses: actions/checkout@v4
-      - uses: invincible2511/flaketrap@v0.0.6
+      - uses: invincible2511/flaketrap@v0.0.7
         with:
           suite: api
           junit: reports/*.xml
@@ -91,7 +91,7 @@ Leave `command` out to keep your own test step:
 
 ```yaml
       - run: npm test
-      - uses: invincible2511/flaketrap@v0.0.6
+      - uses: invincible2511/flaketrap@v0.0.7
         if: always()
         with:
           suite: web
@@ -113,7 +113,7 @@ Set `variant` so that each leg is scored and reported on its own:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: invincible2511/flaketrap@v0.0.6
+      - uses: invincible2511/flaketrap@v0.0.7
         with:
           suite: api
           variant: ${{ matrix.os }}
