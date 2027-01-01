@@ -110,6 +110,13 @@ func measure(ctx context.Context, bin, db string, suites, parallel int, period t
 		return fmt.Errorf("end of the first full rescore: %w", err)
 	}
 
+	memory := func(when string) {
+		if peak := peakMemory(srv.Process.Pid); peak != "" {
+			row("Most memory the server used "+when, "%s", peak)
+		}
+	}
+	memory("until then")
+
 	dir, err := os.MkdirTemp("", "loadtest")
 	if err != nil {
 		return err
@@ -182,6 +189,7 @@ func measure(ctx context.Context, bin, db string, suites, parallel int, period t
 	took := time.Since(at)
 	row("Uploads of 5,000 tests, "+strconv.Itoa(parallel)+" at a time", "%.0f a minute", float64(uploads)/took.Minutes())
 	row("One upload", "%s", quantiles(times))
+	memory("until the end of the uploads")
 
 	at = time.Now()
 	if err := until(ctx, 20*time.Minute, func() bool { return metric("flaketrap_pending_runs") == 0 }); err != nil {
@@ -222,9 +230,7 @@ func measure(ctx context.Context, bin, db string, suites, parallel int, period t
 	}
 	row("List of flaky and broken tests", "%s", quantiles(times))
 
-	if peak := peakMemory(srv.Process.Pid); peak != "" {
-		row("Most memory the server used", "%s", peak)
-	}
+	memory("in all")
 	size, err := databaseSize(ctx, db)
 	if err != nil {
 		return err
