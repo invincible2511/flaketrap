@@ -812,60 +812,32 @@ const maxPassing = 16
 // first on: the run IDs separated by commas, each with "/attempts/failed"
 // unless it is one attempt that passed. history is valid until fn returns.
 func (s *Store) histories(ctx context.Context, first int64, subset string, subArgs []any, fn func(k statusKey, history []byte) error) error {
-	query := `SELECT test_id, variant, run_id, attempts, failed_attempts FROM results
-		WHERE run_id >= ?` + subset + ` ORDER BY test_id, variant, run_id`
-	if !s.db.postgres {
-		// Each row that leaves SQLite costs more than reading it, and there are
-		// millions.
-		query = `SELECT test_id, variant, group_concat(CASE WHEN attempts = 1 AND failed_attempts = 0 THEN run_id
-				ELSE run_id || '/' || attempts || '/' || failed_attempts END)
-			FROM results WHERE run_id >= ?` + subset + ` GROUP BY test_id, variant`
+	// Each row that leaves the database costs more than reading it, and there
+	// are millions.
+	list := `group_concat(%s)`
+	if s.db.postgres {
+		list = `string_agg(%s, ',' ORDER BY run_id)`
 	}
-	rows, err := s.db.QueryContext(ctx, query, append([]any{first}, subArgs...)...)
+	list = fmt.Sprintf(list, `CASE WHEN attempts = 1 AND failed_attempts = 0 THEN CAST(run_id AS TEXT)
+		ELSE run_id || '/' || attempts || '/' || failed_attempts END`)
+	rows, err := s.db.QueryContext(ctx, `SELECT test_id, variant, `+list+` FROM results
+		WHERE run_id >= ?`+subset+` GROUP BY test_id, variant`, append([]any{first}, subArgs...)...)
 	if err != nil {
 		return fmt.Errorf("store: rescore query: %w", err)
 	}
 	defer rows.Close()
-	var (
-		cur     statusKey
-		history []byte
-	)
 	for rows.Next() {
 		var k statusKey
-		if !s.db.postgres {
-			var text sql.RawBytes
-			if err := rows.Scan(&k.testID, &k.variant, &text); err != nil {
-				return fmt.Errorf("store: rescore scan: %w", err)
-			}
-			if err := fn(k, text); err != nil {
-				return err
-			}
-			continue
-		}
-		var run, attempts, failed int64
-		if err := rows.Scan(&k.testID, &k.variant, &run, &attempts, &failed); err != nil {
+		var history sql.RawBytes
+		if err := rows.Scan(&k.testID, &k.variant, &history); err != nil {
 			return fmt.Errorf("store: rescore scan: %w", err)
 		}
-		if len(history) > 0 && k != cur {
-			if err := fn(cur, history); err != nil {
-				return err
-			}
-			history = history[:0]
-		}
-		if cur = k; len(history) > 0 {
-			history = append(history, ',')
-		}
-		history = strconv.AppendInt(history, run, 10)
-		if attempts != 1 || failed != 0 {
-			history = strconv.AppendInt(append(history, '/'), attempts, 10)
-			history = strconv.AppendInt(append(history, '/'), failed, 10)
+		if err := fn(k, history); err != nil {
+			return err
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("store: rescore rows: %w", err)
-	}
-	if len(history) > 0 {
-		return fn(cur, history)
 	}
 	return nil
 }
